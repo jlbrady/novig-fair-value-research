@@ -1,0 +1,123 @@
+"""Owls Pinnacle REST recorder. SDK 0.20.0 contract; raw bytes precede SDK parsing."""
+
+import json
+from datetime import UTC, datetime
+from decimal import Decimal
+from time import monotonic_ns
+
+import httpx
+from owls_insight.errors import OwlsInsightError
+from owls_insight.rest import AsyncRestClient
+from pydantic import ValidationError
+
+from nfr.providers import normalize
+
+
+class OwlsInsight:
+    def __init__(self, api_key, config, store, transport=None):
+        self.api_key, self.config, self.store, self.transport = api_key, config, store, transport
+
+    async def record_once(self):
+        if not self.api_key:
+            raise ValueError("OWLS_INSIGHT_API_KEY required")
+        if (
+            self.config.owls_sport != "nfl"
+            or self.config.sport_key != "americanfootball_nfl"
+            or self.config.league != "NFL"
+            or self.config.bookmakers != ("pinnacle",)
+        ):
+            raise ValueError("primary recorder currently supports only NFL Pinnacle")
+        start = monotonic_ns()
+        capture = {}
+
+        async def retain(response):
+            await response.aread()
+            received = datetime.now(UTC)
+            receipt_ns = monotonic_ns()
+            metadata = {
+                "status": response.status_code,
+                "received_monotonic_ns": receipt_ns,
+                "request_duration_ns": receipt_ns - start,
+                "route": "/api/v1/nfl/realtime",
+                "headers": {
+                    k: v
+                    for k, v in response.headers.items()
+                    if k.lower() in {"retry-after", "x-ratelimit-remaining", "x-ratelimit-limit"}
+                },
+            }
+            raw_id = self.store.raw("owls_insight", response.text, received, metadata)
+            capture.update(
+                received=received,
+                receipt_ns=receipt_ns,
+                raw_id=raw_id,
+                status=response.status_code,
+                text=response.text,
+            )
+
+        # Dedicated client prevents authorization leaking to another provider.
+        async with httpx.AsyncClient(
+            timeout=10,
+            transport=self.transport,
+            headers={"Authorization": f"Bearer {self.api_key}"},
+            event_hooks={"response": [retain]},
+        ) as http:
+            # _client is an SDK injection boundary pinned and exercised offline.
+            rest = AsyncRestClient(self.api_key, _client=http, max_retries=0)
+            try:
+                await rest.get_realtime("nfl", league="NFL")
+            except (httpx.HTTPError, OwlsInsightError, ValidationError, ValueError, TypeError):
+                self.store.append(
+                    "normalized/rejections",
+                    {
+                        "provider": "owls_insight",
+                        "raw_payload_id": capture.get("raw_id"),
+                        "reason": "HTTP_OR_SDK_RESPONSE_ERROR",
+                        "status": capture.get("status"),
+                    },
+                )
+                # SDK errors can contain provider body details. Do not echo them or the key.
+                raise RuntimeError(
+                    "Owls request/schema failure; raw response retained if received"
+                ) from None
+        payload = json.loads(capture["text"])
+        meta = payload.get("meta") or {}
+        fresh = meta.get("freshness") or {}
+        age = fresh.get("ageSeconds")
+        usable = (
+            payload.get("success") is True
+            and meta.get("available", True) is True
+            and fresh.get("stale") is False
+            and type(age) in (int, float)
+            and Decimal(str(age)).is_finite()
+            and age >= 0
+        )
+        if not usable:
+            self.store.append(
+                "normalized/rejections",
+                {
+                    "provider": "owls_insight",
+                    "raw_payload_id": capture["raw_id"],
+                    "reason": "UNAVAILABLE_STALE_OR_MISSING_FRESHNESS",
+                    "provider_metadata": meta,
+                },
+            )
+            return []
+        quotes, failures = normalize(
+            payload["data"],
+            capture["received"],
+            datetime.now(UTC),
+            capture["raw_id"],
+            self.config,
+            provider="owls_insight",
+            odds_format="american",
+            metadata=meta,
+            received_monotonic_ns=capture["receipt_ns"],
+        )
+        for q in quotes:
+            self.store.append("normalized/quotes", q)
+        for f in failures:
+            self.store.append(
+                "normalized/rejections",
+                {"provider": "owls_insight", "raw_payload_id": capture["raw_id"], **f},
+            )
+        return quotes

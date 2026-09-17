@@ -1,0 +1,47 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "title": "Id",
+      "type": "string"
+    },
+    "market_ticker": {
+      "title": "Market Ticker",
+      "type": "string"
+    },
+    "outcome_side": {
+      "title": "Outcome Side",
+      "type": "string"
+    },
+    "book_side": {
+      "title": "Book Side",
+      "type": "string"
+    },
+    "status": {
+      "title": "Status",
+      "type": "string"
+    },
+    "remaining_contracts": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+          "type": "string"
+        }
+      ],
+      "title": "Remaining Contracts"
+    }
+  },
+  "required": [
+    "id",
+    "market_ticker",
+    "outcome_side",
+    "book_side",
+    "status",
+    "remaining_contracts"
+  ],
+  "title": "OwnOrder",
+  "type": "object"
+}

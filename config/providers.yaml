@@ -1,0 +1,10 @@
+primary_provider: owls_insight
+owls_sport: nfl
+sport_key: americanfootball_nfl
+league: NFL
+markets: [spreads]
+bookmakers: [pinnacle]
+# Enable only after reviewing overtime/void rules on both venues.
+rules_confirmed: false
+poll_interval_seconds: 10
+max_requests_per_run: 5

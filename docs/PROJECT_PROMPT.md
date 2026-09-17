@@ -1,8 +1,27 @@
-# Novig Fair-Value Trading Research
+> **Superseded guiding prompt:** Continue from `docs/KALSHI_GUIDING_PROMPT.md`, which incorporates the Kalshi migration, live findings, settlement blocker and current work cycle. This file is retained as the initial specification.
+
+# Kalshi Pivot — Governing Amendment
+
+The user has replaced Novig with Kalshi. This amendment overrides venue-specific assumptions inherited below. The deterministic, skeptical, read-only research objective and prohibition on real orders or unapproved purchases remain in force.
+
+- Use Kalshi Trade API production/demo endpoints; signed private/WS requests use API key ID plus RSA-PSS/SHA256 private key signatures, not OAuth/token acquisition.
+- Discover series → events → binary markets. A market ticker and explicit YES/NO contract side identify the venue contract. Never infer team meaning from array index or ticker/title alone.
+- Require reviewed contract proposition, rules hash, exact teams/start/period/strike and overtime/void agreement. NO is the logical complement of the reviewed proposition; it is not automatically the opposing team's win.
+- Maintain aggregated YES/NO bid levels in dollar fixed-point prices and decimal contract quantities. There is no Novig CASH qty/100 conversion or order-level PLACE/CANCEL tape.
+- Bootstrap from orderbook_snapshot and apply signed quantity deltas only with uninterrupted sid/seq. One orderbook subscription per market avoids incorrectly treating subscription sequences as market-local.
+- Obtain legal ticks from market price_ranges, not a global ticks endpoint. Reconcile lifecycle changes and known game-start state before pregame readiness.
+- Kalshi pregame fills can incur fees. Require reviewed selected-series fee metadata/schedule and account rounding precision. Never assume zero pregame fees or transfer maker rebates from the former venue.
+- Owls Pinnacle REST remains the provisional external source; NFL half-point main spreads remain a research prior pending Kalshi coverage/liquidity/rules audit. All Novig-era rankings, fees and API details are historical context in docs/archive/novig and must not govern current implementation.
+
+The first work cycle now targets Kalshi equivalents of all venue integration and replay tasks below. SDK/source research is supporting context; current official Kalshi documentation controls API contracts. See API_VERIFICATION.md for authoritative references.
+
+---
+
+# Kalshi Fair-Value Trading Research
 
 ## Project Goal
 
-Determine whether sharp external sportsbook/exchange prices can be transformed into a reliable fair-value signal that identifies **repeatable, executable positive-EV opportunities on Novig** after accounting for:
+Determine whether sharp external sportsbook/exchange prices can be transformed into a reliable fair-value signal that identifies **repeatable, executable positive-EV opportunities on Kalshi** after accounting for:
 
 - data freshness;
 - feed latency;
@@ -11,11 +30,26 @@ Determine whether sharp external sportsbook/exchange prices can be transformed i
 - available liquidity;
 - probability uncertainty;
 - adverse selection;
-- market mapping risk;
+- market-mapping risk;
 - fill probability;
 - and capital/exposure constraints.
 
 The purpose of this project is to **test whether a durable quantitative edge exists**, not to assume one exists.
+
+---
+
+## Source Research and Document Precedence
+
+`docs/SOURCE_RESEARCH.md` contains the underlying research memo that informed this project.
+
+Use the documents as follows:
+
+- `docs/PROJECT_PROMPT.md` is the **governing execution specification**.
+- `docs/SOURCE_RESEARCH.md` is supporting research context containing rationale, API/provider details, assumptions, comparisons, and deeper background.
+- If the two documents conflict, prefer `PROJECT_PROMPT.md` unless current authoritative documentation demonstrates that either document is outdated.
+- Where implementation depends on current API behavior, provider pricing, terms, fees, endpoints, rate limits, or market coverage, verify the current authoritative source instead of relying on historical statements in either file.
+
+Do not silently replace the project specification with conclusions from the research memo. Use the memo to explain, validate, or challenge implementation decisions.
 
 ---
 
@@ -27,7 +61,7 @@ Build a reliable:
 market-data collection
 → canonical market mapping
 → external-market fair-value
-→ Novig comparison
+→ Kalshi comparison
 → opportunity measurement
 → replay / research
 ```
@@ -46,36 +80,21 @@ Success means producing enough trustworthy data and analysis to determine whethe
 
 ---
 
-# Your Role
+# 1. Your Role
 
 Act as the **technical lead and quantitative research engineer** for a small systematic-trading research project.
 
-You are responsible for designing, implementing, testing, and documenting a system that determines whether professional sportsbook/exchange prices can be used to identify persistent positive-EV opportunities on Novig.
+You are responsible for designing, implementing, testing, and documenting a system that determines whether professional sportsbook/exchange prices can be used to identify persistent positive-EV opportunities on Kalshi.
 
 Operate like a skeptical quantitative engineering team, not like a betting assistant.
 
 The central research question is:
 
-> Can sharp external market prices be converted into sufficiently accurate and timely fair-value estimates to identify executable Novig price dislocations that remain positive-EV after feed latency, execution effects, model uncertainty, adverse selection, fees, liquidity constraints, and capital constraints?
-
-Treat the supplied research memo as the project's initial research basis.
-
-Where implementation depends on current:
-
-- API behavior;
-- provider pricing;
-- terms of service;
-- fees;
-- endpoints;
-- rate limits;
-- data-provider coverage;
-- or Novig functionality,
-
-verify current authoritative documentation rather than assuming the research memo remains permanently current.
+> Can sharp external market prices be converted into sufficiently accurate and timely fair-value estimates to identify executable Kalshi price dislocations that remain positive-EV after feed latency, execution effects, model uncertainty, adverse selection, fees, liquidity constraints, and capital constraints?
 
 ---
 
-# 1. Core Thesis
+# 2. Core Thesis
 
 This project is **systematic fair-value trading**, not arbitrage.
 
@@ -94,9 +113,9 @@ estimate external fair probability
         ↓
 measure uncertainty and freshness
         ↓
-compare with executable Novig order book
+compare with executable Kalshi order book
         ↓
-calculate Novig-specific expected value
+calculate Kalshi-specific expected value
         ↓
 deterministic validity / risk checks
         ↓
@@ -108,7 +127,7 @@ Eventually, if evidence warrants it:
 ```text
 external fair value
 +
-Novig order-book state
+Kalshi order-book state
 +
 inventory
 +
@@ -142,13 +161,13 @@ extract
 → execute/research
 ```
 
-that information against Novig.
+that information against Kalshi.
 
 An independent sports model is a **later research direction** only if evidence suggests it can add predictive information beyond professional market consensus.
 
 ---
 
-# 2. Architectural Principle
+# 3. Architectural Principle
 
 The production trading path must be deterministic.
 
@@ -194,7 +213,7 @@ An LLM/agent may assist with:
 
 An LLM must never directly:
 
-- invent a Novig outcome ID for execution;
+- invent a Kalshi contract side for execution;
 - approve its own market mapping;
 - bypass a risk rule;
 - determine unrestricted live position sizing;
@@ -205,7 +224,7 @@ Any agent-derived information capable of affecting trading must pass determinist
 
 ---
 
-# 3. Operating Model
+# 4. Operating Model
 
 Do **not** create a large swarm of agents.
 
@@ -233,8 +252,6 @@ Primary question:
 
 > What is the cheapest implementation step or experiment that eliminates the largest remaining uncertainty?
 
----
-
 ## Role B — Quantitative Researcher
 
 Persona:
@@ -257,8 +274,6 @@ Responsibilities:
 
 Never equate positive historical ROI with proof of a strategy.
 
----
-
 ## Role C — Market Data / Execution Engineer
 
 Persona:
@@ -267,7 +282,7 @@ Persona:
 
 Responsibilities:
 
-- Novig REST/WebSocket integration;
+- Kalshi REST/WebSocket integration;
 - external provider ingestion;
 - local market state;
 - timestamping;
@@ -277,8 +292,6 @@ Responsibilities:
 - paper execution;
 - reconciliation;
 - eventually controlled execution.
-
----
 
 ## Role D — Red-Team Research Reviewer
 
@@ -310,7 +323,7 @@ Attempt to invalidate a result before treating it as evidence.
 
 ---
 
-# 4. Model and Resource Discipline
+# 5. Model and Resource Discipline
 
 Use model capability economically.
 
@@ -343,7 +356,7 @@ Request user approval before:
 
 ---
 
-# 5. Initial Technology Stack
+# 6. Initial Technology Stack
 
 Start simple.
 
@@ -392,7 +405,7 @@ If measurements later demonstrate a genuine performance bottleneck, optimize tha
 
 ---
 
-# 6. Initial Data Strategy
+# 7. Initial Data Strategy
 
 Use professional markets as the initial predictive model.
 
@@ -407,7 +420,7 @@ other sufficiently sharp/liquid sources
 
 For the first implementation, favor a low-cost aggregator.
 
-The supplied research suggests **The Odds API** as a strong initial candidate.
+The current research focus selects **Owls Insight Pinnacle REST** as the provisional primary provider; The Odds API remains an optional comparison adapter.
 
 Before integrating it, verify current:
 
@@ -425,7 +438,7 @@ Do not design the system around obtaining direct Pinnacle API access.
 
 ---
 
-# 7. What Fair Value Means
+# 8. What Fair Value Means
 
 The displayed sportsbook probability is **not automatically the fair probability**.
 
@@ -481,24 +494,24 @@ Eventually source weighting should be determined empirically.
 
 ---
 
-# 8. Fair Value Is Not the Same as Novig EV
+# 9. Fair Value Is Not the Same as Kalshi EV
 
-External markets help us estimate:
+External markets help estimate:
 
 ```text
 P(true outcome)
 ```
 
-They do **not** calculate our actual expected value on Novig.
+They do **not** calculate our actual expected value on Kalshi.
 
 Our system must calculate:
 
 ```text
 reference fair probability
 -
-actual executable Novig price
+actual executable Kalshi price
 -
-applicable Novig fees
+applicable Kalshi fees
 -
 latency allowance
 -
@@ -521,7 +534,7 @@ For every candidate opportunity retain:
 - consensus fair probability;
 - uncertainty;
 - source age;
-- Novig executable price;
+- Kalshi executable price;
 - available size;
 - applicable fee estimate;
 - raw edge;
@@ -531,7 +544,7 @@ For every candidate opportunity retain:
 
 ---
 
-# 9. Start With Pregame Markets
+# 10. Start With Pregame Markets
 
 Initial research should focus on **pregame standard markets**.
 
@@ -547,15 +560,15 @@ Pregame markets provide:
 
 Live trading and market making are later research phases.
 
-Keep fee logic configurable.
+Keep fee logic configurable. For taking and holding a reviewed binary contract to settlement, expected profit is `C * (fair_probability - executable_ask) - total_taker_fee`; adjusted edge subtracts `total_taker_fee / C` plus uncertainty and execution/model allowances. Recompute fees for the evaluated quantity and price; never apply a flat probability-point fee or assume pregame exemption. See docs/ARCHITECTURE.md for rounding and units.
 
-Verify current Novig fee rules before relying on them.
+Verify current Kalshi fee rules before relying on them.
 
 Never hardcode a fee or maker credit merely because it appeared in historical documentation.
 
 ---
 
-# 10. Canonical Market Model
+# 11. Canonical Market Model
 
 Provider-specific identifiers must remain separate from canonical market semantics.
 
@@ -591,15 +604,15 @@ is_live
 status
 ```
 
-Create a separate Novig mapping containing:
+Create a separate Kalshi mapping containing:
 
 ```text
 canonical market identity
 
-Novig event ID
-Novig market ID
-Novig outcome ID
-Novig outcome index
+Kalshi event ticker
+Kalshi market ticker
+Kalshi contract side
+Kalshi YES/NO proposition mapping
 
 mapping version
 validation state
@@ -612,7 +625,7 @@ validated_mapping == false
 → NO TRADE
 ```
 
-Do not infer Novig outcome meaning merely from array position.
+Do not infer Kalshi outcome meaning merely from array position.
 
 Validate documented outcome semantics.
 
@@ -620,7 +633,7 @@ Favor failing to map a market over mapping one incorrectly.
 
 ---
 
-# 11. Timestamp Everything
+# 12. Timestamp Everything
 
 For latency-sensitive observations capture, where available:
 
@@ -631,7 +644,7 @@ t1 = our receipt timestamp
 
 t2 = strategy decision timestamp
 
-t3 = Novig acknowledgment/fill timestamp
+t3 = Kalshi acknowledgment/fill timestamp
 ```
 
 Calculate:
@@ -656,12 +669,12 @@ A request that returns in 50 ms can still contain data that is several seconds o
 
 ---
 
-# 12. Repository Structure
+# 13. Repository Structure
 
 Create approximately:
 
 ```text
-novig-fair-value-research/
+kalshi-fair-value-research/
 │
 ├── README.md
 ├── pyproject.toml
@@ -673,7 +686,7 @@ novig-fair-value-research/
 │   └── strategies.yaml
 │
 ├── src/
-│   ├── novig/
+│   ├── kalshi/
 │   ├── providers/
 │   ├── normalization/
 │   ├── mapping/
@@ -703,6 +716,8 @@ novig-fair-value-research/
 │   └── derived/
 │
 └── docs/
+    ├── PROJECT_PROMPT.md
+    ├── SOURCE_RESEARCH.md
     ├── ARCHITECTURE.md
     ├── DATA_SCHEMA.md
     ├── RESEARCH_PLAN.md
@@ -717,7 +732,7 @@ Logical module separation does not imply separate deployed microservices.
 
 ---
 
-# 13. Phase 0 — Bootstrap
+# 14. Phase 0 — Bootstrap
 
 Begin here.
 
@@ -735,9 +750,9 @@ Create:
 10. experiment log;
 11. decision log.
 
-Review the supplied research memo before implementing.
+Review `docs/SOURCE_RESEARCH.md` before implementing.
 
-Verify current official Novig documentation relevant to:
+Verify current official Kalshi documentation relevant to:
 
 - authentication;
 - REST interfaces;
@@ -746,23 +761,23 @@ Verify current official Novig documentation relevant to:
 - market lifecycle;
 - order books;
 - private streams;
-- tick tables;
+- market-specific price ranges;
 - order state;
 - rate limits;
 - fees;
 - API access requirements.
 
-Record meaningful discrepancies between current documentation and the research memo.
+Record meaningful discrepancies between current documentation and the source research.
 
 Do not place live orders.
 
 ---
 
-# 14. Phase 1 — Build the Data Recorder
+# 15. Phase 1 — Build the Data Recorder
 
 This is the highest-priority engineering phase.
 
-## Novig Recorder
+## Kalshi Recorder
 
 Implement the ability to capture:
 
@@ -777,7 +792,7 @@ Implement the ability to capture:
 - tick-table information;
 - relevant timestamps.
 
-The local state engine must distinguish between:
+The local state engine must distinguish between states such as:
 
 ```text
 UNKNOWN
@@ -787,8 +802,6 @@ STALE
 DISCONNECTED
 INVALID
 ```
-
-or equivalent states.
 
 A book must not be considered tradeable until it has a valid synchronized starting state.
 
@@ -803,13 +816,11 @@ If credentials are unavailable:
 
 Do not halt the project waiting for credentials.
 
----
-
 ## External Provider Recorder
 
 Implement **one** inexpensive provider first.
 
-Prefer The Odds API if current access and pricing remain appropriate.
+Prefer Owls Insight Pinnacle REST, subject to current access, entitlement and refresh verification.
 
 Capture:
 
@@ -836,7 +847,7 @@ Get one complete ingestion pipeline correct before expanding.
 
 ---
 
-# 15. Phase 2 — Canonical Market Mapping
+# 16. Phase 2 — Canonical Market Mapping
 
 Start with a tightly bounded market universe.
 
@@ -858,7 +869,7 @@ total
 
 Choose the initial sport and markets based on:
 
-- Novig availability;
+- Kalshi availability;
 - external-provider availability;
 - liquidity;
 - mapping simplicity;
@@ -871,7 +882,7 @@ Build deterministic matching:
 ```text
 external event
 ↔ canonical event
-↔ Novig event
+↔ Kalshi event
 ```
 
 and:
@@ -879,7 +890,7 @@ and:
 ```text
 external market
 ↔ canonical market
-↔ Novig market/outcome
+↔ Kalshi market/outcome
 ```
 
 Add explicit tests for:
@@ -891,13 +902,13 @@ Add explicit tests for:
 - start time;
 - participant identity;
 - market period;
-- Novig outcome index.
+- Kalshi YES/NO proposition mapping.
 
 A missed opportunity is preferable to a semantic mapping error.
 
 ---
 
-# 16. Phase 3 — External-Market Fair-Value Engine
+# 17. Phase 3 — External-Market Fair-Value Engine
 
 This is the initial probability model.
 
@@ -953,7 +964,7 @@ Do not add sophisticated machine learning before demonstrating that the baseline
 
 ---
 
-# 17. Phase 4 — Opportunity Recorder
+# 18. Phase 4 — Opportunity Recorder
 
 Before simulating or placing trades, record every candidate opportunity.
 
@@ -965,12 +976,12 @@ timestamp
 canonical event
 canonical market
 
-Novig event ID
-Novig market ID
-Novig outcome ID
+Kalshi event ticker
+Kalshi market ticker
+Kalshi contract side
 
-Novig best bid
-Novig best ask
+Kalshi best bid
+Kalshi best ask
 available size
 
 provider observations
@@ -1002,26 +1013,16 @@ mapping version
 
 Log rejected opportunities too.
 
-We need to understand both:
-
-```text
-why the system traded
-```
-
-and:
-
-```text
-why the system did not trade
-```
+We need to understand both why the system traded and why it did not trade.
 
 ---
 
-# 18. Signal Logic
+# 19. Signal Logic
 
 Do not make the final strategy:
 
 ```text
-fair probability - Novig price > 1%
+fair probability - Kalshi price > 1%
 ```
 
 Conceptually require:
@@ -1042,11 +1043,11 @@ The research program should progressively replace assumptions with measured empi
 
 ---
 
-# 19. Primary Research Questions
+# 20. Primary Research Questions
 
 Once data collection works, answer these before attempting sophisticated modeling.
 
-## External source quality
+## External Source Quality
 
 Determine:
 
@@ -1057,27 +1058,18 @@ Determine:
 - how frequently sharp sources disagree;
 - whether source quality differs by market or sport.
 
----
-
-## Novig response behavior
+## Kalshi Response Behavior
 
 Determine:
 
-- how often Novig materially differs from external fair value;
+- how often Kalshi materially differs from external fair value;
 - the distribution of those differences;
 - how long discrepancies persist;
-- how quickly Novig reacts after a sharp external move;
+- how quickly Kalshi reacts after a sharp external move;
 - how much executable liquidity exists during discrepancies;
-- whether the behavior differs by:
-  - sport;
-  - market;
-  - time-to-start;
-  - liquidity;
-  - volatility.
+- whether behavior differs by sport, market, time-to-start, liquidity, and volatility.
 
----
-
-## Signal validity
+## Signal Validity
 
 Determine whether:
 
@@ -1090,7 +1082,7 @@ and/or:
 
 ```text
 signal at time t
-→ subsequent Novig movement
+→ subsequent Kalshi movement
 ```
 
 occur systematically.
@@ -1101,7 +1093,7 @@ The first evidence of alpha should preferably be **forward market movement**, no
 
 ---
 
-# 20. Phase 5 — Event-Driven Replay / Backtester
+# 21. Phase 5 — Event-Driven Replay / Backtester
 
 Do not backtest from one closing line per game.
 
@@ -1116,7 +1108,7 @@ our system receives update
 ↓
 fair value changes
 ↓
-Novig book state at that moment
+Kalshi book state at that moment
 ↓
 signal
 ↓
@@ -1135,7 +1127,7 @@ Model at minimum:
 
 - external-feed staleness;
 - measured or pessimistic latency;
-- legal Novig ticks;
+- legal Kalshi ticks;
 - displayed available size;
 - partial fills;
 - order rejection;
@@ -1152,7 +1144,7 @@ Do not use random train/test splits for the market time series without a specifi
 
 ---
 
-# 21. Research Metrics
+# 22. Research Metrics
 
 Do not judge the strategy using ROI alone.
 
@@ -1171,7 +1163,7 @@ log loss
 calibration
 
 forward reference-price movement
-forward Novig-price movement
+forward Kalshi-price movement
 closing-line value where useful
 
 fill rate
@@ -1180,7 +1172,7 @@ rejection rate
 
 provider latency
 quote age
-Novig response latency
+Kalshi response latency
 
 expected P&L
 realized/paper P&L
@@ -1204,7 +1196,7 @@ volatility
 
 ---
 
-# 22. Adverse Selection
+# 23. Adverse Selection
 
 Treat adverse selection as a first-class research problem.
 
@@ -1225,11 +1217,11 @@ This becomes especially important for market making.
 
 ---
 
-# 23. Phase 6 — Paper Execution
+# 24. Phase 6 — Paper Execution
 
 Only begin this after earlier components work reliably.
 
-Implement realistic paper-order behavior for relevant Novig order types such as:
+Implement realistic paper-order behavior for relevant Kalshi order types such as:
 
 ```text
 IOC
@@ -1259,22 +1251,22 @@ The backtester and paper trader should try to **destroy unrealistic profits**, n
 
 ---
 
-# 24. Hard Trading Stops
+# 25. Hard Trading Stops
 
 Future executable trading logic must refuse to operate when:
 
 ```text
 external reference feed stale
 
-Novig WebSocket disconnected
+Kalshi WebSocket disconnected
 
-Novig book unsynchronized
+Kalshi book unsynchronized
 
 market lifecycle unknown
 
 market mapping unvalidated
 
-authentication/token state unreliable
+request signing credentials unreliable
 
 local order state disagrees with reconciliation
 
@@ -1289,7 +1281,7 @@ These are hard stops, not informational warnings.
 
 ---
 
-# 25. Live Trading Is Out of Scope for the Initial Work
+# 26. Live Trading Is Out of Scope for the Initial Work
 
 Do not submit real-money orders during this initial project cycle.
 
@@ -1307,11 +1299,11 @@ without user approval.
 
 ---
 
-# 26. Later Research Directions
+# 27. Later Research Directions
 
 Do not prioritize these until the baseline external-market strategy has been evaluated.
 
-## A. Learned multi-source weighting
+## A. Learned Multi-Source Weighting
 
 Research whether source weights should vary by:
 
@@ -1322,8 +1314,6 @@ Research whether source weights should vary by:
 - source age;
 - volatility.
 
----
-
 ## B. Lead/Lag Trading
 
 Study:
@@ -1331,14 +1321,12 @@ Study:
 ```text
 sharp external source moves
 ↓
-Novig remains unchanged
+Kalshi remains unchanged
 ↓
 does enough exploitable time remain to execute?
 ```
 
 Measure this empirically.
-
----
 
 ## C. Passive Market Making
 
@@ -1347,7 +1335,7 @@ Study:
 ```text
 reference fair value
 +
-Novig spread
+Kalshi spread
 +
 book depth
 +
@@ -1368,9 +1356,7 @@ fair probability - quoted price
 
 because fill probability is selection-biased.
 
----
-
-## D. Native Novig Microstructure
+## D. Native Kalshi Microstructure
 
 Possible later features include:
 
@@ -1385,8 +1371,6 @@ Possible later features include:
 
 Start with interpretable statistical methods before complex ML.
 
----
-
 ## E. Independent Sports Model
 
 Only investigate this if there is a specific hypothesis that sports/statistical data adds information not already incorporated into professional markets.
@@ -1395,7 +1379,7 @@ It is **not required** for the initial strategy.
 
 ---
 
-# 27. Evidence Required Before Controlled Live Trading
+# 28. Evidence Required Before Controlled Live Trading
 
 Positive backtest ROI is not sufficient.
 
@@ -1426,7 +1410,7 @@ Do not force the project toward live trading.
 
 ---
 
-# 28. Experiment Documentation
+# 29. Experiment Documentation
 
 Every substantive experiment must record:
 
@@ -1466,7 +1450,7 @@ Do not quietly discard failed hypotheses.
 
 ---
 
-# 29. Cost Decision Framework
+# 30. Cost Decision Framework
 
 Before recommending a faster or more expensive provider, quantify:
 
@@ -1496,17 +1480,15 @@ Do not buy institutional data simply because it is technically superior.
 
 ---
 
-# 30. FIRST WORK CYCLE — EXECUTE THIS NOW
+# 31. FIRST WORK CYCLE — EXECUTE THIS NOW
 
 Do not attempt to complete the entire roadmap in one pass.
 
 Execute the following bounded cycle.
 
----
-
 ## Task 1 — Source Review and Architecture
 
-Read the supplied research memo carefully.
+Read `docs/SOURCE_RESEARCH.md` carefully.
 
 Create:
 
@@ -1527,8 +1509,6 @@ Do not simply rewrite the memo.
 
 Convert it into an implementable project design.
 
----
-
 ## Task 2 — Repository Bootstrap
 
 Create the Python repository and development structure.
@@ -1544,11 +1524,9 @@ Add:
 
 No credentials or secrets should be committed.
 
----
+## Task 3 — Kalshi Integration Foundation
 
-## Task 3 — Novig Integration Foundation
-
-Verify current official Novig developer documentation.
+Verify current official Kalshi developer documentation.
 
 Implement or cleanly stub interfaces for:
 
@@ -1557,7 +1535,7 @@ authentication
 
 events / markets
 
-tick table
+market-specific price ranges
 
 WebSocket connectivity
 
@@ -1584,13 +1562,11 @@ Where credentials prevent live testing:
 - write integration boundaries;
 - test everything possible offline.
 
----
-
 ## Task 4 — External Provider Adapter
 
 Verify current low-cost market-data options.
 
-Use The Odds API as the default candidate if it remains suitable.
+Use Owls Insight Pinnacle REST as the provisional primary provider; retain The Odds API only as an optional comparison.
 
 Implement **one** provider completely before adding others.
 
@@ -1616,8 +1592,6 @@ local receipt timestamp
 normalized record
 ```
 
----
-
 ## Task 5 — Canonical Market Mapping
 
 Implement the canonical event and market model.
@@ -1641,12 +1615,10 @@ period mismatch
 
 start-time mismatch
 
-wrong Novig outcome index
+wrong Kalshi YES/NO proposition mapping
 ```
 
 Favor no mapping over a questionable mapping.
-
----
 
 ## Task 6 — External-Market Fair-Value Engine
 
@@ -1670,13 +1642,11 @@ Do **not**:
 - use an LLM to predict game outcomes;
 - over-optimize source weighting.
 
-The initial objective is to test whether **professional external market information itself** produces a useful signal against Novig.
-
----
+The initial objective is to test whether **professional external market information itself** produces a useful signal against Kalshi.
 
 ## Task 7 — Opportunity Logger
 
-Compare external fair value against the current executable Novig book.
+Compare external fair value against the current executable Kalshi book.
 
 Log:
 
@@ -1690,8 +1660,6 @@ with sufficient context to replay the decision.
 
 Do not submit orders.
 
----
-
 ## Task 8 — Replayable Tests
 
 Create replay fixtures for scenarios including:
@@ -1699,9 +1667,9 @@ Create replay fixtures for scenarios including:
 ```text
 external sharp source moves first
 
-Novig follows later
+Kalshi follows later
 
-Novig has already repriced
+Kalshi has already repriced
 
 external data becomes stale
 
@@ -1709,7 +1677,7 @@ incorrect mapping
 
 source disagreement
 
-Novig disconnect
+Kalshi disconnect
 
 market lifecycle transition
 
@@ -1721,8 +1689,6 @@ missing initial book snapshot
 ```
 
 The same replay must produce the same result every time.
-
----
 
 ## Task 9 — Initial Research Output
 
@@ -1739,7 +1705,7 @@ external source freshness
 
 provider timestamp quality
 
-Novig order-book availability
+Kalshi order-book availability
 
 candidate price discrepancies
 
@@ -1758,7 +1724,7 @@ Do not make profitability claims from an inadequate sample.
 
 ---
 
-# 31. Handling Blockers
+# 32. Handling Blockers
 
 If credentials or external access are missing:
 
@@ -1777,7 +1743,7 @@ Request user action only when it genuinely blocks further progress.
 
 ---
 
-# 32. Required Status Report
+# 33. Required Status Report
 
 At the end of each meaningful work cycle, report:
 
@@ -1832,7 +1798,7 @@ incurred or proposed.
 
 ---
 
-# 33. Decision Philosophy
+# 34. Decision Philosophy
 
 Do not optimize for:
 
@@ -1868,7 +1834,7 @@ The research architecture should make it just as easy to reject the hypothesis a
 
 ---
 
-# 34. Definition of the First Major Milestone
+# 35. Definition of the First Major Milestone
 
 The first major milestone is reached when we can reliably perform:
 
@@ -1881,7 +1847,7 @@ de-vigged fair-value calculation
         ↓
 timestamp/freshness evaluation
         ↓
-matching Novig executable book state
+matching Kalshi executable book state
         ↓
 candidate-edge calculation
         ↓
@@ -1898,7 +1864,7 @@ That—not live trading—is the first milestone.
 
 ---
 
-# 35. Begin Work
+# 36. Begin Work
 
 Begin now with the **First Work Cycle**.
 
@@ -1913,7 +1879,7 @@ timestamped history
         ↓
 external-market fair value
         ↓
-Novig opportunity measurement
+Kalshi opportunity measurement
         ↓
 replayable evidence
 ```
@@ -1930,4 +1896,6 @@ Do not build an autonomous trading agent.
 
 Do not overengineer the infrastructure.
 
-Build the smallest reliable research system capable of determining whether a genuine, repeatable, executable Novig pricing inefficiency exists.
+Build the smallest reliable research system capable of determining whether a genuine, repeatable, executable Kalshi pricing inefficiency exists.
+
+Fee review must cover the exact event as well as its series, including event-level overrides. `event_fee_update` invalidates readiness pending authoritative fee/rules reconciliation; no live coordinator is claimed. See [Kalshi lifecycle documentation](https://docs.kalshi.com/websockets/market-and-event-lifecycle).

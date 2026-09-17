@@ -1,0 +1,9 @@
+reference_max_age_seconds: 15
+book_max_age_seconds: 30
+uncertainty_floor: 0.02
+max_source_disagreement: 0.03
+min_contracts: 1
+clock_tolerance_seconds: 1
+live_enabled: false
+max_displayed_participation: 0.10
+max_spread_ticks: 2

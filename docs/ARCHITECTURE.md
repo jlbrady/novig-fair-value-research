@@ -1,0 +1,27 @@
+# Architecture
+
+One Python asyncio process, typed Pydantic models, deterministic Decimal arithmetic and single-writer fsynced JSONL. No infrastructure is provisioned.
+
+Owls raw HTTP → SDK envelope validation → American odds conversion → canonical NFL home-handicap line → reviewed Kalshi proposition → per-source de-vig/age → synchronized YES/NO book → series/account fee estimate → deterministic candidate/rejection record → receipt-ordered replay.
+
+`kalshi.py` replaces the previous destination integration: public GET discovery, signed private GETs, RSA WS handshake, explicit subscriptions, fixed-point price-level snapshots/deltas, legal-price ranges and conservative fee estimates. There are no trading POST/DELETE methods. `mapping.py` accepts only reviewed semantic metadata with matching market/event tickers and contract-rules hash. Unknown or changed rules fail closed. Kalshi YES/NO semantics replace outcome indices and IDs.
+
+Book state is INITIALIZING until a valid sequenced snapshot. Signed deltas add/subtract decimal contracts from aggregate levels; quantities are not divided by 100. YES ask = 1 - best NO bid, and vice versa. Subscription sid/seq must be continuous; duplicate or missing messages invalidate state. WS uses one orderbook subscription per market to make subscription sequence checks sound. Empty ladders are valid empty books, not liquidity.
+
+Disconnect/lifecycle change clears the book and event knowledge; resnapshot plus authoritative status/start/rules reconciliation are required. Market status active alone cannot establish pregame. REST books are recorded but cannot initialize sequenced WS deltas. Raw trade/private frames can be captured later through explicit subscriptions; no fill simulation or complete account reconciliation exists yet.
+
+Opportunity evaluation records explicit Kalshi contract side, canonical side, reviewed mapping, full book levels, risk/strategy/ticks, source provenance and rejected reasons. Fees are evaluated at minimum research quantity using reviewed selected-series parameters and conservative balance alignment. Unknown fee model or unverified schedule refuses candidates; no maker credits or zero-pregame-fee assumption survives the pivot. Candidate liquidity gates remain 10% displayed participation and two legal ticks; trailing volume is unknown.
+
+Optional Dockerfile builds the CLI on Python 3.13; .dockerignore excludes local data, env files, PEM/key files, git and caches. PostgreSQL/Parquet remain deferred volume-driven choices. Archive documents preserve historical evidence, but active config/code/schema/fixtures exclusively target Kalshi.
+
+Fee review must cover the exact event as well as its series, including event-level overrides. `event_fee_update` invalidates readiness pending authoritative fee/rules reconciliation; no live coordinator is claimed. See [Kalshi lifecycle documentation](https://docs.kalshi.com/websockets/market-and-event-lifecycle).
+
+For a buy held to binary settlement, with fair win probability `q`, executable ask `p` and quantity `C`, the modeled taker fee is `F_model = M × 0.07 × C × p × (1 − p)` for an approved general quadratic schedule. The implementation rounds the modeled fee upward to six dollar decimals, then aligns the purchase debit to reviewed account balance precision, without crediting accumulator rebates. Let this conservative total fee/rounding debit be `F`.
+
+`expected_profit_dollars = C × (q − p) − F`
+
+`estimated_net_edge = q − p − F/C − uncertainty − latency_allowance − adverse_selection_allowance − model_risk_allowance`
+
+A candidate requires `estimated_net_edge > required_net_edge` and every mapping, fee, freshness and liquidity gate. This is profit per $1 payout, not return on invested cash; cash ROI before risk buffers would divide expected profit by `C × p + F`. Evaluation currently uses the minimum research quantity and one hypothetical fill; larger sweeps must recompute fees by actual price/quantity and rounding, and a taker exit would require a separate exit-fee model. This settlement formula assumes the reviewed exhaustive binary contract, not a push/void/split payout.
+
+Sources: [Kalshi fee schedule](https://kalshi.com/docs/kalshi-fee-schedule.pdf) and [fee rounding](https://docs.kalshi.com/getting_started/fee_rounding).

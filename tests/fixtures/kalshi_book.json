@@ -1,0 +1,21 @@
+{
+  "type": "orderbook_snapshot",
+  "sid": 1,
+  "seq": 1,
+  "msg": {
+    "market_ticker": "SYNTH-NFL-MARKET",
+    "market_id": "synthetic-uuid",
+    "yes_dollars_fp": [
+      [
+        "0.5",
+        "10.0"
+      ]
+    ],
+    "no_dollars_fp": [
+      [
+        "0.48",
+        "10.0"
+      ]
+    ]
+  }
+}

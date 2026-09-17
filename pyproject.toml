@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kalshi-fair-value-research"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["httpx>=0.28,<1", "websockets>=15,<17", "pydantic>=2.10,<3", "pydantic-settings>=2.7,<3", "PyYAML>=6,<7", "owls-insight==0.20.0", "cryptography>=44,<49"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10", "pytest-asyncio>=0.25,<2", "ruff>=0.11,<1"]
+analysis = ["duckdb>=1.2,<2", "pyarrow>=19,<24"]
+
+[project.scripts]
+kalshi-research = "nfr.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 100

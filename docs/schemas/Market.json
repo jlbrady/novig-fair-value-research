@@ -1,0 +1,98 @@
+{
+  "$defs": {
+    "Event": {
+      "additionalProperties": false,
+      "properties": {
+        "sport": {
+          "default": "americanfootball",
+          "title": "Sport",
+          "type": "string"
+        },
+        "league": {
+          "default": "NFL",
+          "title": "League",
+          "type": "string"
+        },
+        "scheduled_start": {
+          "format": "date-time",
+          "title": "Scheduled Start",
+          "type": "string"
+        },
+        "home_team": {
+          "title": "Home Team",
+          "type": "string"
+        },
+        "away_team": {
+          "title": "Away Team",
+          "type": "string"
+        },
+        "period": {
+          "default": "FULL_GAME",
+          "title": "Period",
+          "type": "string"
+        },
+        "rules": {
+          "default": "INCLUDING_OVERTIME",
+          "title": "Rules",
+          "type": "string"
+        }
+      },
+      "required": [
+        "scheduled_start",
+        "home_team",
+        "away_team"
+      ],
+      "title": "Event",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "event": {
+      "$ref": "#/$defs/Event"
+    },
+    "market_type": {
+      "default": "MONEY",
+      "title": "Market Type",
+      "type": "string"
+    },
+    "period": {
+      "default": "FULL_GAME",
+      "title": "Period",
+      "type": "string"
+    },
+    "participant_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Participant Id"
+    },
+    "strike": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Strike"
+    }
+  },
+  "required": [
+    "event"
+  ],
+  "title": "Market",
+  "type": "object"
+}

@@ -1,0 +1,15 @@
+version: kalshi-baseline-v1
+mapping_version: kalshi-reviewed-v1
+# Research assumptions only: must review selected series and account fee schedule.
+fee_coefficient: 0.07
+fee_multiplier: 1
+fee_type: quadratic
+fee_series_ticker: UNVERIFIED
+fee_event_ticker: UNVERIFIED
+balance_precision: 0.01
+fee_verified: false
+fee_reviewed_on: null
+latency_allowance: 0.005
+adverse_selection_allowance: 0.005
+model_risk_allowance: 0.01
+required_net_edge: 0.005

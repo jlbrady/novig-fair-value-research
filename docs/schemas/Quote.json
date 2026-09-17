@@ -1,0 +1,273 @@
+{
+  "$defs": {
+    "Event": {
+      "additionalProperties": false,
+      "properties": {
+        "sport": {
+          "default": "americanfootball",
+          "title": "Sport",
+          "type": "string"
+        },
+        "league": {
+          "default": "NFL",
+          "title": "League",
+          "type": "string"
+        },
+        "scheduled_start": {
+          "format": "date-time",
+          "title": "Scheduled Start",
+          "type": "string"
+        },
+        "home_team": {
+          "title": "Home Team",
+          "type": "string"
+        },
+        "away_team": {
+          "title": "Away Team",
+          "type": "string"
+        },
+        "period": {
+          "default": "FULL_GAME",
+          "title": "Period",
+          "type": "string"
+        },
+        "rules": {
+          "default": "INCLUDING_OVERTIME",
+          "title": "Rules",
+          "type": "string"
+        }
+      },
+      "required": [
+        "scheduled_start",
+        "home_team",
+        "away_team"
+      ],
+      "title": "Event",
+      "type": "object"
+    },
+    "Market": {
+      "additionalProperties": false,
+      "properties": {
+        "event": {
+          "$ref": "#/$defs/Event"
+        },
+        "market_type": {
+          "default": "MONEY",
+          "title": "Market Type",
+          "type": "string"
+        },
+        "period": {
+          "default": "FULL_GAME",
+          "title": "Period",
+          "type": "string"
+        },
+        "participant_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Participant Id"
+        },
+        "strike": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Strike"
+        }
+      },
+      "required": [
+        "event"
+      ],
+      "title": "Market",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "market": {
+      "$ref": "#/$defs/Market"
+    },
+    "provider": {
+      "default": "the_odds_api",
+      "title": "Provider",
+      "type": "string"
+    },
+    "source": {
+      "title": "Source",
+      "type": "string"
+    },
+    "provider_event_id": {
+      "title": "Provider Event Id",
+      "type": "string"
+    },
+    "provider_market_id": {
+      "default": "h2h",
+      "title": "Provider Market Id",
+      "type": "string"
+    },
+    "provider_outcome_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Provider Outcome Id"
+    },
+    "side": {
+      "title": "Side",
+      "type": "string"
+    },
+    "odds_decimal": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+          "type": "string"
+        }
+      ],
+      "title": "Odds Decimal"
+    },
+    "raw_odds": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Raw Odds"
+    },
+    "odds_format": {
+      "default": "decimal",
+      "title": "Odds Format",
+      "type": "string"
+    },
+    "source_family": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Source Family"
+    },
+    "provider_freshness_age_seconds": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Provider Freshness Age Seconds"
+    },
+    "provider_received_monotonic_ns": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Provider Received Monotonic Ns"
+    },
+    "provider_metadata": {
+      "additionalProperties": true,
+      "default": {},
+      "title": "Provider Metadata",
+      "type": "object"
+    },
+    "source_timestamp": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Source Timestamp"
+    },
+    "timestamp_kind": {
+      "default": "provider_market_last_update",
+      "title": "Timestamp Kind",
+      "type": "string"
+    },
+    "received_timestamp": {
+      "format": "date-time",
+      "title": "Received Timestamp",
+      "type": "string"
+    },
+    "processed_timestamp": {
+      "format": "date-time",
+      "title": "Processed Timestamp",
+      "type": "string"
+    },
+    "is_live": {
+      "default": false,
+      "title": "Is Live",
+      "type": "boolean"
+    },
+    "status": {
+      "default": "OPEN",
+      "title": "Status",
+      "type": "string"
+    },
+    "raw_payload_id": {
+      "title": "Raw Payload Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "market",
+    "source",
+    "provider_event_id",
+    "side",
+    "odds_decimal",
+    "source_timestamp",
+    "received_timestamp",
+    "processed_timestamp",
+    "raw_payload_id"
+  ],
+  "title": "Quote",
+  "type": "object"
+}

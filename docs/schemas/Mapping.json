@@ -1,0 +1,151 @@
+{
+  "$defs": {
+    "Event": {
+      "additionalProperties": false,
+      "properties": {
+        "sport": {
+          "default": "americanfootball",
+          "title": "Sport",
+          "type": "string"
+        },
+        "league": {
+          "default": "NFL",
+          "title": "League",
+          "type": "string"
+        },
+        "scheduled_start": {
+          "format": "date-time",
+          "title": "Scheduled Start",
+          "type": "string"
+        },
+        "home_team": {
+          "title": "Home Team",
+          "type": "string"
+        },
+        "away_team": {
+          "title": "Away Team",
+          "type": "string"
+        },
+        "period": {
+          "default": "FULL_GAME",
+          "title": "Period",
+          "type": "string"
+        },
+        "rules": {
+          "default": "INCLUDING_OVERTIME",
+          "title": "Rules",
+          "type": "string"
+        }
+      },
+      "required": [
+        "scheduled_start",
+        "home_team",
+        "away_team"
+      ],
+      "title": "Event",
+      "type": "object"
+    },
+    "Market": {
+      "additionalProperties": false,
+      "properties": {
+        "event": {
+          "$ref": "#/$defs/Event"
+        },
+        "market_type": {
+          "default": "MONEY",
+          "title": "Market Type",
+          "type": "string"
+        },
+        "period": {
+          "default": "FULL_GAME",
+          "title": "Period",
+          "type": "string"
+        },
+        "participant_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Participant Id"
+        },
+        "strike": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Strike"
+        }
+      },
+      "required": [
+        "event"
+      ],
+      "title": "Market",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "market": {
+      "$ref": "#/$defs/Market"
+    },
+    "kalshi_series_ticker": {
+      "title": "Kalshi Series Ticker",
+      "type": "string"
+    },
+    "kalshi_event_ticker": {
+      "title": "Kalshi Event Ticker",
+      "type": "string"
+    },
+    "kalshi_market_ticker": {
+      "title": "Kalshi Market Ticker",
+      "type": "string"
+    },
+    "yes_side": {
+      "title": "Yes Side",
+      "type": "string"
+    },
+    "rules_hash": {
+      "title": "Rules Hash",
+      "type": "string"
+    },
+    "validated": {
+      "title": "Validated",
+      "type": "boolean"
+    },
+    "version": {
+      "default": "kalshi-reviewed-v1",
+      "title": "Version",
+      "type": "string"
+    },
+    "reason": {
+      "title": "Reason",
+      "type": "string"
+    }
+  },
+  "required": [
+    "market",
+    "kalshi_series_ticker",
+    "kalshi_event_ticker",
+    "kalshi_market_ticker",
+    "yes_side",
+    "rules_hash",
+    "validated",
+    "reason"
+  ],
+  "title": "Mapping",
+  "type": "object"
+}

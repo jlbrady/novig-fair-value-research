@@ -1,0 +1,31 @@
+[
+  {
+    "id": "ext-1",
+    "sport_key": "americanfootball_nfl",
+    "commence_time": "2026-09-20T17:00:00Z",
+    "home_team": "Buffalo Bills",
+    "away_team": "Kansas City Chiefs",
+    "bookmakers": [
+      {
+        "key": "pinnacle",
+        "last_update": "2026-09-17T18:00:00Z",
+        "markets": [
+          {
+            "key": "h2h",
+            "last_update": "2026-09-17T18:00:00Z",
+            "outcomes": [
+              {
+                "name": "Buffalo Bills",
+                "price": 1.6
+              },
+              {
+                "name": "Kansas City Chiefs",
+                "price": 2.4
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]

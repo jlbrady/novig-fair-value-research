@@ -1,0 +1,40 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "side": {
+      "title": "Side",
+      "type": "string"
+    },
+    "price": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+          "type": "string"
+        }
+      ],
+      "title": "Price"
+    },
+    "contracts": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+          "type": "string"
+        }
+      ],
+      "title": "Contracts"
+    }
+  },
+  "required": [
+    "side",
+    "price",
+    "contracts"
+  ],
+  "title": "BookLevel",
+  "type": "object"
+}
