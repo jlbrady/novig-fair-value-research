@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from nfr.domain import Market, utc
-from nfr.observations import analyze, source_refresh_summary
+from nfr.observations import analyze, diagnostic_summary, source_refresh_summary
 from nfr.replay import replay_decision
 from nfr.storage import dumps
 
@@ -49,6 +49,7 @@ def main():
         counts["markets_with_refresh_advances"] += stats["observed_refresh_advances"] > 0
     analysis["all_normalized_source_markets"] = dict(by_league)
     analysis["replayed_observations"] = len(rows)
+    analysis["diagnostics"] = diagnostic_summary(rows, analysis)
     marks = [m for g in analysis["groups"] for m in g["markouts"]]
     analysis["totals"] = {
         "consecutive_economic_states": sum(

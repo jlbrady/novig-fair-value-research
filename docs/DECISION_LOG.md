@@ -21,3 +21,9 @@
 
 - Adopt KALSHI_GUIDING_PROMPT_UPDATED_2.md with its Autonomous Progress Protocol; retain newer multisport/shared-subscription evidence and existing user restrictions above inherited older state.
 - Add offline state clustering and as-of forward diagnostics before spending further provider quota. Censor targets after capture end; never backfill with a later price. Invalid/stale endpoints cannot provide marks. Consecutive states are correlated and bid movement is not execution P&L. Next phase is budgeted longer-window observation.
+
+- 2026-09-17 (longer-window cycle): treat Kalshi `market_lifecycle_v2` as an exchange-wide stream. Only frames naming a selected market/event may create observations; unrelated lifecycle traffic must not trigger re-scoring, and per-sid sequence validation remains strict.
+- Rank matched candidates by observed provider event-refresh age before revalidating and watching them, because positional selection repeatedly chose the stalest matched event; record ranking and selection flags in every summary. Selection must not alter the 120s reference or 60s book gates.
+- Make post-capture persistence JSON-safe and independent of the analysis pass so a serialization or analysis failure cannot require manual summary recovery, and infer nothing from a failed run.
+- Keep freshness evidence separated by clock (source last-update, event refresh, feed aggregate, receipt) and publish observed advance intervals only as poll-cadence-bounded bounds, never as upstream update periods.
+- Do not treat a sub-cent positive raw conditional edge (NFL YES +0.00232 against a 0.02/contract fee) as any form of opportunity; no market is approved, and settlement and account precision remain unresolved.

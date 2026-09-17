@@ -44,7 +44,7 @@ def main():
                 inferred_disconnect = True
             book = books[record["kalshi_market_ticker"]]
             mismatches += (
-                dumps(book.records()) != dumps(record["book_levels"])
+                dumps(book.records) != dumps(record["book_levels"])
                 or book.state != record["book_state"]
             )
             checked += 1

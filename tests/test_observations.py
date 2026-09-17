@@ -2,7 +2,7 @@ from copy import deepcopy
 
 import pytest
 
-from nfr.observations import analyze, source_refresh_summary
+from nfr.observations import analyze, diagnostic_summary, source_refresh_summary
 
 
 def row(second, bid="0.40", rid=None):
@@ -100,3 +100,32 @@ def test_forward_diagnostic_cannot_cross_scheduled_start():
     mark = analyze([r], "2026-09-17T21:00:10Z", (5,))["groups"][0]["markouts"][0]
     assert mark["bid_movement"] is None
     assert mark["reference_movement"] is None
+
+
+def test_diagnostic_summary_separates_zero_moves_and_fresh_rows():
+    records = [row(0), row(6, "0.48")]
+    for record, edge in zip(records, ("0.0023", "-0.05"), strict=True):
+        record["conditional_binary_edge"] = edge
+        record["conditional_estimated_net_edge"] = "-0.05"
+    fresh = analyze(records, "2026-09-17T21:00:10Z", (5,))
+    fresh["diagnostics"] = None
+    report = diagnostic_summary(records, fresh)
+    assert report["rows"] == 2
+    assert report["fresh_reference_rows"] == 2
+    assert report["stale_reference_rows"] == 0
+    assert report["valid_reference_marks"] == 1
+    assert report["zero_reference_marks"] == 1
+    assert report["nonzero_reference_marks"] == 0
+    assert report["max_raw_edge"] == "0.0023"
+    assert report["positive_raw_edge_rows"] == 1
+    assert report["max_conditional_net_edge"] == "-0.05"
+
+    stale = [row(0), row(6, "0.48")]
+    stale[0]["research_reasons"] = ["STALE_OR_INVALID_REFERENCE_TIMING"]
+    stale[1]["research_reasons"] = ["STALE_OR_INVALID_REFERENCE_TIMING"]
+    assert (
+        diagnostic_summary(stale, analyze(stale, "2026-09-17T21:00:10Z", (5,)))[
+            "stale_reference_rows"
+        ]
+        == 2
+    )

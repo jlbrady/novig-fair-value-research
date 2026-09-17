@@ -72,6 +72,53 @@ def source_refresh_summary(observations):
     return result
 
 
+def diagnostic_summary(records, analysis):
+    """Report fresh/stale reference availability, edge range and mark composition.
+
+    Separates exact-zero reference movements from genuine moves so a dominant
+    carried-forward zero cannot be read as evidence of a quiet market.
+    """
+    stale_reason = "STALE_OR_INVALID_REFERENCE_TIMING"
+    fresh = [
+        record
+        for record in records
+        if record["fair_value"]["valid"]
+        and stale_reason not in (record.get("research_reasons") or [])
+    ]
+    movements = [
+        Decimal(mark["reference_movement"])
+        for group in analysis["groups"]
+        for mark in group["markouts"]
+        if mark["reference_movement"] is not None
+    ]
+    raw_edges = [
+        Decimal(record["conditional_binary_edge"])
+        for record in records
+        if record.get("conditional_binary_edge") is not None
+    ]
+    net_edges = [
+        Decimal(record["conditional_estimated_net_edge"])
+        for record in records
+        if record.get("conditional_estimated_net_edge") is not None
+    ]
+    return {
+        "rows": len(records),
+        "fresh_reference_rows": len(fresh),
+        "stale_reference_rows": len(records) - len(fresh),
+        "valid_reference_marks": len(movements),
+        "zero_reference_marks": sum(movement == 0 for movement in movements),
+        "nonzero_reference_marks": sum(movement != 0 for movement in movements),
+        "max_abs_reference_movement": str(
+            max((abs(movement) for movement in movements), default=Decimal(0))
+        ),
+        "raw_edge_rows": len(raw_edges),
+        "positive_raw_edge_rows": sum(edge > 0 for edge in raw_edges),
+        "max_raw_edge": str(max(raw_edges, default=Decimal(0))),
+        "min_raw_edge": str(min(raw_edges, default=Decimal(0))),
+        "max_conditional_net_edge": str(max(net_edges, default=Decimal(0))),
+    }
+
+
 def analyze(records, capture_end, horizons=(1, 5, 30, 60, 300)):
     """Deduplicate IDs, cluster consecutive states, and evaluate observed as-of prices.
 

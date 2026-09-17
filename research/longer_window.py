@@ -1,4 +1,14 @@
-"""Revalidate dated exact mappings, observe for three minutes, never send orders."""
+"""Revalidate dated exact mappings, observe a bounded window, never send orders.
+
+Usage:
+
+    python research/longer_window.py [capture_seconds] [poll_seconds] [--prefer-fresh]
+        [--max-markets=N] [--rest-limit=N] [--owls-limit=N]
+
+``--prefer-fresh`` ranks revalidated candidates by their observed provider
+event-refresh age and evaluates the freshest ones first. The freshness gate used
+for scoring is unchanged; selection only decides which exact models to watch.
+"""
 
 import asyncio
 import json
@@ -17,7 +27,7 @@ from nfr.domain import Mapping, utc
 from nfr.fair_value import estimate
 from nfr.kalshi import Book, KalshiClient, SubscriptionBooks, ticks_from_market
 from nfr.mapping import rules_hash
-from nfr.observations import analyze
+from nfr.observations import analyze, diagnostic_summary, source_refresh_summary
 from nfr.owls import OwlsInsight
 from nfr.replay import replay_decision
 from nfr.signals import evaluate
@@ -25,31 +35,84 @@ from nfr.sports import profile, verify_start
 from nfr.storage import Store, dumps
 
 
-async def record():
+def rank_candidates(candidates, quotes, now, max_markets):
+    """Order candidates by observed event-refresh evidence; missing pairs last."""
+    ranked = []
+    for mapping in candidates:
+        pair = [
+            q for q in quotes.get(mapping.market.event.league, []) if q.market == mapping.market
+        ]
+        ages = [
+            (now - q.observed_refresh_timestamp).total_seconds()
+            for q in pair
+            if q.observed_refresh_timestamp is not None
+        ]
+        ranked.append(
+            {
+                "mapping": mapping,
+                "quotes": pair,
+                "refresh_age_seconds": min(ages) if ages else None,
+            }
+        )
+    ranked.sort(key=lambda e: (e["refresh_age_seconds"] is None, e["refresh_age_seconds"] or 0.0))
+    for position, entry in enumerate(ranked):
+        entry["rank"] = position
+        entry["selected"] = position < max_markets
+    return ranked
+
+
+def triggers_scoring(payload, market_ids, event_ids):
+    """Only frames about selected markets may create observations.
+
+    ``market_lifecycle_v2`` is an exchange-wide stream: unrelated markets arrive
+    continuously and must not be re-scored as if they changed our book or reference.
+    """
+    kind = payload.get("type")
+    msg = payload.get("msg", {})
+    if kind in {"orderbook_snapshot", "orderbook_delta"}:
+        return msg.get("market_ticker") in market_ids
+    if kind in {"market_lifecycle_v2", "event_fee_update", "event_lifecycle"}:
+        return msg.get("market_ticker") in market_ids or msg.get("event_ticker") in event_ids
+    return False
+
+
+async def record(
+    capture_seconds=180,
+    poll_seconds=60,
+    max_markets=4,
+    prefer_fresh=False,
+    rest_limit=24,
+    owls_limit=24,
+):
     settings = Settings()
     store = Store(settings.data_dir)
     prior = json.loads(Path("config/research_mappings.json").read_text())
-    # Prefer an exact dated representative per league; no fuzzy discovery or approvals.
-    mappings = []
+    # Revalidate dated exact mappings only; no fuzzy discovery or approvals.
     terms_by_ticker = {}
     seen = set()
+    league_of = {}
+    now = datetime.now(UTC)
+    candidates = []
     for item in prior["mappings"]:
         m = Mapping.model_validate(item.get("mapping", item))
-        if m.market.event.league not in seen and m.market.event.scheduled_start > datetime.now(
-            UTC
-        ) + timedelta(minutes=5):
-            mappings.append(m)
-            terms_by_ticker[m.kalshi_series_ticker] = item["contract_terms"]
-            seen.add(m.market.event.league)
-        if len(mappings) == 4:
-            break
-    budget = RequestBudget({"kalshi_rest": 20, "owls": 16}, 240)
+        if m.market.event.scheduled_start <= now + timedelta(minutes=5):
+            continue
+        if not prefer_fresh and m.market.event.league in seen:
+            continue
+        candidates.append(m)
+        league_of[m.kalshi_market_ticker] = m.market.event.league
+        terms_by_ticker[m.kalshi_series_ticker] = item["contract_terms"]
+        seen.add(m.market.event.league)
+    mappings = candidates
+    budget = RequestBudget({"kalshi_rest": rest_limit, "owls": owls_limit}, capture_seconds + 60)
     quotes, source_observations, selected, rejected, decisions = {}, [], [], [], []
     frames, errors = Counter(), []
     summary = {
         "request_limits": budget.limits,
-        "total_timeout_seconds": 240,
-        "capture_seconds_target": 180,
+        "total_timeout_seconds": capture_seconds + 60,
+        "capture_seconds_target": capture_seconds,
+        "poll_seconds_target": poll_seconds,
+        "prefer_fresh": prefer_fresh,
         "observation_limit": 10000,
         "ws_connection_limit": 1,
         "mapping_rejections": rejected,
@@ -89,7 +152,7 @@ async def record():
         router = SubscriptionBooks([])
         task = None
         try:
-            async with asyncio.timeout(240):
+            async with asyncio.timeout(capture_seconds + 60):
                 for league in sorted(seen):
                     await get_source(league)
                 series_schedule = await client.get("/series/fee_changes")
@@ -97,11 +160,24 @@ async def record():
                 if series_schedule.get("series_fee_change_arr") != []:
                     raise RuntimeError("series fee schedule requires review")
                 series_cache = {}
-                for mapping in mappings:
+                ranking = rank_candidates(mappings, quotes, datetime.now(UTC), max_markets)
+                summary["candidate_ranking"] = [
+                    {
+                        "ticker": entry["mapping"].kalshi_market_ticker,
+                        "league": entry["mapping"].market.event.league,
+                        "refresh_age_seconds": entry["refresh_age_seconds"],
+                        "rank": entry["rank"],
+                        "selected": entry["selected"],
+                    }
+                    for entry in ranking
+                ]
+                for entry in ranking:
+                    mapping = entry["mapping"]
                     ticker = mapping.kalshi_market_ticker
-                    pair = [
-                        q for q in quotes[mapping.market.event.league] if q.market == mapping.market
-                    ]
+                    if not entry["selected"]:
+                        rejected.append({"ticker": ticker, "reason": "BELOW_FRESHNESS_RANK_CUT"})
+                        continue
+                    pair = entry["quotes"]
                     sides = {q.side for q in pair}
                     expected = (
                         {"OVER", "UNDER"}
@@ -217,6 +293,8 @@ async def record():
                         },
                     )
                 router = SubscriptionBooks([s["book"] for s in selected])
+                market_ids = {s["book"].market_id for s in selected}
+                event_ids = {s["mapping"].kalshi_event_ticker for s in selected}
 
                 def score(now, ticker=None):
                     for s in selected:
@@ -260,13 +338,11 @@ async def record():
                     except (ValueError, KeyError, TypeError):
                         errors.append({"kind": "BOOK_FRAME_REJECTED"})
                         raise RuntimeError("book invalidated") from None
+                    if not triggers_scoring(payload, market_ids, event_ids):
+                        return
                     if payload.get("type") in {"orderbook_snapshot", "orderbook_delta"}:
                         score(received, payload.get("msg", {}).get("market_ticker"))
-                    elif payload.get("type") in {
-                        "market_lifecycle_v2",
-                        "event_fee_update",
-                        "event_lifecycle",
-                    }:
+                    else:
                         score(received)
 
                 async def disconnect():
@@ -284,8 +360,8 @@ async def record():
                         )
                     )
                     start = monotonic()
-                    next_poll = 60
-                    while monotonic() - start < 180:
+                    next_poll = poll_seconds
+                    while monotonic() - start < capture_seconds:
                         if task.done():
                             errors.append({"kind": "WS_ENDED_EARLY"})
                             break
@@ -295,9 +371,9 @@ async def record():
                                 {s["mapping"].market.event.league for s in selected}
                             ):
                                 await get_source(league)
-                            next_poll = 165 if next_poll == 120 else next_poll + 60
+                            next_poll += poll_seconds
                         score(datetime.now(UTC))
-                        await asyncio.sleep(min(5, max(0, 180 - (monotonic() - start))))
+                        await asyncio.sleep(min(5, max(0, capture_seconds - (monotonic() - start))))
                 else:
                     summary["stop_reason"] = "NO_REVALIDATED_EXACT_MAPPINGS"
         except (TimeoutError, RuntimeError, ValueError, KeyError, httpx.HTTPError):
@@ -314,11 +390,19 @@ async def record():
             summary.update(
                 {
                     "request_attempts": budget.counts,
-                    "mappings": [s["mapping"] for s in selected],
+                    "mappings": [s["mapping"].model_dump(mode="json") for s in selected],
                     "frames": dict(frames),
                     "errors": errors,
                     "decision_observations": len(decisions),
-                    "source_observations": source_observations,
+                    "source_observations": [
+                        {
+                            "received_at": utc(item["received_at"]).isoformat(),
+                            "ticker": item["ticker"],
+                            "quotes": [q.model_dump(mode="json") for q in item["quotes"]],
+                            "exact_market_present": item["exact_market_present"],
+                        }
+                        for item in source_observations
+                    ],
                 }
             )
             # Cleanup observations remain persisted, but are outside the analytic window.
@@ -332,25 +416,48 @@ async def record():
             (settings.data_dir / "derived/latest_longer_window.json").write_text(
                 dumps(summary) + "\n"
             )
-            summary["replay_mismatches"] = sum(dumps(replay_decision(d)) != dumps(d) for d in rows)
-            analysis = analyze(rows, summary["completed_at"])
+            # A post-capture analysis failure must not lose the collection result.
+            try:
+                summary["replay_mismatches"] = sum(
+                    dumps(replay_decision(d)) != dumps(d) for d in rows
+                )
+                analysis = analyze(rows, summary["completed_at"])
+                analysis["selected_source_refresh"] = source_refresh_summary(
+                    summary["source_observations"]
+                )
+                analysis["diagnostics"] = diagnostic_summary(rows, analysis)
+                (settings.data_dir / "derived/longer_window_analysis.json").write_text(
+                    dumps(analysis) + "\n"
+                )
+            except Exception:  # noqa: BLE001 - a failed post-capture pass must not lose the run
+                errors.append({"kind": "POST_CAPTURE_ANALYSIS_FAILED"})
             store.append("derived/longer_window_summary", summary)
             (settings.data_dir / "derived/latest_longer_window.json").write_text(
                 dumps(summary) + "\n"
-            )
-            (settings.data_dir / "derived/longer_window_analysis.json").write_text(
-                dumps(analysis) + "\n"
             )
             print(
                 dumps(
                     {
                         k: v
                         for k, v in summary.items()
-                        if k not in {"source_observations", "mappings"}
+                        if k not in {"source_observations", "mappings", "candidate_ranking"}
                     }
                 )
             )
 
 
 if __name__ == "__main__":
-    asyncio.run(record())
+    import sys
+
+    flags = dict(a.split("=", 1) for a in sys.argv[1:] if a.startswith("--") and "=" in a)
+    argv = [a for a in sys.argv[1:] if not a.startswith("--")]
+    asyncio.run(
+        record(
+            capture_seconds=int(argv[0]) if argv else 180,
+            poll_seconds=int(argv[1]) if len(argv) > 1 else 60,
+            max_markets=int(flags.get("--max-markets", 4)),
+            prefer_fresh="--prefer-fresh" in sys.argv,
+            rest_limit=int(flags.get("--rest-limit", 24)),
+            owls_limit=int(flags.get("--owls-limit", 24)),
+        )
+    )
