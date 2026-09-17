@@ -51,9 +51,10 @@ EPL 6,158s; EPL was cut by the freshness ranking.
 ## Findings
 
 **Source event-refresh stamps advance and prices change.** Across saved Owls snapshots
-the MLB board advanced refresh timestamps in 4 of 14 market-sessions in the 22:21
-window and 7 of 7 in the 23:04 window; the NFL spread board advanced 5 times for the
-selected event and 8 of 8 markets in the 23:04 window. Two MLB moneylines changed price
+the MLB board advanced refresh timestamps for 4 of 8 markets in the 22:21 window, 7 of 7
+in the 23:04 window and 2 of 7 in the 23:11 window (4 of 14 saved MLB market-sessions
+overall). The NFL spread board advanced refresh timestamps for 8 of 8 observed markets in
+both the 23:04 and 23:11 windows. Two MLB moneylines changed price
 within a polling window. Observed advance intervals were bounded by poll cadence
 (46–63s at 60s polling), so these are upper bounds on the upstream period, not the
 upstream period itself.
