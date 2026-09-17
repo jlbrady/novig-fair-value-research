@@ -4,6 +4,7 @@ from bisect import bisect_right
 from collections import defaultdict
 from datetime import timedelta
 from decimal import Decimal
+from itertools import pairwise
 
 from nfr.domain import utc
 from nfr.storage import dumps
@@ -32,6 +33,43 @@ def economic_state(record):
         }
         | {"reference_probability": record["fair_value"]["probability"]}
     )
+
+
+def source_refresh_summary(observations):
+    """Count observed transitions; polling cannot establish true upstream cadence."""
+    groups = defaultdict(list)
+    for item in observations:
+        groups[item["ticker"]].append(item)
+    result = {}
+    for ticker, rows in sorted(groups.items()):
+        rows.sort(key=lambda r: utc(r["received_at"]))
+        prices, refreshes, price_changes, refresh_advances, reversals, ages = [], [], 0, 0, 0, []
+        for row in rows:
+            qs = row["quotes"]
+            if not qs:
+                continue
+            prices.append(tuple(sorted((q["side"], q["raw_odds"]) for q in qs)))
+            stamps = {q.get("observed_refresh_timestamp") for q in qs}
+            if len(stamps) == 1 and None not in stamps:
+                stamp = utc(next(iter(stamps)))
+                refreshes.append(stamp)
+                ages.append((utc(row["received_at"]) - stamp).total_seconds())
+        for before, after in pairwise(prices):
+            price_changes += before != after
+        for before, after in pairwise(refreshes):
+            refresh_advances += after > before
+            reversals += after < before
+        result[ticker] = {
+            "snapshots": len(rows),
+            "missing_exact_market": sum(not r["quotes"] for r in rows),
+            "observed_price_changes": price_changes,
+            "observed_refresh_advances": refresh_advances,
+            "refresh_timestamp_reversals": reversals,
+            "refresh_age_min_seconds": min(ages) if ages else None,
+            "refresh_age_max_seconds": max(ages) if ages else None,
+            "interpretation": "observed polling transitions, not upstream update frequency",
+        }
+    return result
 
 
 def analyze(records, capture_end, horizons=(1, 5, 30, 60, 300)):
@@ -91,6 +129,10 @@ def analyze(records, capture_end, horizons=(1, 5, 30, 60, 300)):
                             r["book_state"] == "READY"
                             and r["market_status"] == "active"
                             and r["event_status"] == "OPEN_PREGAME"
+                            and (
+                                not r.get("canonical_market")
+                                or at < utc(r["canonical_market"]["event"]["scheduled_start"])
+                            )
                             and received
                             and 0 <= age <= float(r["risk_config"]["book_max_age_seconds"])
                         )
@@ -107,7 +149,14 @@ def analyze(records, capture_end, horizons=(1, 5, 30, 60, 300)):
 
                     def ready_reference(r, at):
                         fair = r["fair_value"]
-                        if not fair["valid"] or not fair["quotes"]:
+                        if (
+                            not fair["valid"]
+                            or not fair["quotes"]
+                            or (
+                                r.get("canonical_market")
+                                and at >= utc(r["canonical_market"]["event"]["scheduled_start"])
+                            )
+                        ):
                             return False
                         limit = float(r["risk_config"]["reference_max_age_seconds"])
                         for q in fair["quotes"]:

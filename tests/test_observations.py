@@ -2,7 +2,7 @@ from copy import deepcopy
 
 import pytest
 
-from nfr.observations import analyze
+from nfr.observations import analyze, source_refresh_summary
 
 
 def row(second, bid="0.40", rid=None):
@@ -72,3 +72,31 @@ def test_candidate_episodes_do_not_count_every_update():
         rows[i]["research_decision"] = "CONDITIONAL_RESEARCH_CANDIDATE"
     result = analyze(rows, "2026-09-17T21:00:10Z", (5,))
     assert result["groups"][0]["candidate_episodes"] == 2
+
+
+def test_refresh_advances_do_not_imply_price_changes():
+    observations = [
+        {
+            "ticker": "TEST",
+            "received_at": f"2026-09-17T21:00:{second:02d}Z",
+            "quotes": [
+                {
+                    "side": "HOME",
+                    "raw_odds": "-110",
+                    "observed_refresh_timestamp": f"2026-09-17T21:00:{second:02d}Z",
+                }
+            ],
+        }
+        for second in (0, 5)
+    ]
+    result = source_refresh_summary(observations)["TEST"]
+    assert result["observed_price_changes"] == 0
+    assert result["observed_refresh_advances"] == 1
+
+
+def test_forward_diagnostic_cannot_cross_scheduled_start():
+    r = row(0)
+    r["canonical_market"] = {"event": {"scheduled_start": "2026-09-17T21:00:03Z"}}
+    mark = analyze([r], "2026-09-17T21:00:10Z", (5,))["groups"][0]["markouts"][0]
+    assert mark["bid_movement"] is None
+    assert mark["reference_movement"] is None
