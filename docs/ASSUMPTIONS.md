@@ -15,3 +15,7 @@
 No outcome result, calibration, fill probability or profitability has been measured. Historical assumptions are preserved in the archive and are superseded here.
 
 Fee review must cover the exact event as well as its series, including event-level overrides. `event_fee_update` invalidates readiness pending authoritative fee/rules reconciliation; no live coordinator is claimed. See [Kalshi lifecycle documentation](https://docs.kalshi.com/websockets/market-and-event-lifecycle).
+
+Current-cycle observations: the second Owls snapshot had top-level freshness age 3 seconds but event quote timestamp ages 1,364–51,604 seconds. Every quote fails the current 15-second policy. Older last_update values may measure unchanged-price age rather than stale availability; this distinction is unresolved and is not grounds to relax the gate.
+
+Complete NFL spread terms include exceptional nonbinary fair-price settlement. A probability bound covering all provider/venue conditioning mismatches is currently unavailable; live scoring stays unapproved. A mathematical bound implementation is not empirical validation.

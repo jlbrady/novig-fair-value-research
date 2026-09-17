@@ -10,3 +10,7 @@ Primary hypothesis: sufficiently fresh sharp prices may predict executable Kalsh
 6. Only then develop pessimistic fill replay and paper execution; no live orders or expensive feed purchase follows from synthetic regression tests.
 
 Next primary task: one bounded Kalshi series/rules/liquidity audit with joint Owls sampling. Credentials are needed for WS capture, not public discovery.
+
+Current cycle progress: bounded cached-plus-paginated discovery observed 415 spread markets across 16 events and eight unapproved source-team/line proposals. Implemented full-document provenance, conservative exceptional payout bounds and unscored unknown-settlement diagnostics. No eligible live comparison exists. See CURRENT_CYCLE_REPORT.md.
+
+Next primary task: establish what Owls event last_update timestamps mean and whether any event-level evidence can certify currently available prices, using official documentation and a small fixed-budget observation comparison; do not weaken quote-age policy from feed heartbeat alone. Settlement probability evidence and authoritative full provider rules remain separate mandatory gates. Demo trading remains deferred.

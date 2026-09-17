@@ -2,8 +2,9 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from enum import StrEnum
 from hashlib import sha256
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 D = Decimal
 
@@ -17,6 +18,44 @@ def utc(value: str | datetime) -> datetime:
 
 class Model(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class SettlementReview(Model):
+    terms_url: str = ""
+    terms_hash: str = ""
+    provider_rules_url: str = ""
+    provider_rules_hash: str = ""
+    disposition: Literal["UNRESOLVED", "VERIFIED_BINARY", "BOUNDED"] = "UNRESOLVED"
+    reviewed: bool = False
+    evidence: str = ""
+    # Upper bound for ALL states where provider and venue settlement/conditioning differ.
+    exceptional_probability_upper: Decimal | None = Field(default=None, ge=0, le=1)
+
+    @field_validator("terms_hash", "provider_rules_hash")
+    @classmethod
+    def digest(cls, value):
+        if value and (len(value) != 64 or any(c not in "0123456789abcdef" for c in value)):
+            raise ValueError("SHA256 digest required")
+        return value
+
+    @model_validator(mode="after")
+    def binary_has_no_exceptions(self):
+        if self.disposition == "VERIFIED_BINARY" and self.exceptional_probability_upper != 0:
+            raise ValueError("binary review must explicitly establish zero settlement mismatch")
+        return self
+
+    @property
+    def usable(self):
+        return bool(
+            self.reviewed
+            and self.terms_url
+            and self.terms_hash
+            and self.provider_rules_url
+            and self.provider_rules_hash
+            and self.evidence.strip()
+            and self.disposition != "UNRESOLVED"
+            and self.exceptional_probability_upper is not None
+        )
 
 
 class Event(Model):
@@ -103,8 +142,9 @@ class Mapping(Model):
     kalshi_market_ticker: str
     yes_side: str
     rules_hash: str
+    settlement_review: SettlementReview = Field(default_factory=SettlementReview)
     validated: bool
-    version: str = "kalshi-reviewed-v1"
+    version: str = "kalshi-reviewed-v2"
     reason: str
 
 

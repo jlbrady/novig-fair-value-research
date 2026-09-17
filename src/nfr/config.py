@@ -45,8 +45,8 @@ class Risk(Model):
 
 
 class Strategy(Model):
-    version: str = "kalshi-baseline-v1"
-    mapping_version: str = "kalshi-reviewed-v1"
+    version: str = "kalshi-baseline-v2"
+    mapping_version: str = "kalshi-reviewed-v2"
     fee_coefficient: Decimal = Field(default=Decimal(".07"), ge=0)
     fee_multiplier: Decimal = Field(default=1, ge=0)
     fee_type: str = "quadratic"

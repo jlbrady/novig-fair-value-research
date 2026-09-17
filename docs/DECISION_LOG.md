@@ -9,3 +9,7 @@
 - Retain one-process/Owls/NFL provisional research design, regenerate Kalshi fixtures/schemas and use new mapping/strategy versions. Old local data remain untouched and are not replayed as Kalshi observations.
 - Rename package/CLI, env contract and optional local container setup. Keep workspace path/module nfr stable to avoid disrupting the user's running IDE.
 - Next: bounded joint authenticated book and contract/fee review, not deployment or purchases.
+
+- Current cycle: add typed full-document settlement provenance and mapping v2. Missing or changed terms/source-rule hashes prevent approval. Distinguish conditional diagnostics from payout-adjusted economic edges.
+- Use only evidenced exceptional-probability upper bounds and worst-case payouts for bounded scoring. No empirical bound exists for live NFL contracts, so no live mapping is approved.
+- Retain strict quote-age and fee gates while timestamp meanings, account precision and event overrides are unresolved. Skip joint capture for economically eligible markets because none currently qualifies. Demo order integration remains a later separately authorized phase.

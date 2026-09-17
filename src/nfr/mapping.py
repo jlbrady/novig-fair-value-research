@@ -1,7 +1,7 @@
 from decimal import Decimal
 from hashlib import sha256
 
-from nfr.domain import Mapping, Market
+from nfr.domain import Mapping, Market, SettlementReview
 
 
 def rules_hash(payload):
@@ -10,7 +10,7 @@ def rules_hash(payload):
     ).hexdigest()
 
 
-def parse_market(payload, review):
+def parse_market(payload, review, observed_terms_hash=None, observed_provider_rules_hash=None):
     """A reviewed contract proposition is required; titles/ticker substrings never approve semantics."""
     if (
         review["market_ticker"] != payload["ticker"]
@@ -18,10 +18,14 @@ def parse_market(payload, review):
     ):
         raise ValueError("review ticker mismatch")
     market = Market.model_validate(review["canonical_market"])
+    settlement = SettlementReview.model_validate(review.get("settlement_review", {}))
     approved = (
         bool(review.get("approved"))
         and bool(payload.get("rules_primary"))
         and review.get("rules_hash") == rules_hash(payload)
+        and settlement.usable
+        and settlement.terms_hash == observed_terms_hash
+        and settlement.provider_rules_hash == observed_provider_rules_hash
     )
     return market, review["yes_side"], approved
 
@@ -35,6 +39,7 @@ def match(
     reviewed,
     contract_rules_hash,
     series_ticker="UNVERIFIED",
+    settlement_review=None,
 ):
     reason = "reviewed exact contract proposition"
     valid = reviewed and external == venue
@@ -61,6 +66,9 @@ def match(
         )
     ):
         valid, reason = False, "unsupported universe/proposition"
+    settlement = SettlementReview.model_validate(settlement_review or {})
+    if not settlement.usable:
+        valid, reason = False, "full settlement review unresolved or unsupported"
     return Mapping(
         market=external,
         kalshi_series_ticker=series_ticker,
@@ -68,6 +76,7 @@ def match(
         kalshi_market_ticker=market_ticker,
         yes_side=yes_side,
         rules_hash=contract_rules_hash,
+        settlement_review=settlement,
         validated=valid,
         reason=reason,
     )

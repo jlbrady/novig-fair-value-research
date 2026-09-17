@@ -28,7 +28,7 @@ A completed protocol handshake, normalized quote or synthetic candidate does not
 - Protocol-validation contract `KXNFLSPREAD-26SEP21NYGLAR-NYG8` asks whether New York G wins by more than 7.5 points. It had no overlap with the eight-event Owls snapshot; it is not an approved main-line match.
 - A signed 20-second one-market WebSocket capture received two subscription acknowledgments, one valid snapshot, 34 lifecycle messages and zero book deltas, with zero book errors. This verifies authentication/snapshot parsing, not real delta continuity, reconnect correctness or sustained feed latency.
 - That market exposed 99 interior penny ticks and fractional contract quantities. Do not generalize its tick grid to every market.
-- Tests last passed: 65. Offline replays are synthetic engineering evidence, not opportunity frequency, calibration, execution or profitability evidence. A local Docker build/help smoke succeeded; no cloud deployment exists.
+- Tests last passed: 82. Offline replays are synthetic engineering evidence, not opportunity frequency, calibration, execution or profitability evidence. A local Docker build/help smoke succeeded; no cloud deployment exists.
 - `rules_confirmed: false`, `fee_verified: false` and live trading disabled remain intentional. Do not flip gates merely because credentials or a snapshot work.
 
 ## Kalshi integration and security requirements
@@ -47,7 +47,7 @@ Legal ticks come from market `price_ranges`. Gaps, duplicates, disconnects, matc
 
 [Official FOOTBALLSPREAD terms](https://assets.kalshi.com/contract_terms/FOOTBALLSPREAD.pdf) include overtime for an unspecified entire-game period. However, some suspended/abandoned/postponed games and venue changes can resolve at an exchange-determined last fair price; relevant conditions include 48-hour rescheduling and 55-minute completion rules. Those are not automatically equivalent to sportsbook void/refund semantics.
 
-The retained official PDF SHA256 is `1daaea87a853adcb485bdb80fb8bd5c5fa7c831d8e237f7446bc16ea43705f5a`. Re-verify when rules change. Retain full contract terms and their hash alongside the market rules hash and review version; short API `rules_primary` is insufficient. Current mapping schema does not yet persist the full terms hash, and payout modeling does not yet represent exceptional outcomes. Close those gaps before live candidate approval.
+The retained official PDF SHA256 is `1daaea87a853adcb485bdb80fb8bd5c5fa7c831d8e237f7446bc16ea43705f5a`. Re-verify when rules change. Retain full contract terms and their hash alongside the market rules hash and review version; short API `rules_primary` is insufficient. Mapping v2 now persists full venue/provider document hashes and checks observed documents; conservative exceptional payout bounds are implemented. No evidenced live exceptional-probability bound or full authoritative provider-rule capture exists, so live candidate approval remains blocked.
 
 For general settlement states `s`, the correct expected profit is `C × sum(probability(s) × payout_per_contract(s)) − C × ask − expected_total_fees`. State probabilities/payouts must be supported by evidence or conservative bounds, not invented. A sportsbook conditional win probability alone does not identify unconditional expected Kalshi payout when exceptional settlement differs. If bounds cannot establish the required net edge, reject or leave unscored.
 
@@ -65,7 +65,11 @@ Require net edge strictly greater than the configured threshold and all non-econ
 
 Sources: [official fee schedule](https://kalshi.com/docs/kalshi-fee-schedule.pdf), [rounding documentation](https://docs.kalshi.com/getting_started/fee_rounding), [lifecycle/event fee updates](https://docs.kalshi.com/websockets/market-and-event-lifecycle).
 
-## CURRENT WORK CYCLE — EXECUTE NEXT
+## Current continuation state
+
+The bounded discovery/settlement cycle described in CURRENT_CYCLE_REPORT.md is complete: 415 observed markets across 16 events, eight unapproved team/line proposals, mandatory settlement provenance and lower-bound scoring implemented. One new Owls snapshot had aggregate age 3 seconds but every event quote failed the 15-second timestamp policy. No economically eligible matched market exists. Next focus is source timestamp semantics and event-level current-price evidence; do not repeat completed work or weaken gates. Demo API order integration and demo trades remain much later, after evidence and risk/replay readiness.
+
+## CURRENT WORK CYCLE — CONTINUATION CHECKLIST
 
 Proceed in order where possible; preserve completed integration evidence.
 

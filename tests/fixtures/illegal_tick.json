@@ -200,7 +200,17 @@
     },
     "yes_side": "HOME",
     "approved": true,
-    "rules_hash": "e93a1a0001016d5ffd3735f3d212f373990f3d639ec99ce1678b5de384a36cf1"
+    "rules_hash": "e93a1a0001016d5ffd3735f3d212f373990f3d639ec99ce1678b5de384a36cf1",
+    "settlement_review": {
+      "terms_url": "https://example.invalid/synthetic-terms",
+      "terms_hash": "46d8e7b820c2184ba9f5894e816f6a2c710a6231914b7fa3e1d5b045d0a710b0",
+      "provider_rules_url": "https://example.invalid/synthetic-source-rules",
+      "provider_rules_hash": "6151ea5f903ddcb216bc0986959244012f0a5b5922a5a416ca7a6c744d9f74c9",
+      "disposition": "VERIFIED_BINARY",
+      "reviewed": true,
+      "evidence": "SYNTHETIC regression-only exhaustive matching binary payouts, no exceptional states",
+      "exceptional_probability_upper": "0"
+    }
   },
   "event_status": "OPEN_PREGAME",
   "strategy_config": {
@@ -208,5 +218,7 @@
     "fee_reviewed_on": "2026-09-17",
     "fee_series_ticker": "SYNTH-NFL",
     "fee_event_ticker": "SYNTH-NFL-EVENT"
-  }
+  },
+  "terms_document": "synthetic binary venue terms",
+  "provider_rules_document": "synthetic binary source rules"
 }

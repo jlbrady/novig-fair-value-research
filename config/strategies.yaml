@@ -1,5 +1,5 @@
-version: kalshi-baseline-v1
-mapping_version: kalshi-reviewed-v1
+version: kalshi-baseline-v2
+mapping_version: kalshi-reviewed-v2
 # Research assumptions only: must review selected series and account fee schedule.
 fee_coefficient: 0.07
 fee_multiplier: 1

@@ -36,3 +36,5 @@ Fee review must cover the exact event as well as its series, including event-lev
 Optional local container: `docker build -t kalshi-fair-value-research:local .` then `docker run --rm kalshi-fair-value-research:local`. Dependencies use the validated lock as constraints; credentials and raw data are excluded from the image.
 
 [First live integration audit](docs/LIVE_INTEGRATION_AUDIT.md) records successful authentication/snapshot capture and the exceptional-settlement blocker. Live candidate approval remains disabled.
+
+[Current cycle report](docs/CURRENT_CYCLE_REPORT.md): settlement provenance/bounds and bounded discovery diagnostics. Reproduce historical overlap with `.venv/bin/python research/overlap_audit.py`; `--refresh-source` explicitly permits one new Owls snapshot. No live comparison is approved.

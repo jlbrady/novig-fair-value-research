@@ -1,8 +1,9 @@
 from decimal import Decimal
 from hashlib import sha256
 
-from nfr.domain import BookState
+from nfr.domain import BookState, SettlementReview
 from nfr.kalshi import fee_per_contract
+from nfr.settlement import payout_bounds
 from nfr.storage import dumps
 
 D = Decimal
@@ -85,7 +86,12 @@ def evaluate(fair, mapping, book, side, ticks, now, risk, strategy):
         and liquidity["spread_ticks"] > risk.max_spread_ticks
     ):
         reasons.append("SPREAD_TOO_WIDE")
-    raw_edge = fair.probability - ask if ask is not None else None
+    settlement = SettlementReview.model_validate(mapping.settlement_review)
+    bounds = payout_bounds(fair.probability, settlement)
+    if bounds is None:
+        reasons.append("UNRESOLVED_SETTLEMENT")
+    conditional_binary_edge = fair.probability - ask if ask is not None else None
+    raw_edge = bounds[0] - ask if bounds is not None and ask is not None else None
     total_allowance = (
         fair.uncertainty
         + (fee or D(0))
@@ -111,6 +117,10 @@ def evaluate(fair, mapping, book, side, ticks, now, risk, strategy):
         "displayed_participation_capacity_contracts": participation_capacity,
         "trailing_volume_status": "UNMEASURED",
         "fee_per_contract": fee,
+        "conditional_binary_edge": conditional_binary_edge,
+        "expected_payout_bounds": bounds,
+        "edge_basis": "conservative_expected_payout_lower_bound" if bounds else "UNSCORED",
+        "evaluated_contracts": risk.min_contracts,
         "raw_edge": raw_edge,
         "estimated_net_edge": net_edge,
         "required_threshold": strategy.required_net_edge,

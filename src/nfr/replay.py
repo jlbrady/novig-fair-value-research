@@ -1,5 +1,6 @@
 import json
 from decimal import Decimal
+from hashlib import sha256
 from pathlib import Path
 
 from nfr.config import Providers, load_config
@@ -21,7 +22,12 @@ def replay(path: Path, store: Store | None = None):
         provider = provider.model_copy(
             update={"bookmakers": (*provider.bookmakers, *fixture["additional_sources"])}
         )
-    venue_market, yes_side, approved = parse_market(fixture["kalshi_market"], fixture["review"])
+    venue_market, yes_side, approved = parse_market(
+        fixture["kalshi_market"],
+        fixture["review"],
+        sha256(fixture.get("terms_document", "").encode()).hexdigest(),
+        sha256(fixture.get("provider_rules_document", "").encode()).hexdigest(),
+    )
     book = Book(fixture["kalshi_market"]["ticker"], fixture["kalshi_market"]["event_ticker"])
     book.bootstrap_lifecycle(fixture["kalshi_market"]["status"], fixture["event_status"])
     if fixture.get("strategy_config"):
@@ -75,6 +81,7 @@ def replay(path: Path, store: Store | None = None):
                 approved,
                 rules_hash(fixture["kalshi_market"]),
                 series_ticker=fixture["kalshi_market"]["series_ticker"],
+                settlement_review=fixture["review"].get("settlement_review"),
             )
             for side in ["HOME", "AWAY"]:
                 fair = estimate(quotes, side, now, risk)

@@ -21,3 +21,7 @@ Validation: 64 tests passed; Ruff lint/format, package dependency check, persist
 ## E004 — First live integration validation
 
 Signed Kalshi read and 20-second WS snapshot succeeded; one Owls snapshot returned 16 NFL spread quotes. Zero book deltas observed. Full terms revealed exceptional fair-price settlement requiring payout modeling before mapping approval. All approval gates remain closed. See LIVE_INTEGRATION_AUDIT.md. No orders, subscription changes or paid infrastructure purchases.
+
+## E005 — Settlement bounds and bounded overlap audit
+
+Hypothesis: exact main-line cross-provider proposals exist, but valid economic signals require settlement and timestamp evidence. Dataset: recorded public KXNFLSPREAD pages plus one additional Owls NFL snapshot, 2026-09-17. Method: bounded pagination, explicit diagnostic aliases/thresholds, provenance-checked settlement review, worst-case expected-payout bounds. Results: 415 markets/16 events, eight unapproved proposals, all 16 source quotes fail timestamp policy. 82 regression tests pass. Full provider rules unavailable from the official page (451), no evidenced exceptional bound. No eligible joint sample or trades. Assumptions, red-team concerns, costs and decision are in CURRENT_CYCLE_REPORT.md; next task is source timestamp semantics/event-level freshness.

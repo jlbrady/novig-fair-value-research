@@ -95,6 +95,71 @@
       ],
       "title": "Market",
       "type": "object"
+    },
+    "SettlementReview": {
+      "additionalProperties": false,
+      "properties": {
+        "terms_url": {
+          "default": "",
+          "title": "Terms Url",
+          "type": "string"
+        },
+        "terms_hash": {
+          "default": "",
+          "title": "Terms Hash",
+          "type": "string"
+        },
+        "provider_rules_url": {
+          "default": "",
+          "title": "Provider Rules Url",
+          "type": "string"
+        },
+        "provider_rules_hash": {
+          "default": "",
+          "title": "Provider Rules Hash",
+          "type": "string"
+        },
+        "disposition": {
+          "default": "UNRESOLVED",
+          "enum": [
+            "UNRESOLVED",
+            "VERIFIED_BINARY",
+            "BOUNDED"
+          ],
+          "title": "Disposition",
+          "type": "string"
+        },
+        "reviewed": {
+          "default": false,
+          "title": "Reviewed",
+          "type": "boolean"
+        },
+        "evidence": {
+          "default": "",
+          "title": "Evidence",
+          "type": "string"
+        },
+        "exceptional_probability_upper": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Exceptional Probability Upper"
+        }
+      },
+      "title": "SettlementReview",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -122,12 +187,15 @@
       "title": "Rules Hash",
       "type": "string"
     },
+    "settlement_review": {
+      "$ref": "#/$defs/SettlementReview"
+    },
     "validated": {
       "title": "Validated",
       "type": "boolean"
     },
     "version": {
-      "default": "kalshi-reviewed-v1",
+      "default": "kalshi-reviewed-v2",
       "title": "Version",
       "type": "string"
     },

@@ -13,3 +13,9 @@ Quotes retain raw American/decimal odds, normalized odds, source family, raw rec
 Fee amounts use dollars and contract quantities. Conservative single-fill estimate aligns price*quantity plus six-decimal trade fee to configured account precision, without accumulator rebate assumptions. No fill, P&L or legal position sizing is implied by a candidate.
 
 Raw streams kalshi_rest/kalshi_ws are separate from old stored history; old data are not loaded or relabeled. JSONL remains single-writer, requires truncated-line auditing and duplicate-ID deduplication. Full historical fill/order/settlement replay is a later phase.
+
+## Settlement review and mapping v2
+
+Mapping now embeds typed SettlementReview: full terms URL/SHA256, provider rules URL/SHA256, disposition UNRESOLVED/VERIFIED_BINARY/BOUNDED, reviewed state, evidence and optional exceptional_probability_upper. parse_market checks independently supplied observed document hashes against the review; missing/changed provenance prevents approval. Synthetic fixtures contain explicit fictional document bytes and approvals; they must never become live reviews. Mapping/strategy versions are now kalshi-reviewed-v2 / kalshi-baseline-v2.
+
+Decisions distinguish conditional_binary_edge from economic raw_edge. expected_payout_bounds and edge_basis identify conservative lower-bound scoring; evaluated_contracts records fee quantity. Unresolved settlement sets bounds/raw_edge/estimated_net_edge to null and records UNRESOLVED_SETTLEMENT. JSON Schema includes SettlementReview. Historical v1 decisions retain their original interpretation and must not be merged without version-aware analysis.
