@@ -1,0 +1,445 @@
+{
+  "version": "multisport-conditional-research-v1",
+  "captured_at": "2026-09-17T21:37:44.517635+00:00",
+  "execution_enabled": false,
+  "settlement_assumption": "normal binary resolution; rare exceptional payouts unpriced",
+  "profiles": {
+    "NFL": {
+      "primary_provider": "owls_insight",
+      "owls_sport": "nfl",
+      "owls_league": "NFL",
+      "event_sport": "americanfootball",
+      "canonical_rules": "INCLUDING_OVERTIME",
+      "exact_provider_league": null,
+      "event_refresh_policy": true,
+      "event_refresh_max_age_seconds": "120",
+      "rules_confirmed": true,
+      "sport_key": "americanfootball_nfl",
+      "league": "NFL",
+      "markets": [
+        "spreads"
+      ],
+      "bookmakers": [
+        "pinnacle"
+      ],
+      "poll_interval_seconds": 10,
+      "max_requests_per_run": 5
+    },
+    "MLB": {
+      "primary_provider": "owls_insight",
+      "owls_sport": "mlb",
+      "owls_league": "MLB",
+      "event_sport": "baseball",
+      "canonical_rules": "INCLUDING_EXTRA_INNINGS",
+      "exact_provider_league": null,
+      "event_refresh_policy": true,
+      "event_refresh_max_age_seconds": "120",
+      "rules_confirmed": true,
+      "sport_key": "baseball_mlb",
+      "league": "MLB",
+      "markets": [
+        "h2h",
+        "totals"
+      ],
+      "bookmakers": [
+        "pinnacle"
+      ],
+      "poll_interval_seconds": 10,
+      "max_requests_per_run": 5
+    },
+    "EPL": {
+      "primary_provider": "owls_insight",
+      "owls_sport": "soccer",
+      "owls_league": "England - Premier League",
+      "event_sport": "soccer",
+      "canonical_rules": "REGULATION_ONLY",
+      "exact_provider_league": "England - Premier League",
+      "event_refresh_policy": true,
+      "event_refresh_max_age_seconds": "120",
+      "rules_confirmed": true,
+      "sport_key": "soccer",
+      "league": "EPL",
+      "markets": [
+        "totals"
+      ],
+      "bookmakers": [
+        "pinnacle"
+      ],
+      "poll_interval_seconds": 10,
+      "max_requests_per_run": 5
+    },
+    "UCL": {
+      "primary_provider": "owls_insight",
+      "owls_sport": "soccer",
+      "owls_league": "UEFA - Champions League",
+      "event_sport": "soccer",
+      "canonical_rules": "REGULATION_ONLY",
+      "exact_provider_league": "UEFA - Champions League",
+      "event_refresh_policy": true,
+      "event_refresh_max_age_seconds": "120",
+      "rules_confirmed": true,
+      "sport_key": "soccer",
+      "league": "UCL",
+      "markets": [
+        "totals"
+      ],
+      "bookmakers": [
+        "pinnacle"
+      ],
+      "poll_interval_seconds": 10,
+      "max_requests_per_run": 5
+    },
+    "ATP": {
+      "primary_provider": "owls_insight",
+      "owls_sport": "tennis",
+      "owls_league": "ATP",
+      "event_sport": "tennis",
+      "canonical_rules": "MATCH_WINNER",
+      "exact_provider_league": null,
+      "event_refresh_policy": true,
+      "event_refresh_max_age_seconds": "120",
+      "rules_confirmed": true,
+      "sport_key": "tennis",
+      "league": "ATP",
+      "markets": [
+        "h2h"
+      ],
+      "bookmakers": [
+        "pinnacle"
+      ],
+      "poll_interval_seconds": 10,
+      "max_requests_per_run": 5
+    },
+    "WTA": {
+      "primary_provider": "owls_insight",
+      "owls_sport": "tennis",
+      "owls_league": "WTA",
+      "event_sport": "tennis",
+      "canonical_rules": "MATCH_WINNER",
+      "exact_provider_league": null,
+      "event_refresh_policy": true,
+      "event_refresh_max_age_seconds": "120",
+      "rules_confirmed": true,
+      "sport_key": "tennis",
+      "league": "WTA",
+      "markets": [
+        "h2h"
+      ],
+      "bookmakers": [
+        "pinnacle"
+      ],
+      "poll_interval_seconds": 10,
+      "max_requests_per_run": 5
+    },
+    "NBA": {
+      "primary_provider": "owls_insight",
+      "owls_sport": "nba",
+      "owls_league": "NBA",
+      "event_sport": "basketball",
+      "canonical_rules": "INCLUDING_OVERTIME",
+      "exact_provider_league": null,
+      "event_refresh_policy": true,
+      "event_refresh_max_age_seconds": "120",
+      "rules_confirmed": true,
+      "sport_key": "basketball_nba",
+      "league": "NBA",
+      "markets": [
+        "h2h"
+      ],
+      "bookmakers": [
+        "pinnacle"
+      ],
+      "poll_interval_seconds": 10,
+      "max_requests_per_run": 5
+    },
+    "NHL": {
+      "primary_provider": "owls_insight",
+      "owls_sport": "nhl",
+      "owls_league": "NHL",
+      "event_sport": "icehockey",
+      "canonical_rules": "INCLUDING_OVERTIME_SHOOTOUT",
+      "exact_provider_league": null,
+      "event_refresh_policy": true,
+      "event_refresh_max_age_seconds": "120",
+      "rules_confirmed": true,
+      "sport_key": "icehockey_nhl",
+      "league": "NHL",
+      "markets": [
+        "h2h"
+      ],
+      "bookmakers": [
+        "pinnacle"
+      ],
+      "poll_interval_seconds": 10,
+      "max_requests_per_run": 5
+    },
+    "NCAAF": {
+      "primary_provider": "owls_insight",
+      "owls_sport": "ncaaf",
+      "owls_league": "NCAA",
+      "event_sport": "americanfootball",
+      "canonical_rules": "INCLUDING_OVERTIME",
+      "exact_provider_league": null,
+      "event_refresh_policy": true,
+      "event_refresh_max_age_seconds": "120",
+      "rules_confirmed": true,
+      "sport_key": "americanfootball_ncaaf",
+      "league": "NCAAF",
+      "markets": [
+        "h2h"
+      ],
+      "bookmakers": [
+        "pinnacle"
+      ],
+      "poll_interval_seconds": 10,
+      "max_requests_per_run": 5
+    }
+  },
+  "mappings": [
+    {
+      "mapping": {
+        "kalshi_event_ticker": "KXWTAMATCH-26SEP17KOSSAM",
+        "kalshi_market_ticker": "KXWTAMATCH-26SEP17KOSSAM-KOS",
+        "kalshi_series_ticker": "KXWTAMATCH",
+        "market": {
+          "event": {
+            "away_team": "Liudmila Samsonova",
+            "home_team": "Marta Kostyuk",
+            "league": "WTA",
+            "period": "FULL_GAME",
+            "rules": "MATCH_WINNER",
+            "scheduled_start": "2026-09-17T23:00:00Z",
+            "sport": "tennis"
+          },
+          "market_type": "MONEY",
+          "participant_id": null,
+          "period": "FULL_GAME",
+          "strike": null
+        },
+        "reason": "exact pair/line and milestone start; normal-settlement research only",
+        "rules_hash": "7e1492db93d2a10f94744a67b42c1fcc8c5ff367f066bcd52a05c08265b89159",
+        "semantics_validated": true,
+        "settlement_review": {
+          "disposition": "UNRESOLVED",
+          "evidence": "",
+          "exceptional_probability_upper": null,
+          "provider_rules_hash": "",
+          "provider_rules_url": "",
+          "reviewed": false,
+          "terms_hash": "",
+          "terms_url": ""
+        },
+        "validated": false,
+        "version": "kalshi-reviewed-v2",
+        "yes_side": "HOME"
+      },
+      "fee_parameters": {
+        "balance_precision": ".01 conservative assumption",
+        "event_history_complete": true,
+        "multiplier": "1",
+        "type": "quadratic_with_maker_fees"
+      },
+      "contract_terms": {
+        "sha256": "f56411d3bc76c0d9f693433dfbabce09c452a18eb05ce36f6565fe2db793e17a",
+        "url": "https://assets.kalshi.com/contract_terms/ACHIEVEMENTS.pdf"
+      },
+      "requires_fresh_metadata_and_source_before_reuse": true
+    },
+    {
+      "mapping": {
+        "kalshi_event_ticker": "KXMLBGAME-26SEP171915PHINYM",
+        "kalshi_market_ticker": "KXMLBGAME-26SEP171915PHINYM-NYM",
+        "kalshi_series_ticker": "KXMLBGAME",
+        "market": {
+          "event": {
+            "away_team": "Philadelphia Phillies",
+            "home_team": "New York Mets",
+            "league": "MLB",
+            "period": "FULL_GAME",
+            "rules": "INCLUDING_EXTRA_INNINGS",
+            "scheduled_start": "2026-09-17T23:15:00Z",
+            "sport": "baseball"
+          },
+          "market_type": "MONEY",
+          "participant_id": null,
+          "period": "FULL_GAME",
+          "strike": null
+        },
+        "reason": "exact pair/line and milestone start; normal-settlement research only",
+        "rules_hash": "7dcaee991bb6d99a906f8e9170d67a85d173ef462dc1683b11dcae70bec373d7",
+        "semantics_validated": true,
+        "settlement_review": {
+          "disposition": "UNRESOLVED",
+          "evidence": "",
+          "exceptional_probability_upper": null,
+          "provider_rules_hash": "",
+          "provider_rules_url": "",
+          "reviewed": false,
+          "terms_hash": "",
+          "terms_url": ""
+        },
+        "validated": false,
+        "version": "kalshi-reviewed-v2",
+        "yes_side": "HOME"
+      },
+      "fee_parameters": {
+        "balance_precision": ".01 conservative assumption",
+        "event_history_complete": true,
+        "multiplier": "0.5",
+        "type": "quadratic_with_maker_fees"
+      },
+      "contract_terms": {
+        "sha256": "46b02443153f4692acb3bac3d3aedabe93e837b08c80323013c8dce117ebb6e7",
+        "url": "https://assets.kalshi.com/contract_terms/BASEBALLGAMEWIN.pdf"
+      },
+      "requires_fresh_metadata_and_source_before_reuse": true
+    },
+    {
+      "mapping": {
+        "kalshi_event_ticker": "KXMLBGAME-26SEP171940DETCWS",
+        "kalshi_market_ticker": "KXMLBGAME-26SEP171940DETCWS-CWS",
+        "kalshi_series_ticker": "KXMLBGAME",
+        "market": {
+          "event": {
+            "away_team": "Detroit Tigers",
+            "home_team": "Chicago White Sox",
+            "league": "MLB",
+            "period": "FULL_GAME",
+            "rules": "INCLUDING_EXTRA_INNINGS",
+            "scheduled_start": "2026-09-17T23:40:00Z",
+            "sport": "baseball"
+          },
+          "market_type": "MONEY",
+          "participant_id": null,
+          "period": "FULL_GAME",
+          "strike": null
+        },
+        "reason": "exact pair/line and milestone start; normal-settlement research only",
+        "rules_hash": "cd03a5eed404e0b5d1c2d745c2a4ae47748d9edcc1a9413837a6babedbd672db",
+        "semantics_validated": true,
+        "settlement_review": {
+          "disposition": "UNRESOLVED",
+          "evidence": "",
+          "exceptional_probability_upper": null,
+          "provider_rules_hash": "",
+          "provider_rules_url": "",
+          "reviewed": false,
+          "terms_hash": "",
+          "terms_url": ""
+        },
+        "validated": false,
+        "version": "kalshi-reviewed-v2",
+        "yes_side": "HOME"
+      },
+      "fee_parameters": {
+        "balance_precision": ".01 conservative assumption",
+        "event_history_complete": true,
+        "multiplier": "0.5",
+        "type": "quadratic_with_maker_fees"
+      },
+      "contract_terms": {
+        "sha256": "46b02443153f4692acb3bac3d3aedabe93e837b08c80323013c8dce117ebb6e7",
+        "url": "https://assets.kalshi.com/contract_terms/BASEBALLGAMEWIN.pdf"
+      },
+      "requires_fresh_metadata_and_source_before_reuse": true
+    },
+    {
+      "mapping": {
+        "kalshi_event_ticker": "KXNFLSPREAD-26SEP17DETBUF",
+        "kalshi_market_ticker": "KXNFLSPREAD-26SEP17DETBUF-BUF6",
+        "kalshi_series_ticker": "KXNFLSPREAD",
+        "market": {
+          "event": {
+            "away_team": "Detroit Lions",
+            "home_team": "Buffalo Bills",
+            "league": "NFL",
+            "period": "FULL_GAME",
+            "rules": "INCLUDING_OVERTIME",
+            "scheduled_start": "2026-09-18T00:15:00Z",
+            "sport": "americanfootball"
+          },
+          "market_type": "SPREAD",
+          "participant_id": null,
+          "period": "FULL_GAME",
+          "strike": "-5.5"
+        },
+        "reason": "exact pair/line and milestone start; normal-settlement research only",
+        "rules_hash": "0035bf982772fc28f4241e266e167ed20b09bd1ca86df04d5a97c57d1609b606",
+        "semantics_validated": true,
+        "settlement_review": {
+          "disposition": "UNRESOLVED",
+          "evidence": "",
+          "exceptional_probability_upper": null,
+          "provider_rules_hash": "",
+          "provider_rules_url": "",
+          "reviewed": false,
+          "terms_hash": "",
+          "terms_url": ""
+        },
+        "validated": false,
+        "version": "kalshi-reviewed-v2",
+        "yes_side": "HOME"
+      },
+      "fee_parameters": {
+        "balance_precision": ".01 conservative assumption",
+        "event_history_complete": true,
+        "multiplier": "1",
+        "type": "quadratic_with_maker_fees"
+      },
+      "contract_terms": {
+        "sha256": "1daaea87a853adcb485bdb80fb8bd5c5fa7c831d8e237f7446bc16ea43705f5a",
+        "url": "https://assets.kalshi.com/contract_terms/FOOTBALLSPREAD.pdf"
+      },
+      "requires_fresh_metadata_and_source_before_reuse": true
+    },
+    {
+      "mapping": {
+        "kalshi_event_ticker": "KXEPLTOTAL-26SEP19TOTAVL",
+        "kalshi_market_ticker": "KXEPLTOTAL-26SEP19TOTAVL-3",
+        "kalshi_series_ticker": "KXEPLTOTAL",
+        "market": {
+          "event": {
+            "away_team": "Aston Villa",
+            "home_team": "Tottenham Hotspur",
+            "league": "EPL",
+            "period": "FULL_GAME",
+            "rules": "REGULATION_ONLY",
+            "scheduled_start": "2026-09-19T11:30:00Z",
+            "sport": "soccer"
+          },
+          "market_type": "TOTAL",
+          "participant_id": null,
+          "period": "FULL_GAME",
+          "strike": "2.5"
+        },
+        "reason": "exact pair/line and milestone start; normal-settlement research only",
+        "rules_hash": "d30162f305a1229d35c61039debedc809685d6f2de38bdda8506194af09b5721",
+        "semantics_validated": true,
+        "settlement_review": {
+          "disposition": "UNRESOLVED",
+          "evidence": "",
+          "exceptional_probability_upper": null,
+          "provider_rules_hash": "",
+          "provider_rules_url": "",
+          "reviewed": false,
+          "terms_hash": "",
+          "terms_url": ""
+        },
+        "validated": false,
+        "version": "kalshi-reviewed-v2",
+        "yes_side": "OVER"
+      },
+      "fee_parameters": {
+        "balance_precision": ".01 conservative assumption",
+        "event_history_complete": true,
+        "multiplier": "1",
+        "type": "quadratic"
+      },
+      "contract_terms": {
+        "sha256": "e48e8192f2a52655ecb707871e1f68ac1dbaca9d96bf54d053b712a94f4d09fe",
+        "url": "https://assets.kalshi.com/contract_terms/SOCCERTOTALS.pdf"
+      },
+      "requires_fresh_metadata_and_source_before_reuse": true
+    }
+  ]
+}

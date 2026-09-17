@@ -37,19 +37,24 @@ def normalize(
         try:
             if event["sport_key"] != config.sport_key:
                 raise ValueError("unsupported sport")
+            if config.exact_provider_league and event.get("league") != config.exact_provider_league:
+                raise ValueError("provider league is not exact configured competition")
             canonical = Event(
+                sport=config.event_sport,
                 league=config.league,
                 scheduled_start=utc(event["commence_time"]),
                 home_team=event["home_team"],
                 away_team=event["away_team"],
                 rules=(
-                    "INCLUDING_OVERTIME"
+                    config.canonical_rules
                     if provider == "the_odds_api" or config.rules_confirmed
                     else "UNVERIFIED"
                 ),
             )
             if (
-                event.get("is_live") is True
+                event.get("isLive") is True
+                or event.get("status") in {"live", "finished", "suspended"}
+                or event.get("is_live") is True
                 or event.get("live") is True
                 or canonical.scheduled_start <= received
             ):
@@ -59,7 +64,7 @@ def normalize(
                     continue
                 for market in book["markets"]:
                     if (
-                        market["key"] not in {"h2h", "spreads"}
+                        market["key"] not in {"h2h", "spreads", "totals"}
                         or market["key"] not in config.markets
                     ):
                         continue
@@ -74,12 +79,14 @@ def normalize(
                         )
                         continue
                     outcomes = market["outcomes"]
-                    if len(outcomes) != 2 or {o["name"] for o in outcomes} != {
-                        canonical.home_team,
-                        canonical.away_team,
-                    }:
+                    total = market["key"] == "totals"
+                    names = {o["name"].upper() if total else o["name"] for o in outcomes}
+                    expected = (
+                        {"OVER", "UNDER"} if total else {canonical.home_team, canonical.away_team}
+                    )
+                    if len(outcomes) != 2 or names != expected:
                         failures.append(
-                            {"event_id": event["id"], "reason": "not exact two-way moneyline"}
+                            {"event_id": event["id"], "reason": "not exact two-way market"}
                         )
                         continue
                     strike = None
@@ -102,12 +109,32 @@ def normalize(
                                 }
                             )
                             continue
+                    if total:
+                        strikes = {Decimal(str(o["point"])) for o in outcomes}
+                        if len(strikes) != 1:
+                            failures.append(
+                                {"event_id": event["id"], "reason": "total strike mismatch"}
+                            )
+                            continue
+                        strike = strikes.pop()
+                        if not strike.is_finite() or strike <= 0 or strike % 1 != Decimal(".5"):
+                            failures.append(
+                                {
+                                    "event_id": event["id"],
+                                    "reason": "push/split-line model unsupported",
+                                }
+                            )
+                            continue
                     ts = market.get("last_update", book.get("last_update"))
                     pair = [
                         Quote(
                             market=Market(
                                 event=canonical,
-                                market_type="SPREAD" if market["key"] == "spreads" else "MONEY",
+                                market_type="TOTAL"
+                                if total
+                                else "SPREAD"
+                                if market["key"] == "spreads"
+                                else "MONEY",
                                 strike=strike,
                             ),
                             provider=provider,
@@ -117,7 +144,11 @@ def normalize(
                             else None,
                             source=book["key"],
                             provider_event_id=event["id"],
-                            side="HOME" if o["name"] == canonical.home_team else "AWAY",
+                            side=o["name"].upper()
+                            if total
+                            else "HOME"
+                            if o["name"] == canonical.home_team
+                            else "AWAY",
                             odds_decimal=american_to_decimal(o["price"])
                             if odds_format == "american"
                             else o["price"],
@@ -130,7 +161,37 @@ def normalize(
                             .get("freshness", {})
                             .get("ageSeconds"),
                             provider_received_monotonic_ns=received_monotonic_ns,
-                            provider_metadata=metadata or {},
+                            provider_metadata={
+                                **(metadata or {}),
+                                **(
+                                    {
+                                        "event_observation": {
+                                            k: event.get(k)
+                                            for k in (
+                                                "lastUpdate",
+                                                "seenAt",
+                                                "isLive",
+                                                "freshness",
+                                                "status",
+                                            )
+                                        }
+                                    }
+                                    if provider == "owls_insight"
+                                    else {}
+                                ),
+                            },
+                            observed_refresh_timestamp=(
+                                datetime.fromtimestamp(
+                                    event["freshness"]["refreshedAt"] / 1000, UTC
+                                )
+                                if config.event_refresh_policy
+                                and type(event.get("freshness", {}).get("refreshedAt"))
+                                in (int, float)
+                                else None
+                            ),
+                            freshness_basis="provider_event_refresh"
+                            if config.event_refresh_policy
+                            else "provider_last_update",
                             source_timestamp=utc(ts) if ts else None,
                             timestamp_kind="provider_market_last_update"
                             if market.get("last_update")

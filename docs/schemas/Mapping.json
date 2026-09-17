@@ -190,6 +190,11 @@
     "settlement_review": {
       "$ref": "#/$defs/SettlementReview"
     },
+    "semantics_validated": {
+      "default": false,
+      "title": "Semantics Validated",
+      "type": "boolean"
+    },
     "validated": {
       "title": "Validated",
       "type": "boolean"

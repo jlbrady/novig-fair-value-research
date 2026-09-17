@@ -90,3 +90,29 @@ def replay(path: Path, store: Store | None = None):
                 if store:
                     store.append("derived/opportunities", record)
     return records
+
+
+def replay_decision(record):
+    """Recompute a recorded decision from its full inputs; not a WS continuity replay."""
+    from nfr.config import Risk, Strategy
+    from nfr.domain import FairValue, Mapping
+
+    mapping = Mapping.model_validate(record["mapping"])
+    book = Book(mapping.kalshi_market_ticker, mapping.kalshi_event_ticker)
+    for level in record["book_levels"]:
+        book.levels[level["side"]][Decimal(level["price"])] = Decimal(level["contracts"])
+    book.state = BookState(record["book_state"])
+    book.last_received = (
+        utc(record["book_received_timestamp"]) if record["book_received_timestamp"] else None
+    )
+    book.bootstrap_lifecycle(record["market_status"], record["event_status"])
+    return evaluate(
+        FairValue.model_validate(record["fair_value"]),
+        mapping,
+        book,
+        record["side"],
+        {Decimal(p) for p in record["ticks"]},
+        utc(record["timestamp"]),
+        Risk.model_validate(record["risk_config"]),
+        Strategy.model_validate(record["strategy_config"]),
+    )

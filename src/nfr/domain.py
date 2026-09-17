@@ -17,7 +17,7 @@ def utc(value: str | datetime) -> datetime:
 
 
 class Model(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = ConfigDict(frozen=True, extra="forbid", validate_default=True)
 
 
 class SettlementReview(Model):
@@ -113,6 +113,8 @@ class Quote(Model):
     source_family: str | None = None
     provider_freshness_age_seconds: Decimal | None = None
     provider_received_monotonic_ns: int | None = None
+    observed_refresh_timestamp: datetime | None = None
+    freshness_basis: str = "provider_last_update"
     provider_metadata: dict = {}
     source_timestamp: datetime | None
     timestamp_kind: str = "provider_market_last_update"
@@ -122,7 +124,12 @@ class Quote(Model):
     status: str = "OPEN"
     raw_payload_id: str
 
-    @field_validator("source_timestamp", "received_timestamp", "processed_timestamp")
+    @field_validator(
+        "source_timestamp",
+        "received_timestamp",
+        "processed_timestamp",
+        "observed_refresh_timestamp",
+    )
     @classmethod
     def timestamps(cls, v):
         return utc(v) if v is not None else None
@@ -143,6 +150,7 @@ class Mapping(Model):
     yes_side: str
     rules_hash: str
     settlement_review: SettlementReview = Field(default_factory=SettlementReview)
+    semantics_validated: bool = False
     validated: bool
     version: str = "kalshi-reviewed-v2"
     reason: str

@@ -48,16 +48,28 @@ def match(
     elif external != venue:
         reason = "event/market semantics mismatch"
     elif (
-        external.event.league != "NFL"
-        or external.market_type not in {"MONEY", "SPREAD"}
+        external.event.league
+        not in {"NFL", "MLB", "NBA", "NHL", "NCAAF", "EPL", "UCL", "ATP", "WTA"}
+        or external.market_type not in {"MONEY", "SPREAD", "TOTAL"}
         or external.period != "FULL_GAME"
         or external.event.period != "FULL_GAME"
-        or external.event.rules != "INCLUDING_OVERTIME"
+        or external.event.rules
+        != (
+            {
+                "MLB": "INCLUDING_EXTRA_INNINGS",
+                "EPL": "REGULATION_ONLY",
+                "UCL": "REGULATION_ONLY",
+                "ATP": "MATCH_WINNER",
+                "WTA": "MATCH_WINNER",
+                "NHL": "INCLUDING_OVERTIME_SHOOTOUT",
+            }.get(external.event.league, "INCLUDING_OVERTIME")
+        )
         or external.participant_id is not None
-        or yes_side not in {"HOME", "AWAY"}
+        or yes_side
+        not in ({"OVER", "UNDER"} if external.market_type == "TOTAL" else {"HOME", "AWAY"})
         or (external.market_type == "MONEY" and external.strike is not None)
         or (
-            external.market_type == "SPREAD"
+            external.market_type in {"SPREAD", "TOTAL"}
             and (
                 external.strike is None
                 or not external.strike.is_finite()

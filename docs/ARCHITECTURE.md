@@ -31,3 +31,15 @@ SettlementReview is now mandatory for validated mapping and economically scored 
 For an evidenced upper bound e covering all mismatched settlement/conditioning states, conditional probability q on matching states, and exceptional payout in [0,1], expected payout lies in [(1-e)q, q+e(1-q)]. Evaluate each canonical side separately using its conditional q. Signals use the lower bound before fees/risk buffers. This requires evidence for both e and the conditional probability interpretation; the code does not manufacture that evidence. No current live review qualifies.
 
 research/overlap_audit.py enforces at most five discovery page reads and 90 seconds, with no new Owls read unless --refresh-source is supplied (one snapshot maximum). Recorded pages are reused as historical observations; cursor exhaustion does not imply an atomic current market census. Explicit aliases and rule text generate proposals only; they do not validate start times or semantic mappings.
+
+## Multisport and shared sequences
+
+Sport profiles and exact proposal checks live in src/nfr/sports.py. Owls now supports NFL/MLB/NBA/NHL/NCAAF/soccer/tennis routes; exact EPL competition filtering prevents U21/country leakage. Half-point TOTAL uses OVER/UNDER; soccer is REGULATION_ONLY, MLB includes extra innings, NHL includes shootout, tennis is match winner. Three-way soccer, unsupported units and integer/quarter lines fail normalization.
+
+One shared orderbook subscription covers all selected markets. SubscriptionBooks validates every sequenced message by sid, including control messages, before routing to individual ladders. This replaces the earlier incorrect one-subscribe-per-market assumption: the live server merged those requests. Gaps/duplicates invalidate state.
+
+Opt-in research profiles distinguish observed_refresh_timestamp/freshness_basis from source_timestamp. A provisional research-only 120s event-refresh/60s book policy applies to the captured sample; default live policy remains unchanged. Conditional research pricing/classification proceeds under normal-settlement assumptions while preserving NO_TRADE for unapproved unconditional economics. replay_decision verifies full recorded decision inputs, not raw continuity or fills. See MULTISPORT_RESEARCH_REPORT.md.
+
+## Offline observation analysis
+
+nfr.observations deduplicates decision IDs, groups consecutive economic states per ticker/contract side and counts contiguous conditional candidate episodes. It measures receipt-time as-of forward bid/reference diagnostics, excluding stale/invalid endpoints and censoring targets beyond capture end. research/analyze_multisport_sample.py checks capture scope/count and full-input decision replay before writing derived/multisport_observation_analysis.json. No future backfill, execution or independence claim. See OBSERVATION_ANALYSIS_REPORT.md.

@@ -186,3 +186,19 @@ async def test_malformed_response_retained_before_sdk_validation(tmp_path):
     with pytest.raises(RuntimeError):
         await recorder.record_once()
     assert (tmp_path / "raw/owls_insight.jsonl").exists()
+
+
+def test_event_refresh_evidence_is_retained_separately_from_feed_freshness():
+    body = payload()
+    observed = {
+        "lastUpdate": 123,
+        "seenAt": 456,
+        "isLive": False,
+        "freshness": {"refreshedAt": 456, "refreshedAgeSeconds": 65, "stale": False},
+        "status": "scheduled",
+    }
+    body["data"][0].update(observed)
+    quotes, _ = norm(body)
+    assert quotes
+    assert quotes[0].provider_metadata["event_observation"] == observed
+    assert quotes[0].provider_metadata["freshness"] == body["meta"]["freshness"]

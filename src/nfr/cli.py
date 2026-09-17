@@ -10,6 +10,7 @@ from nfr.monitoring import configure_logging
 from nfr.owls import OwlsInsight
 from nfr.providers import OddsAPI
 from nfr.replay import replay
+from nfr.sports import PROFILES, profile
 from nfr.storage import Store, dumps
 
 
@@ -20,7 +21,12 @@ def main():
     r.add_argument("fixture", type=Path)
     r.add_argument("--data-dir", type=Path, default=Path("data"))
     sub.add_parser("record-odds-once")
-    sub.add_parser("record-owls-once")
+    o = sub.add_parser("record-owls-once")
+    o.add_argument(
+        "--league",
+        choices=sorted(PROFILES),
+        help="Explicit sport profile for research normalization",
+    )
     k = sub.add_parser("record-kalshi-once")
     k.add_argument("--series-ticker", required=True)
     args = parser.parse_args()
@@ -38,7 +44,7 @@ def main():
     elif args.command == "record-kalshi-once":
         asyncio.run(record_kalshi(args.series_ticker))
     elif args.command == "record-owls-once":
-        asyncio.run(record_owls())
+        asyncio.run(record_owls(args.league))
     else:
         asyncio.run(record_odds())
 
@@ -53,9 +59,11 @@ async def record_odds():
         print(dumps({"normalized_quotes": len(quotes)}))
 
 
-async def record_owls():
+async def record_owls(league=None):
     settings = Settings()
     providers, _, _ = load_config()
+    if league is not None:
+        providers = profile(league)
     quotes = await OwlsInsight(
         settings.owls_insight_api_key.get_secret_value(), providers, Store(settings.data_dir)
     ).record_once()

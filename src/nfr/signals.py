@@ -19,18 +19,27 @@ def evaluate(fair, mapping, book, side, ticks, now, risk, strategy):
         or strategy.mapping_version != mapping.version
     ):
         reasons.append("UNVALIDATED_MAPPING")
+
+    def freshness_timestamp(q):
+        return (
+            q.observed_refresh_timestamp
+            if q.freshness_basis == "provider_event_refresh"
+            else q.source_timestamp
+        )
+
     reference_stale = any(
-        q.source_timestamp is None
+        freshness_timestamp(q) is None
         or (
             q.provider_freshness_age_seconds is not None
             and q.provider_freshness_age_seconds
             + D(str((now - q.received_timestamp).total_seconds()))
             > risk.reference_max_age_seconds
         )
-        or q.source_timestamp > q.received_timestamp
+        or (q.source_timestamp is not None and q.source_timestamp > q.received_timestamp)
+        or freshness_timestamp(q) > q.received_timestamp
         or q.received_timestamp > q.processed_timestamp
         or q.processed_timestamp > now
-        or D(str((now - q.source_timestamp).total_seconds())) > risk.reference_max_age_seconds
+        or D(str((now - freshness_timestamp(q)).total_seconds())) > risk.reference_max_age_seconds
         for q in fair.quotes
     )
     if reference_stale:
@@ -102,6 +111,12 @@ def evaluate(fair, mapping, book, side, ticks, now, risk, strategy):
     net_edge = raw_edge - total_allowance if raw_edge is not None and fee is not None else None
     if net_edge is None or net_edge <= strategy.required_net_edge:
         reasons.append("EDGE_BELOW_THRESHOLD")
+    conditional_allowance = total_allowance
+    conditional_net = (
+        conditional_binary_edge - conditional_allowance
+        if conditional_binary_edge is not None and fee is not None
+        else None
+    )
     record = {
         "timestamp": now,
         "canonical_event_id": fair.market.event.canonical_event_id,
@@ -118,6 +133,8 @@ def evaluate(fair, mapping, book, side, ticks, now, risk, strategy):
         "trailing_volume_status": "UNMEASURED",
         "fee_per_contract": fee,
         "conditional_binary_edge": conditional_binary_edge,
+        "conditional_estimated_net_edge": conditional_net,
+        "conditional_settlement_assumption": "normal binary resolution; exceptional payouts not priced",
         "expected_payout_bounds": bounds,
         "edge_basis": "conservative_expected_payout_lower_bound" if bounds else "UNSCORED",
         "evaluated_contracts": risk.min_contracts,
@@ -142,5 +159,20 @@ def evaluate(fair, mapping, book, side, ticks, now, risk, strategy):
         "decision": "NO_TRADE" if reasons else "TRADE_CANDIDATE",
         "reasons": reasons or ["EDGE_EXCEEDS_COSTS_AND_ASSUMPTIONS"],
     }
+    research_reasons = list(reasons)
+    if strategy.research_normal_settlement and mapping.semantics_validated:
+        research_reasons = [
+            r
+            for r in reasons
+            if r not in {"UNVALIDATED_MAPPING", "UNRESOLVED_SETTLEMENT", "EDGE_BELOW_THRESHOLD"}
+        ]
+        if conditional_net is None or conditional_net <= strategy.required_net_edge:
+            research_reasons.append("CONDITIONAL_EDGE_BELOW_THRESHOLD")
+        record["research_decision"] = (
+            "NO_RESEARCH_CANDIDATE" if research_reasons else "CONDITIONAL_RESEARCH_CANDIDATE"
+        )
+        record["research_reasons"] = research_reasons
+    else:
+        record["research_decision"] = "NOT_ENABLED"
     record["decision_id"] = sha256(dumps(record).encode()).hexdigest()
     return record

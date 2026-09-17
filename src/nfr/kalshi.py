@@ -122,7 +122,7 @@ class Book:
             self.invalidate()
             raise
 
-    def apply(self, payload, received):
+    def apply(self, payload, received, previous_subscription_sequence=None):
         try:
             msg = payload["msg"]
             if payload["type"] in {"event_fee_update", "event_lifecycle"}:
@@ -145,7 +145,13 @@ class Book:
                 return
             if (
                 payload["sid"] != self.sid
-                or payload["seq"] != self.seq + 1
+                or payload["seq"]
+                != (
+                    self.seq
+                    if previous_subscription_sequence is None
+                    else previous_subscription_sequence
+                )
+                + 1
                 or received < self.last_received
             ):
                 raise ValueError("sequence discontinuity")
@@ -252,7 +258,7 @@ class KalshiClient:
         }
 
     async def stream(self, market_tickers, on_frame, on_disconnect, max_connections=3):
-        # One orderbook subscription per market: sequence is subscription-scoped, not per-market.
+        # One channel subscription for all markets; SubscriptionBooks validates shared sequences.
         for attempt in range(max_connections):
             try:
                 headers = self.auth().headers("GET", urlsplit(self.settings.kalshi_ws_url).path)
@@ -262,23 +268,22 @@ class KalshiClient:
                     ping_interval=15,
                     ping_timeout=15,
                 ) as ws:
-                    for i, ticker in enumerate(market_tickers, 1):
-                        await ws.send(
-                            json.dumps(
-                                {
-                                    "id": i,
-                                    "cmd": "subscribe",
-                                    "params": {
-                                        "channels": ["orderbook_delta"],
-                                        "market_tickers": [ticker],
-                                    },
-                                }
-                            )
-                        )
                     await ws.send(
                         json.dumps(
                             {
-                                "id": len(market_tickers) + 1,
+                                "id": 1,
+                                "cmd": "subscribe",
+                                "params": {
+                                    "channels": ["orderbook_delta"],
+                                    "market_tickers": list(market_tickers),
+                                },
+                            }
+                        )
+                    )
+                    await ws.send(
+                        json.dumps(
+                            {
+                                "id": 2,
                                 "cmd": "subscribe",
                                 "params": {"channels": ["market_lifecycle_v2"]},
                             }
@@ -294,3 +299,55 @@ class KalshiClient:
                 await on_disconnect()
             if attempt + 1 < max_connections:
                 await asyncio.sleep(min(2**attempt, 8))
+
+
+class SubscriptionBooks:
+    """Validate ALL sequenced messages by sid, then route to market-local ladders."""
+
+    def __init__(self, books):
+        self.books = {b.market_id: b for b in books}
+        self.sequences = {}
+        self.last_received = None
+
+    def disconnect(self):
+        for book in self.books.values():
+            book.invalidate(BookState.DISCONNECTED)
+        self.sequences.clear()
+        self.last_received = None
+
+    def apply(self, payload, received):
+        try:
+            if self.last_received is not None and received < self.last_received:
+                raise ValueError("receipt order reversed")
+            self.last_received = received
+            sid, seq = payload.get("sid"), payload.get("seq")
+            previous = self.sequences.get(sid)
+            if seq is not None:
+                if type(sid) is not int or type(seq) is not int or sid < 1 or seq < 1:
+                    raise ValueError("invalid subscription sequence")
+                if previous is not None and seq != previous + 1:
+                    raise ValueError("subscription gap or duplicate")
+                self.sequences[sid] = seq
+            kind = payload.get("type")
+            if kind == "error":
+                raise ValueError("server subscription error")
+            msg = payload.get("msg", {})
+            book = self.books.get(msg.get("market_ticker"))
+            if kind in {"orderbook_snapshot", "orderbook_delta"}:
+                if book is None or seq is None:
+                    raise ValueError("unexpected or unsequenced book frame")
+                if kind == "orderbook_snapshot":
+                    book.snapshot(payload, received)
+                else:
+                    if previous is None or book.state != BookState.READY:
+                        raise ValueError("delta before synchronized snapshot")
+                    book.apply(payload, received, previous_subscription_sequence=previous)
+            elif kind == "market_lifecycle_v2" and book:
+                book.apply(payload, received)
+            elif kind in {"event_fee_update", "event_lifecycle"}:
+                for book in self.books.values():
+                    book.apply(payload, received)
+        except (KeyError, TypeError, ValueError, InvalidOperation):
+            for book in self.books.values():
+                book.invalidate()
+            raise

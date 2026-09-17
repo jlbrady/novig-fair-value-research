@@ -23,6 +23,10 @@ def estimate(quotes, side, now, risk):
             > risk.reference_max_age_seconds
         ):
             valid, reason = False, "provider freshness exceeds limit"
+        if (q.provider_metadata.get("event_observation", {}).get("freshness") or {}).get(
+            "stale"
+        ) is True:
+            valid, reason = False, "event reports stale"
         if q.market != market or q.is_live or q.status != "OPEN":
             valid, reason = False, "invalid/mixed market quotes"
         groups.setdefault(q.source, []).append(q)
@@ -32,8 +36,9 @@ def estimate(quotes, side, now, risk):
     }
     if len(set(families.values())) != len(families):
         valid, reason = False, "correlated source families"
+    sides = {"OVER", "UNDER"} if market.market_type == "TOTAL" else {"HOME", "AWAY"}
     for source, pair in sorted(groups.items()):
-        if len(pair) != 2 or {q.side for q in pair} != {"HOME", "AWAY"}:
+        if len(pair) != 2 or {q.side for q in pair} != sides:
             valid, reason = False, "missing/duplicate side"
             continue
         if (
@@ -42,10 +47,32 @@ def estimate(quotes, side, now, risk):
         ):
             valid, reason = False, "incoherent source pair"
             continue
-        if any(q.source_timestamp is None for q in pair):
+        if any(
+            (
+                q.observed_refresh_timestamp
+                if q.freshness_basis == "provider_event_refresh"
+                else q.source_timestamp
+            )
+            is None
+            for q in pair
+        ):
             valid, reason = False, "missing provider timestamp"
             continue
-        age = max(Decimal(str((now - q.source_timestamp).total_seconds())) for q in pair)
+        age = max(
+            Decimal(
+                str(
+                    (
+                        now
+                        - (
+                            q.observed_refresh_timestamp
+                            if q.freshness_basis == "provider_event_refresh"
+                            else q.source_timestamp
+                        )
+                    ).total_seconds()
+                )
+            )
+            for q in pair
+        )
         ages[source] = age
         if (
             age < 0

@@ -23,6 +23,12 @@ class Settings(BaseSettings):
 class Providers(Model):
     primary_provider: str = "owls_insight"
     owls_sport: str = "nfl"
+    owls_league: str | None = None
+    event_sport: str = "americanfootball"
+    canonical_rules: str = "INCLUDING_OVERTIME"
+    exact_provider_league: str | None = None
+    event_refresh_policy: bool = False
+    event_refresh_max_age_seconds: Decimal = Field(default=120, gt=0)
     rules_confirmed: bool = False
     sport_key: str = "americanfootball_nfl"
     league: str = "NFL"
@@ -45,6 +51,7 @@ class Risk(Model):
 
 
 class Strategy(Model):
+    research_normal_settlement: bool = False
     version: str = "kalshi-baseline-v2"
     mapping_version: str = "kalshi-reviewed-v2"
     fee_coefficient: Decimal = Field(default=Decimal(".07"), ge=0)

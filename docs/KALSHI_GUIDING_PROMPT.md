@@ -1,3 +1,19 @@
+# Superseded guiding prompt
+
+The current governing specification is [KALSHI_GUIDING_PROMPT_UPDATED_2.md](KALSHI_GUIDING_PROMPT_UPDATED_2.md). This file retains earlier instructions and evidence for provenance.
+
+# Current user direction and continuation — 2026-09-17
+
+This section supersedes conflicting earlier restrictions. Research is no longer limited to NFL: explicit profiles cover NFL, MLB, NBA, NHL, NCAAF, EPL, UCL, ATP and WTA. Work concerns odds/propositions, not merely scores. The Odds API incorporation is stopped by user instruction. Demo order integration and trading remain much later.
+
+Proceed with exact normal-settlement research despite rare Kalshi exceptional payouts; keep that tail-risk assumption explicit, do not fabricate its probability, and separate conditional research eligibility from unconditional trade approval. Exceptions must not halt matching or observational capture. Preserve fee, exact participant/line/start, lifecycle and data-quality checks.
+
+The pipeline has completed a real sample on five contracts across NFL/MLB/EPL/WTA: five snapshots, 92 book deltas, no sequence errors, 850 observations with 850 exact full-input decision replays. All conditional net edges were negative and selected event refresh ages failed the provisional 120s research policy. Current profile/term/fee/mapping evidence is in config/research_mappings.json; details and the initial protocol failure are in MULTISPORT_RESEARCH_REPORT.md.
+
+Next primary task: implement a quota-budgeted automated observational recorder over longer windows on a small rotating matched scope, measuring event refresh intervals, source price changes, conditional discrepancy episodes and forward markouts. Do not silently turn old prices into fresh prices from a sport-wide heartbeat. Do not restart completed discovery, force mappings, widen aliases fuzzily, purchase feeds or begin demo orders. Current methods remain read-only.
+
+---
+
 # Kalshi Guiding Prompt and Current Goal
 
 Updated 2026-09-17 after migration and the first live integration audit.
@@ -28,7 +44,7 @@ A completed protocol handshake, normalized quote or synthetic candidate does not
 - Protocol-validation contract `KXNFLSPREAD-26SEP21NYGLAR-NYG8` asks whether New York G wins by more than 7.5 points. It had no overlap with the eight-event Owls snapshot; it is not an approved main-line match.
 - A signed 20-second one-market WebSocket capture received two subscription acknowledgments, one valid snapshot, 34 lifecycle messages and zero book deltas, with zero book errors. This verifies authentication/snapshot parsing, not real delta continuity, reconnect correctness or sustained feed latency.
 - That market exposed 99 interior penny ticks and fractional contract quantities. Do not generalize its tick grid to every market.
-- Tests last passed: 82. Offline replays are synthetic engineering evidence, not opportunity frequency, calibration, execution or profitability evidence. A local Docker build/help smoke succeeded; no cloud deployment exists.
+- Tests last passed: 94. Offline replays are synthetic engineering evidence, not opportunity frequency, calibration, execution or profitability evidence. A local Docker build/help smoke succeeded; no cloud deployment exists.
 - `rules_confirmed: false`, `fee_verified: false` and live trading disabled remain intentional. Do not flip gates merely because credentials or a snapshot work.
 
 ## Kalshi integration and security requirements
@@ -39,7 +55,7 @@ Local credentials belong in ignored `.env`. RSA PEM belongs in ignored `secrets/
 
 Discover series → events → market tickers. Map explicit YES/NO to a reviewed canonical proposition, exact teams, scheduled start, period, signed home handicap, overtime and settlement rules. NO is the complement of that proposition, not automatically the other team's win. Titles, ticker substrings, array positions or identical short rule text cannot approve semantics.
 
-Books are aggregated YES/NO bid ladders: Decimal dollar prices and Decimal contract counts. YES ask is 1 minus best NO bid, and vice versa; executable size comes from the opposite bid level. No legacy minimum-unit conversion or order-level PLACE/CANCEL reconstruction applies. Initialize from a valid `orderbook_snapshot`, then apply signed `delta_fp` quantities with consecutive subscription `sid`/`seq`. Keep one orderbook subscription per market. REST books are observations, not sequenced WS bootstrap state.
+Books are aggregated YES/NO bid ladders: Decimal dollar prices and Decimal contract counts. YES ask is 1 minus best NO bid, and vice versa; executable size comes from the opposite bid level. No legacy minimum-unit conversion or order-level PLACE/CANCEL reconstruction applies. Initialize from a valid `orderbook_snapshot`, then apply signed `delta_fp` quantities with consecutive subscription `sid`/`seq`. Use one shared orderbook subscription and validate every sequenced message by sid, including control frames, before routing to market ladders. The live server merged repeated per-market subscribe commands; the earlier isolation assumption was incorrect. REST books are observations, not sequenced WS bootstrap state.
 
 Legal ticks come from market `price_ranges`. Gaps, duplicates, disconnects, matching lifecycle changes and event fee changes invalidate readiness. `active` market status is not proof of game pregame. Reconcile authoritative status/start/rules/fees before readiness. Live callback coordination and full private reconciliation are not complete; do not present them as deployed capabilities.
 
@@ -1973,3 +1989,5 @@ Do not overengineer the infrastructure.
 Build the smallest reliable research system capable of determining whether a genuine, repeatable, executable Kalshi pricing inefficiency exists.
 
 Fee review must cover the exact event as well as its series, including event-level overrides. `event_fee_update` invalidates readiness pending authoritative fee/rules reconciliation; no live coordinator is claimed. See [Kalshi lifecycle documentation](https://docs.kalshi.com/websockets/market-and-event-lifecycle).
+
+Owls three-query follow-up: stable prices and quote timestamps with advancing aggregate feed time; event refreshedAt/seenAt remained unchanged and event refresh ages were 65–86 seconds. See docs/OWLS_FRESHNESS_PROBE.md. Distinguish price-change age from event-refresh/feed age; no freshness gate was relaxed and no new live mapping approved.

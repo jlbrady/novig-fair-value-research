@@ -20,13 +20,16 @@ class OwlsInsight:
     async def record_once(self):
         if not self.api_key:
             raise ValueError("OWLS_INSIGHT_API_KEY required")
-        if (
-            self.config.owls_sport != "nfl"
-            or self.config.sport_key != "americanfootball_nfl"
-            or self.config.league != "NFL"
-            or self.config.bookmakers != ("pinnacle",)
-        ):
-            raise ValueError("primary recorder currently supports only NFL Pinnacle")
+        if self.config.owls_sport not in {
+            "nfl",
+            "mlb",
+            "nba",
+            "nhl",
+            "ncaaf",
+            "soccer",
+            "tennis",
+        } or self.config.bookmakers != ("pinnacle",):
+            raise ValueError("supported sport and Pinnacle source required")
         start = monotonic_ns()
         capture = {}
 
@@ -36,9 +39,12 @@ class OwlsInsight:
             receipt_ns = monotonic_ns()
             metadata = {
                 "status": response.status_code,
+                "league": self.config.owls_league
+                or self.config.exact_provider_league
+                or self.config.league,
                 "received_monotonic_ns": receipt_ns,
                 "request_duration_ns": receipt_ns - start,
-                "route": "/api/v1/nfl/realtime",
+                "route": f"/api/v1/{self.config.owls_sport}/realtime",
                 "headers": {
                     k: v
                     for k, v in response.headers.items()
@@ -64,7 +70,12 @@ class OwlsInsight:
             # _client is an SDK injection boundary pinned and exercised offline.
             rest = AsyncRestClient(self.api_key, _client=http, max_retries=0)
             try:
-                await rest.get_realtime("nfl", league="NFL")
+                await rest.get_realtime(
+                    self.config.owls_sport,
+                    league=self.config.owls_league
+                    or self.config.exact_provider_league
+                    or self.config.league,
+                )
             except (httpx.HTTPError, OwlsInsightError, ValidationError, ValueError, TypeError):
                 self.store.append(
                     "normalized/rejections",
