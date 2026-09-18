@@ -126,6 +126,8 @@ async def record(
     max_selection_refresh_age=None,
     max_time_to_start_seconds=10800.0,
     selection_wait_seconds=60.0,
+    observation_limit=10000,
+    heartbeat_score_seconds=5.0,
 ):
     settings = Settings()
     store = Store(settings.data_dir)
@@ -159,7 +161,8 @@ async def record(
         "max_selection_refresh_age_seconds": max_selection_refresh_age,
         "max_time_to_start_seconds": max_time_to_start_seconds,
         "selection_wait_seconds": selection_wait_seconds,
-        "observation_limit": 10000,
+        "observation_limit": observation_limit,
+        "heartbeat_score_seconds": heartbeat_score_seconds,
         "ws_connection_limit": 1,
         "mapping_rejections": rejected,
     }
@@ -313,9 +316,9 @@ async def record(
                         continue
                     event_ticker = mapping.kalshi_event_ticker
                     if event_ticker not in event_cache:
-                        event_cache[event_ticker] = (
-                            await client.get("/events/" + event_ticker)
-                        )["event"]
+                        event_cache[event_ticker] = (await client.get("/events/" + event_ticker))[
+                            "event"
+                        ]
                     event = event_cache[event_ticker]
                     now = datetime.now(UTC)
                     changes = history.get("event_fee_changes", [])
@@ -417,10 +420,12 @@ async def record(
                         raise RuntimeError("book invalidated") from None
                     if not triggers_scoring(payload, market_ids, event_ids):
                         return
+                    # Book frames always score: they are the events that change state.
                     if payload.get("type") in {"orderbook_snapshot", "orderbook_delta"}:
                         score(received, payload.get("msg", {}).get("market_ticker"))
                     else:
                         score(received)
+                    state["last_score"] = received
 
                 async def disconnect():
                     router.disconnect()
@@ -428,6 +433,9 @@ async def record(
 
                 summary["started_at"] = datetime.now(UTC)
                 if selected:
+                    if observation_limit <= 0:
+                        raise RuntimeError("observation limit must be positive")
+                    state = {"last_score": datetime.now(UTC)}
                     task = asyncio.create_task(
                         client.stream(
                             [s["book"].market_id for s in selected],
@@ -449,7 +457,15 @@ async def record(
                             ):
                                 await get_source(league)
                             next_poll += poll_seconds
-                        score(datetime.now(UTC))
+                        # Heartbeat scoring is throttled so a multi-market slate cannot
+                        # exhaust the observation budget on unchanged state; book frames
+                        # still score immediately.
+                        heartbeat = datetime.now(UTC)
+                        if (
+                            heartbeat - state["last_score"]
+                        ).total_seconds() >= heartbeat_score_seconds:
+                            score(heartbeat)
+                            state["last_score"] = heartbeat
                         await asyncio.sleep(min(5, max(0, capture_seconds - (monotonic() - start))))
                 else:
                     any_pair = any(entry["quotes"] for entry in ranking)
