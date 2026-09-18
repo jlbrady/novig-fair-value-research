@@ -148,6 +148,16 @@ class OpportunityRepository:
     def get(self, opportunity_id: str) -> OpportunityRow | None:
         return self.session.get(OpportunityRow, opportunity_id)
 
+    def find(self, market_id: str, selection: str, model_id: str) -> OpportunityRow | None:
+        """The logical opportunity for a market/selection/model, if it exists.
+
+        Used to attach an observation whose row no longer shows a positive edge to the
+        opportunity it belongs to, so the observation history stays complete instead of
+        splitting at the first sub-threshold poll.
+        """
+        key = identity.opportunity_identity_key(market_id, selection, model_id)
+        return _get_by_identity(self.session, OpportunityRow, key)
+
     def set_status(self, opportunity_id, status: str, at: datetime) -> OpportunityRow | None:
         row = self.get(opportunity_id)
         if row is None:

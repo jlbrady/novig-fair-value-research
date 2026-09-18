@@ -1,0 +1,289 @@
+# Research API contract (v1)
+
+The interface a frontend consumes to display this project's research results. It is
+**read-only by construction**: there is no endpoint that inserts, mutates, settles, triggers
+research or touches a venue. Everything shown is computed by the backend; a client never
+re-derives a probability, an edge or a P&L.
+
+Source of truth for the semantics below: `docs/PERSISTENCE_AND_API_SPEC.md` (frozen
+interface) and `docs/KALSHI_GUIDING_PROMPT_UPDATED_2.md` (quantitative rules).
+
+| | |
+| --- | --- |
+| Base URL (local) | `http://127.0.0.1:8000` |
+| Prefix | `/api/v1` |
+| Version | `1.0.0` |
+| Auth | none; the API is meant for loopback or a private network |
+| CORS | `API_ALLOWED_ORIGINS` (comma-separated, default `http://localhost:3000`), never `*` |
+| Machine-readable schema | `/openapi.json`, browsable at `/docs` |
+
+## Units and exact definitions
+
+```text
+probability            normalised decimal in [0, 1]        0.034 means 3.4 percentage points
+contract price         dollar price in (0, 1)              0.4400 is a $0.44 contract
+probability_edge       fair_probability - market_implied_probability     (signed, per $1 payout)
+expected_return        expected NET profit per $1 of payout after fees, rounding and allowances
+market_implied_probability   equals market_price for a Kalshi binary contract
+```
+
+`expected_return` is an alias of the engine's net-edge figure (`net_edge` on the same
+observation). It is **signed**: a negative value is a valid, common observation. Fees use the
+venue's published model `ceil(M × 0.07 × C × P × (1−P))` (maker `0.0175`) resolved per series;
+the observation carries the resolved `fee_per_contract` so a client never recomputes it.
+
+Timestamps are timezone-aware UTC, rendered ISO-8601 with a `Z` suffix. Money and
+probability-like values are JSON numbers with at most eight decimal places. Booleans are real
+JSON booleans.
+
+Enumerations:
+
+```text
+opportunity.status   active | expired | event_started | settled | invalidated
+trade.status         open | won | lost | push | void | closed
+market.market_type   MONEY | SPREAD | TOTAL
+trade.selection      HOME | AWAY | OVER | UNDER | YES | NO
+data_environment     live | synthetic        (query: live | synthetic | all, default live)
+```
+
+`synthetic` rows are seed/demo data and are always separable; never present them as research
+results. Every `demo_trade` carries `is_simulated: true`.
+
+## Endpoints
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/v1/health` | service and store status with row counts |
+| GET | `/api/v1/opportunities` | paged opportunity list with filters |
+| GET | `/api/v1/opportunities/{opportunity_id}` | one opportunity with its latest observation |
+| GET | `/api/v1/opportunities/{opportunity_id}/observations` | paged observation history |
+| GET | `/api/v1/markets/{market_id}` | market, its event, and its observation count |
+| GET | `/api/v1/trades` | paged demo-trade list with filters |
+| GET | `/api/v1/trades/{demo_trade_id}` | one demo trade with event and market summaries |
+| GET | `/api/v1/performance/summary` | counts and sums over settled demo trades |
+| GET | `/api/v1/performance/series` | cumulative realized P&L per day or hour |
+
+### Query parameters
+
+`/opportunities`: `status` (repeatable), `sport`, `league`, `market_type`, `is_live`,
+`min_expected_value`, `detected_after`, `detected_before`, `environment`, `limit` (default 50,
+max 200), `offset`.
+
+`/opportunities/{id}`: `observation_limit`, `observation_offset`.
+`/opportunities/{id}/observations`: `limit`, `offset`.
+`/markets/{id}`: `limit`, `offset`.
+`/trades`: `status` (repeatable), `sport`, `event_id`, `opened_after`, `opened_before`,
+`strategy_id`, `environment`, `limit`, `offset`.
+`/performance/summary`: `strategy_id`, `environment`.
+`/performance/series`: `strategy_id`, `environment`, `since`, `bucket=day|hour`.
+
+List responses always use the same envelope:
+
+```json
+{ "items": [], "total": 2, "limit": 50, "offset": 0 }
+```
+
+### Errors
+
+| Status | When |
+| --- | --- |
+| 404 | unknown `opportunity_id`, `demo_trade_id` or `market_id` |
+| 405 | any mutating verb (no write route exists) |
+| 422 | bad filter value, unknown `environment`, `limit > 200`, `bucket` other than day/hour |
+
+## Example responses
+
+`GET /api/v1/opportunities?limit=1`
+
+```json
+{
+  "items": [
+    {
+      "opportunity_id": "opp_cd3e4f77e9e98c6753171c0abebea50b",
+      "status": "active",
+      "selection": "HOME",
+      "model_id": "kalshi-fair-value",
+      "model_version": "kalshi-baseline-v2",
+      "first_detected_at": "2026-09-18T12:00:00Z",
+      "last_detected_at": "2026-09-18T12:00:00Z",
+      "last_qualifying_at": "2026-09-18T12:00:00Z",
+      "data_environment": "live",
+      "event": {
+        "event_id": "evt_cba0f55e3a74e8f625c51d0525f9590b",
+        "sport": "baseball",
+        "league": "MLB",
+        "home_participant": "Home Nine",
+        "away_participant": "Away Nine",
+        "display_name": "Away Nine at Home Nine",
+        "scheduled_start": "2026-10-01T23:05:00Z",
+        "state": "scheduled",
+        "result": null
+      },
+      "market": {
+        "market_id": "mkt_66e19c685b94288ec1dd72ad14fe0065",
+        "market_type": "MONEY",
+        "period": "FULL_GAME",
+        "strike": null,
+        "is_live": false,
+        "venue": "kalshi",
+        "venue_ticker": "KXMLBGAME-26OCT012305HOM0AWY0-HOM",
+        "yes_side": "HOME"
+      },
+      "latest_observation": {
+        "observation_id": "obs_5ea9d220ffe063b3108c210213b6f9dc",
+        "market_id": "mkt_66e19c685b94288ec1dd72ad14fe0065",
+        "selection": "HOME",
+        "observed_at": "2026-09-18T12:00:00Z",
+        "ingested_at": "2026-09-18T02:50:36.971450Z",
+        "source": "owls_insight",
+        "market_price": 0.5,
+        "market_implied_probability": 0.5,
+        "fair_price": 0.56,
+        "fair_probability": 0.56,
+        "probability_edge": 0.06,
+        "expected_return": -0.005,
+        "raw_edge": 0.06,
+        "net_edge": -0.005,
+        "fee_per_contract": 0.02,
+        "available_liquidity": 500.0,
+        "decision": "DIAGNOSTIC_ONLY",
+        "research_decision": "NO_RESEARCH_CANDIDATE",
+        "quote_age_seconds": 12.5,
+        "allowances": { "allowance": "0.045", "uncertainty": "0.02", "fair_valid": true },
+        "data_environment": "live"
+      },
+      "observation_count": 1,
+      "trade_count": 1,
+      "best_probability_edge": 0.06,
+      "best_expected_return": -0.005
+    }
+  ],
+  "total": 2,
+  "limit": 1,
+  "offset": 0
+}
+```
+
+This row is the honest normal case: a **positive raw edge of +0.06 that is a negative expected
+return of −0.005** once the fee and allowances are applied, which is why its
+`decision` is `DIAGNOSTIC_ONLY`. The API never promotes it: `status: active` describes the
+logical condition, not profitability. A UI must show both numbers.
+
+`GET /api/v1/trades?limit=1` (abridged)
+
+```json
+{
+  "items": [
+    {
+      "demo_trade_id": "trd_92b0e3e349040f5ad743423c6be45839",
+      "opportunity_id": "opp_cd3e4f77e9e98c6753171c0abebea50b",
+      "selection": "HOME",
+      "strategy_id": "doc-example",
+      "strategy_version": "v1",
+      "status": "won",
+      "opened_at": "2026-09-18T02:50:36.996872Z",
+      "closed_at": "2026-09-18T02:50:37.010170Z",
+      "stake": 100.0,
+      "quantity": 200.0,
+      "entry_price": 0.5,
+      "entry_expected_return": -0.005,
+      "settlement_price": 1.0,
+      "payout": 200.0,
+      "gross_pnl": 100.0,
+      "net_pnl": 96.0,
+      "return_fraction": 0.96,
+      "is_simulated": true,
+      "data_environment": "live"
+    }
+  ],
+  "total": 1,
+  "limit": 1,
+  "offset": 0
+}
+```
+
+`GET /api/v1/performance/summary`
+
+```json
+{
+  "environment": "live",
+  "strategy_id": null,
+  "total_trades": 1,
+  "open_trades": 0,
+  "closed_trades": 1,
+  "wins": 1,
+  "losses": 0,
+  "pushes": 0,
+  "voids": 0,
+  "total_staked": 100.0,
+  "total_payout": 200.0,
+  "realized_gross_pnl": 100.0,
+  "realized_net_pnl": 96.0,
+  "realized_return_fraction": 0.96,
+  "average_entry_probability_edge": 0.06,
+  "average_entry_expected_return": -0.005,
+  "first_opened_at": "2026-09-18T02:50:36.996872Z",
+  "last_closed_at": "2026-09-18T02:50:37.010170Z"
+}
+```
+
+`GET /api/v1/performance/series?bucket=day`
+
+```json
+[
+  {
+    "bucket_start": "2026-09-18T00:00:00Z",
+    "trades_closed": 1,
+    "realized_net_pnl": 96.0,
+    "cumulative_realized_net_pnl": 96.0,
+    "cumulative_return_fraction": 0.96
+  }
+]
+```
+
+These are **counts and sums, not evidence of skill**: with a handful of simulated trades no
+significance claim is possible, and the backend never makes one.
+
+## DTO to TypeScript mapping
+
+| DTO | Suggested TypeScript | Notes |
+| --- | --- | --- |
+| `OpportunityDTO` | `interface Opportunity` | `status` is a string union; `event`/`market` nested |
+| `ObservationDTO` | `interface Observation` | all probability/price fields `number`; nullable ones optional |
+| `TradeDTO` | `interface DemoTrade` | always `is_simulated: true` |
+| `EventSummary` | `interface EventSummary` | `scheduled_start: string` (ISO-8601 Z) |
+| `MarketSummary` | `interface MarketSummary` | `strike: string \| null` preserves exact lines |
+| `PerformanceSummaryDTO` | `interface PerformanceSummary` | money fields `number` |
+| `PerformancePointDTO` | `interface PerformancePoint` | chart-ready cumulative series |
+| `{items,total,limit,offset}` | `interface Page<T>` | same envelope for every list |
+
+Fields the client should **not** recompute: `market_implied_probability`, any edge,
+`expected_return`, `fee_per_contract`, `net_pnl`, `return_fraction` and every cumulative
+series value. If a display needs a different unit, convert only at render time.
+
+`strike` is a string so that `"−5.5"` and `"−5.25"` never collapse through floating point;
+compare strikes as strings or via `Decimal`-equivalent parsing, never as floats.
+
+## Minimal client example
+
+```ts
+type Page<T> = { items: T[]; total: number; limit: number; offset: number };
+
+async function activeOpportunities(baseUrl = "http://127.0.0.1:8000"): Promise<Page<unknown>> {
+  const response = await fetch(
+    `${baseUrl}/api/v1/opportunities?status=active&limit=50&offset=0`,
+  );
+  if (!response.ok) throw new Error(`API ${response.status}`);
+  return response.json();
+}
+```
+
+## What this API does not yet provide
+
+* No EV/dashboard contract from SillySportsDash existed to reconcile against (the mounted
+  `silly-sports-dash` repository is a New York **scores** dashboard with no odds, probability
+  or trade types — verified 2026-09-18). When an EV frontend appears, diff its types against
+  this document field-by-field and record the result rather than renaming backend fields.
+* No order, cancellation, settlement or research-trigger endpoint exists, by design.
+* `settlement_basis` is present but normally `null`: settlement dispositions remain UNRESOLVED
+  in the research record, and this API never fabricates one.

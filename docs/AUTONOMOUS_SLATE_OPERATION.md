@@ -42,7 +42,9 @@ escalation ladder (§6)  →  strict capture bundle when a threshold is crossed
         ↓
 settlement pass (§7)  →  calibration artifacts
         ↓
-per-run artifact + dashboard regeneration (§9)  →  durable report if anything material
+domain services (record_scan / open_demo_trade / settle_demo_trade)  →  durable store (§13)
+        ↓
+per-run artifact + dashboard regeneration (§9)  →  read API v1 (§13)  →  durable report
 ```
 
 Slate-following means the runner wakes for windows that actually contain events, not 24/7.
@@ -127,8 +129,21 @@ listed market family, a rule/fee change, a provider capability change, or a user
 
 ## 9. Review surface (dashboard)
 
-The dashboard is a **read-only view over persisted artifacts**. It makes no API calls, holds
-no credentials, and never renders account balances.
+The dashboard is a **read-only view**. It holds no credentials and never renders account
+balances or order controls. Two supported modes, in this order:
+
+1. **Static mode (default, always available):** a generator reads `data/raw/*` and
+   `data/derived/*` directly — no network, no server — and emits a static page plus
+   `latest.json`. This is what the runner regenerates after each window, and it works with the
+   API down.
+2. **API mode:** the same generator (or the SillySportsDash frontend) reads the versioned
+   read API in §13 instead of the files, so the page shows the durable store's history
+   (opportunity lifecycles, observation time series, demo-trade ledger, performance series)
+   rather than only the latest artifacts.
+
+Both modes render the same five panels from the same canonical semantics; the API is the
+source of truth when it is reachable, and the static page is the fallback. The API is
+read-only, so the review surface can never mutate research state.
 
 Minimum panels:
 
@@ -141,10 +156,10 @@ Minimum panels:
    replay-mismatch count, runner version and git SHA.
 5. **Calibration** — settled sides, Brier/log loss when available, and the power floor.
 
-Implementation path: start with a static HTML page plus `latest.json`, regenerated after
-each window by a generator that reads the JSONL artifacts (§12). Upgrade to a local
-Streamlit app only if interactive filtering is genuinely needed. No database, no cloud, no
-order-entry controls.
+Implementation path: start with the static HTML page plus `latest.json` (Cycle 12 W2), then
+add the API-backed mode once the durable store and read API land. Upgrade to a local
+Streamlit app only if interactive filtering is genuinely needed. The only data store is the
+SQLite research database (PostgreSQL by `DATABASE_URL`); no cloud, no order-entry controls.
 
 ## 10. Failure modes the runner must handle
 
@@ -178,3 +193,33 @@ count, and the escalation decisions taken. Material findings become a durable re
 - No widening of mapping, settlement, freshness, fee, liquidity or sequence gates.
 - No shrinking of the allowance stack without settled-outcome calibration.
 - No presentation of diagnostic rows as candidates.
+
+## 13. Externally available read API (durable store front door)
+
+Built per `docs/PERSISTENCE_AND_API_SPEC.md` (v1) and the Cycle 13 prompt in
+`docs/NEXT_CYCLE_PROMPT.md`. The API is the **read-only** projection of the durable research
+store; the runner never writes through it.
+
+Separation of duties:
+
+```text
+quant scan result → domain services (record_scan, open/settle demo trade) → durable store
+durable store     → read API v1 (FastAPI) → dashboard / SillySportsDash frontend
+```
+
+- **Read-only by construction.** There are no endpoints that insert, mutate, settle or
+  trigger research. Writes happen only inside the research process through the service layer.
+- **Never exposed:** credentials, account identifiers or balances, raw paid-provider payloads,
+  internal storage-only columns. Venue tickers, prices and derived probabilities are fine.
+- **Configuration:** `DATABASE_URL` (default `sqlite:///data/research.db`),
+  `API_ALLOWED_ORIGINS` (comma-separated, default `http://localhost:3000`), `API_HOST`
+  (default `127.0.0.1`), `API_PORT` (default `8000`). Binding to a non-loopback address is an
+  explicit operator decision, and CORS never uses a wildcard.
+- **Self-describing:** `/openapi.json` and `/docs` are the machine-readable contract; the same
+  contract is written for humans in `docs/API_CONTRACT.md` with units, enums, timestamp
+  format and worked examples. `docs/OPERATIONS_RUNBOOK.md` is the operator path from a clean
+  checkout to a served API.
+- **Environments:** `live` and `synthetic` records are distinguishable in every response and
+  filterable; the API defaults to `live`. Seeded demo data is never research evidence.
+- **Budget and safety:** the API makes no outbound requests, so it consumes no Owls or Kalshi
+  quota and cannot affect the runner's ceilings. Serving it does not widen any gate.

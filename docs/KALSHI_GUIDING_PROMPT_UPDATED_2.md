@@ -567,9 +567,15 @@ or gate. Full prompt: `docs/NEXT_CYCLE_PROMPT.md` § "Cycle 13"; frozen interfac
    `close_demo_trade`, performance `summary`/`series`, plus seed and backfill scripts. The
    quant layer stays independently testable; no SQL outside the repository layer and no
    automatic demo trade from an opportunity.
+   **Implemented and verified (`src/nfr/services/`, `scripts/seed_demo_data.py`,
+   `scripts/import_existing_results.py`):** 200 real artifact rows round-trip to 192
+   observations / 4 events / 4 markets / 2 opportunities; a re-run adds nothing; won/lost/
+   push/void arithmetic is exact; 17 service tests.
 3. **Read API v1.** FastAPI, read-only, DTOs separate from ORM rows, pagination and documented
    filters, CORS from `API_ALLOWED_ORIGINS`, no secrets or provider payloads, `/openapi.json`
    and `/docs` enabled. No write endpoint and no order-capable surface may exist.
+   **Implemented and verified (`src/nfr/api/`):** GET/HEAD only (a POST returns 405), 12 API
+   tests, served end-to-end under uvicorn and queried with curl.
 4. **Documentation that displays all relevant information.** `docs/API_CONTRACT.md`
    (endpoints, params, response shapes, units, enums, timestamp format, worked examples, exact
    `probability_edge` and `expected_return` definitions, DTO→TypeScript mapping) and
@@ -580,6 +586,10 @@ or gate. Full prompt: `docs/NEXT_CYCLE_PROMPT.md` § "Cycle 13"; frozen interfac
    independent adversarial review for idempotency, observation overwrite, naive timestamps,
    float money, ORM leakage, secrets, write surfaces, CORS wildcard and misleading performance
    metrics.
+   **Partial:** the census handoff is wired (`research/board_census.py` records by default) and
+   `research/verify_store_api.py` passes 15/15 on a throwaway database
+   (`data/derived/store_api_verification.json`); the independent adversarial review of the
+   persistence/services/API trio is still outstanding.
 
 This cycle changes no formula, threshold, gate or allowance. The frontend repository is
 read-only. The EV contract described in the task brief is **not** present on this machine: what

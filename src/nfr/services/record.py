@@ -1,0 +1,408 @@
+"""Record finished scan rows as canonical events, markets, opportunities and observations.
+
+This module is the single handoff from the quantitative layer to the durable store. It adds
+no arithmetic that could change a decision: it maps a row that the scan already produced
+(``docs/PERSISTENCE_AND_API_SPEC.md`` section 4a) onto the frozen records, and it fails closed
+on anything it cannot identify.
+
+Two rules matter more than anything else here:
+
+* an **observation** is an immutable snapshot, appended once and never overwritten;
+* an **opportunity** is a logical ``(market, selection, model)`` condition, created only when
+  the row shows a positive *raw* edge. "Positive before costs" and "profitable after costs"
+  are different questions, and the store has to be able to answer both, so a market that is
+  never positive is still recorded as a census observation with no opportunity attached.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable, Mapping
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from hashlib import sha256
+from typing import Any, Literal
+
+from pydantic import Field
+
+from nfr.domain import Model
+from nfr.persistence import db
+from nfr.persistence.records import (
+    EventRecord,
+    MarketRecord,
+    ObservationRecord,
+    OpportunityRecord,
+)
+from nfr.persistence.repositories import (
+    EventRepository,
+    MarketRepository,
+    ObservationRepository,
+    OpportunityRepository,
+)
+
+DEFAULT_MODEL_ID = "kalshi-fair-value"
+DEFAULT_MODEL_VERSION = "kalshi-baseline-v2"
+DEFAULT_SOURCE = "owls_insight"
+SELECTIONS = frozenset({"HOME", "AWAY", "OVER", "UNDER", "YES", "NO"})
+MARKET_TYPES = frozenset({"MONEY", "SPREAD", "TOTAL"})
+
+
+class RowOutcome(Model):
+    """What happened to one scan row."""
+
+    status: Literal["recorded", "duplicate", "rejected"]
+    reason: str | None = None
+    event_id: str | None = None
+    market_id: str | None = None
+    opportunity_id: str | None = None
+    observation_id: str | None = None
+    created_opportunity: bool = False
+    persisted: bool = True
+
+
+class ScanSummary(Model):
+    """JSON-safe summary of one recording pass (also what the API's run artifacts carry)."""
+
+    rows: int = 0
+    recorded: int = 0
+    duplicates: int = 0
+    rejected: int = 0
+    events: int = 0
+    markets: int = 0
+    opportunities: int = 0
+    opportunities_created: int = 0
+    observations: int = 0
+    environment: str = "live"
+    model_id: str = DEFAULT_MODEL_ID
+    model_version: str | None = None
+    rejections: list[dict] = Field(default_factory=list)
+    outcomes: list[RowOutcome] = Field(default_factory=list)
+
+
+def _text(row: Mapping[str, Any], key: str) -> str | None:
+    value = row.get(key)
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _decimal(row: Mapping[str, Any], key: str) -> Decimal | None:
+    value = row.get(key)
+    if value is None or value == "":
+        return None
+    try:
+        return Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _aware(value: Any) -> datetime | None:
+    """Parse an ISO-8601 timestamp, refusing naive datetimes (they are not persisted)."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        return value if value.tzinfo is not None else None
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
+
+
+def _raw_record_id(row: Mapping[str, Any]) -> str:
+    payload = json.dumps(dict(row), sort_keys=True, default=str).encode()
+    return sha256(payload).hexdigest()
+
+
+def record_row(
+    row: Mapping[str, Any],
+    *,
+    session,
+    model_id: str = DEFAULT_MODEL_ID,
+    model_version: str | None = None,
+    environment: str = "live",
+) -> RowOutcome:
+    """Persist one finished scan row; return what happened to it."""
+    version = model_version or DEFAULT_MODEL_VERSION
+    ticker = _text(row, "kalshi_ticker")
+    home = _text(row, "home_team")
+    away = _text(row, "away_team")
+    start = _aware(row.get("scheduled_start"))
+    selection = (_text(row, "side") or "").upper()
+
+    # Fail closed on identity: an unidentifiable row is counted, never stored with invented
+    # participants or a ticker-abbreviation guess.
+    def reject(reason: str) -> RowOutcome:
+        return RowOutcome(status="rejected", reason=reason, persisted=False)
+
+    if ticker is None:
+        return reject("MISSING_VENUE_TICKER")
+    if home is None or away is None or home == away:
+        return reject("MISSING_PARTICIPANTS")
+    if start is None:
+        return reject("MISSING_OR_NAIVE_SCHEDULED_START")
+    if selection not in SELECTIONS:
+        return reject("UNKNOWN_SELECTION")
+    market_type = (_text(row, "market_type") or "MONEY").upper()
+    if market_type not in MARKET_TYPES:
+        return reject("UNKNOWN_MARKET_TYPE")
+    market_price = _decimal(row, "ask")
+    if market_price is None or not (0 < market_price < 1):
+        return reject("NO_EXECUTABLE_PRICE")
+
+    observed_at = _aware(row.get("received_at")) or datetime.now(UTC)
+    ingested_at = datetime.now(UTC)
+    environment = str(row.get("data_environment") or environment)
+    raw_edge = _decimal(row, "raw_edge")
+    net_edge = _decimal(row, "net_edge")
+    fair_probability = _decimal(row, "fair_probability")
+    period = _text(row, "period") or "FULL_GAME"
+    strike = _text(row, "strike")
+    sport = _text(row, "sport") or "americanfootball"
+    league = _text(row, "league") or "UNKNOWN"
+
+    event_row = EventRepository(session).upsert(
+        EventRecord(
+            sport=sport,
+            league=league,
+            home_participant=home,
+            away_participant=away,
+            scheduled_start=start,
+            display_name=f"{away} at {home}",
+            state="scheduled" if start > ingested_at else "live",
+            provider_refs={
+                key: value
+                for key, value in {
+                    "kalshi_event_ticker": _text(row, "kalshi_event_ticker"),
+                    "kalshi_series_ticker": _text(row, "series_ticker"),
+                }.items()
+                if value
+            },
+            data_environment=environment,
+        )
+    )
+    market_row = MarketRepository(session).upsert(
+        MarketRecord(
+            event_id=event_row.event_id,
+            market_type=market_type,
+            period=period,
+            strike=strike,
+            is_live=bool(row.get("is_live", False)),
+            venue="kalshi",
+            venue_ticker=ticker,
+            venue_event_ticker=_text(row, "kalshi_event_ticker"),
+            yes_side=_text(row, "yes_side"),
+            data_environment=environment,
+        )
+    )
+
+    opportunities = OpportunityRepository(session)
+    opportunity_id: str | None = None
+    created_opportunity = False
+    qualifying = raw_edge is not None and raw_edge > 0
+    if qualifying:
+        status = "active" if start > ingested_at else "event_started"
+        opportunity_row, created_opportunity = opportunities.upsert(
+            OpportunityRecord(
+                event_id=event_row.event_id,
+                market_id=market_row.market_id,
+                selection=selection,
+                model_id=model_id,
+                model_version=version,
+                first_detected_at=observed_at,
+                last_detected_at=observed_at,
+                last_qualifying_at=observed_at,
+                current_status=status,
+                data_environment=environment,
+            )
+        )
+        opportunity_id = opportunity_row.opportunity_id
+    else:
+        existing = opportunities.find(market_row.market_id, selection, model_id)
+        opportunity_id = existing.opportunity_id if existing is not None else None
+
+    probability_edge = fair_probability - market_price if fair_probability is not None else None
+    allowances = {
+        key: str(row[key])
+        for key in ("allowance", "uncertainty", "fee_multiplier")
+        if row.get(key) is not None
+    }
+    if row.get("fair_valid") is not None:
+        allowances["fair_valid"] = bool(row.get("fair_valid"))
+    if row.get("fair_reason"):
+        allowances["fair_reason"] = str(row["fair_reason"])
+
+    observation_row, created = ObservationRepository(session).insert(
+        ObservationRecord(
+            market_id=market_row.market_id,
+            selection=selection,
+            opportunity_id=opportunity_id,
+            observed_at=observed_at,
+            ingested_at=ingested_at,
+            source=_text(row, "source") or DEFAULT_SOURCE,
+            market_price=market_price,
+            market_implied_probability=market_price,
+            market_odds_decimal=_decimal(row, "market_odds_decimal"),
+            fair_price=fair_probability,
+            fair_probability=fair_probability,
+            probability_edge=probability_edge,
+            expected_return=net_edge,
+            raw_edge=raw_edge,
+            net_edge=net_edge,
+            fee_per_contract=_decimal(row, "fee_per_contract"),
+            allowances=allowances,
+            available_liquidity=_decimal(row, "ask_size_contracts"),
+            evaluated_quantity=_decimal(row, "evaluated_quantity"),
+            decision=_text(row, "decision"),
+            research_decision=_text(row, "research_decision"),
+            quote_age_seconds=_decimal(row, "source_age_seconds"),
+            book_state=_text(row, "book_state"),
+            source_market_id=_text(row, "kalshi_ticker"),
+            raw_record_id=_raw_record_id(row),
+            data_environment=environment,
+        )
+    )
+    return RowOutcome(
+        status="recorded" if created else "duplicate",
+        event_id=event_row.event_id,
+        market_id=market_row.market_id,
+        opportunity_id=opportunity_id,
+        observation_id=observation_row.observation_id,
+        created_opportunity=created_opportunity,
+    )
+
+
+def _scan(
+    rows: Iterable[Mapping[str, Any]],
+    session,
+    *,
+    model_id: str,
+    model_version: str | None,
+    environment: str,
+) -> ScanSummary:
+    outcomes: list[RowOutcome] = []
+    rejections: list[dict] = []
+    recorded = duplicates = rejected = created_opportunities = 0
+    events: set[str] = set()
+    markets: set[str] = set()
+    opportunities: set[str] = set()
+    for row in rows:
+        outcome = record_row(
+            row,
+            session=session,
+            model_id=model_id,
+            model_version=model_version,
+            environment=environment,
+        )
+        outcomes.append(outcome)
+        if outcome.status == "recorded":
+            recorded += 1
+        elif outcome.status == "duplicate":
+            duplicates += 1
+        else:
+            rejected += 1
+            rejections.append({"reason": outcome.reason, "row": _row_label(row)})
+        if outcome.event_id:
+            events.add(outcome.event_id)
+        if outcome.market_id:
+            markets.add(outcome.market_id)
+        if outcome.opportunity_id:
+            opportunities.add(outcome.opportunity_id)
+            if outcome.created_opportunity:
+                created_opportunities += 1
+    return ScanSummary(
+        rows=len(outcomes),
+        recorded=recorded,
+        duplicates=duplicates,
+        rejected=rejected,
+        events=len(events),
+        markets=len(markets),
+        opportunities=len(opportunities),
+        opportunities_created=created_opportunities,
+        observations=recorded,
+        environment=environment,
+        model_id=model_id,
+        model_version=model_version or DEFAULT_MODEL_VERSION,
+        rejections=rejections,
+        outcomes=outcomes,
+    )
+
+
+def _row_label(row: Mapping[str, Any]) -> dict:
+    return {
+        key: row.get(key)
+        for key in ("kalshi_ticker", "side", "received_at", "raw_edge", "ask")
+        if row.get(key) is not None
+    }
+
+
+def record_scan(
+    rows: Iterable[Mapping[str, Any]],
+    *,
+    session=None,
+    model_id: str = DEFAULT_MODEL_ID,
+    model_version: str | None = None,
+    environment: str = "live",
+) -> ScanSummary:
+    """Record a whole finished scan; idempotent for identical rows."""
+    if session is not None:
+        return _scan(
+            rows,
+            session,
+            model_id=model_id,
+            model_version=model_version,
+            environment=environment,
+        )
+    with db.session_scope() as scoped:
+        return _scan(
+            rows,
+            scoped,
+            model_id=model_id,
+            model_version=model_version,
+            environment=environment,
+        )
+
+
+def expire_silent_opportunities(
+    now: datetime,
+    max_silence_seconds: int,
+    *,
+    session=None,
+) -> int:
+    """Mark opportunities that stopped being observed as ``expired`` (never deleted).
+
+    An opportunity whose event has already started becomes ``event_started`` instead; the
+    distinction is what lets the API answer "was this live when we stopped seeing it?".
+    """
+    from sqlalchemy import select
+
+    from nfr.persistence.models import EventRow, OpportunityRow
+
+    if now.tzinfo is None:
+        raise ValueError("naive datetime refused")
+    cutoff = now - timedelta(seconds=max_silence_seconds)
+
+    def run(scoped) -> int:
+        rows = scoped.scalars(
+            select(OpportunityRow)
+            .join(EventRow, EventRow.event_id == OpportunityRow.event_id)
+            .where(
+                OpportunityRow.current_status == "active",
+                OpportunityRow.last_detected_at < cutoff,
+            )
+        ).all()
+        changed = 0
+        for row in rows:
+            event = scoped.get(EventRow, row.event_id)
+            row.current_status = (
+                "event_started" if event is not None and event.scheduled_start <= now else "expired"
+            )
+            changed += 1
+        scoped.flush()
+        return changed
+
+    if session is not None:
+        return run(session)
+    with db.session_scope() as scoped:
+        return run(scoped)

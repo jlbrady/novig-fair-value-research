@@ -1,0 +1,163 @@
+"""Read API invariants (spec section 8, items 4-5 and 10-13)."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from nfr.api.app import create_app
+from nfr.persistence import db
+from nfr.persistence.models import OpportunityRow
+from nfr.services import record, trading
+from tests.test_services import scan_row
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'api.db'}")
+    db.init_db()
+    rows = [
+        scan_row(0),  # live, positive edge -> opportunity
+        scan_row(0, side="AWAY"),  # same market, other side
+        scan_row(1, raw_edge="-0.02", fair_probability="0.40", ask="0.42"),  # census only
+        scan_row(2, data_environment="synthetic"),  # synthetic, separable
+    ]
+    record.record_scan(rows)
+    with db.session_scope() as session:
+        opportunity = session.scalars(
+            select(OpportunityRow).where(OpportunityRow.selection == "HOME")
+        ).first()
+    trade = trading.open_demo_trade(
+        opportunity.opportunity_id,
+        stake=Decimal("100.00"),
+        strategy_id="api-test",
+        strategy_version="v1",
+    )
+    trading.settle_demo_trade(trade.demo_trade_id, result="won")
+    with TestClient(create_app()) as test_client:
+        yield test_client
+
+
+def test_health_reports_the_store_counts(client):
+    body = client.get("/api/v1/health").json()
+
+    assert body["status"] == "ok"
+    assert body["database"] == "ok"
+    assert body["observations"] == 4
+    assert body["trades"] == 1
+
+
+def test_opportunities_are_paginated_with_a_total(client):
+    body = client.get("/api/v1/opportunities", params={"limit": 1, "offset": 0}).json()
+
+    assert set(body) == {"items", "total", "limit", "offset"}
+    assert body["limit"] == 1 and len(body["items"]) == 1
+    assert body["total"] == 2
+    second = client.get("/api/v1/opportunities", params={"limit": 1, "offset": 1}).json()
+    assert second["items"][0]["opportunity_id"] != body["items"][0]["opportunity_id"]
+
+
+def test_limit_above_the_cap_is_rejected(client):
+    assert client.get("/api/v1/opportunities", params={"limit": 201}).status_code == 422
+    assert client.get("/api/v1/opportunities", params={"offset": -1}).status_code == 422
+
+
+def test_opportunity_detail_carries_event_market_latest_and_history(client):
+    listing = client.get("/api/v1/opportunities").json()
+    opportunity_id = listing["items"][0]["opportunity_id"]
+
+    detail = client.get(f"/api/v1/opportunities/{opportunity_id}").json()
+    history = client.get(f"/api/v1/opportunities/{opportunity_id}/observations").json()
+
+    assert detail["event"]["home_participant"]
+    assert detail["market"]["venue"] == "kalshi"
+    assert detail["latest_observation"]["observation_id"]
+    assert detail["observation_count"] >= 1
+    assert history["total"] >= 1
+    assert all(item["opportunity_id"] == opportunity_id for item in history["items"])
+
+
+def test_unknown_ids_return_404(client):
+    assert client.get("/api/v1/opportunities/nope").status_code == 404
+    assert client.get("/api/v1/trades/nope").status_code == 404
+    assert client.get("/api/v1/markets/nope").status_code == 404
+
+
+def test_filters_actually_filter(client):
+    by_status = client.get("/api/v1/opportunities", params={"status": "active"}).json()
+    by_sport = client.get("/api/v1/opportunities", params={"sport": "baseball"}).json()
+    no_match = client.get("/api/v1/opportunities", params={"league": "NHL"}).json()
+    too_high = client.get("/api/v1/opportunities", params={"min_expected_value": "0.5"}).json()
+
+    assert by_status["total"] == 2
+    assert by_sport["total"] == 2
+    assert no_match["total"] == 0
+    assert too_high["total"] == 0
+
+
+def test_trades_are_presented_as_simulated_and_read_only(client):
+    body = client.get("/api/v1/trades").json()
+    trade = body["items"][0]
+
+    assert body["total"] == 1
+    assert trade["is_simulated"] is True
+    assert trade["status"] == "won"
+    assert trade["net_pnl"] == pytest.approx(96.0)  # 100 stake at 0.50, won, minus 0.02 x 200 fee
+    assert trade["return_fraction"] == pytest.approx(0.96)
+    assert "identity_key" not in trade
+    assert trade["event"]["league"] == "MLB"
+
+
+def test_performance_summary_and_series_match_the_ledger(client):
+    summary = client.get("/api/v1/performance/summary").json()
+    points = client.get("/api/v1/performance/series", params={"bucket": "day"}).json()
+
+    assert summary["closed_trades"] == 1
+    assert summary["wins"] == 1
+    assert summary["realized_net_pnl"] == pytest.approx(96.0)
+    assert len(points) == 1
+    assert points[0]["cumulative_realized_net_pnl"] == pytest.approx(96.0)
+    assert client.get("/api/v1/performance/series", params={"bucket": "week"}).status_code == 422
+
+
+def test_synthetic_data_is_separable(client):
+    live = client.get("/api/v1/opportunities").json()
+    synthetic = client.get("/api/v1/opportunities", params={"environment": "synthetic"}).json()
+    everything = client.get("/api/v1/opportunities", params={"environment": "all"}).json()
+
+    assert live["total"] == 2
+    assert synthetic["total"] == 1
+    assert everything["total"] == 3
+    assert all(item["data_environment"] == "synthetic" for item in synthetic["items"])
+
+
+def test_units_and_timestamps_follow_the_contract(client):
+    observation = client.get("/api/v1/opportunities").json()["items"][0]["latest_observation"]
+
+    assert 0 <= observation["market_price"] <= 1
+    assert 0 <= observation["market_implied_probability"] <= 1
+    assert observation["market_price"] == observation["market_implied_probability"]
+    assert observation["observed_at"].endswith("Z")
+    assert observation["ingested_at"].endswith("Z")
+    assert isinstance(observation["market_price"], float)
+    # edges are signed per-$1 quantities, not probabilities
+    assert observation["expected_return"] < 0
+
+
+def test_no_write_route_exists(client):
+    methods: set[str] = set()
+    for route in create_app().routes:
+        methods |= set(getattr(route, "methods", set()) or set())
+
+    assert not methods & {"POST", "PUT", "PATCH", "DELETE"}
+    assert client.post("/api/v1/opportunities", json={}).status_code == 405
+
+
+def test_openapi_is_served(client):
+    schema = client.get("/openapi.json").json()
+
+    assert schema["info"]["title"]
+    assert "/api/v1/opportunities" in schema["paths"]

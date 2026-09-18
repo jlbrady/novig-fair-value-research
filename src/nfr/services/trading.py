@@ -1,0 +1,153 @@
+"""Paper-trading ledger: explicit demo decisions on top of recorded opportunities.
+
+A demo trade is **never** created automatically from an opportunity. Detection and the
+decision to take a position are different events, and the ledger keeps them separate so the
+research record cannot be mistaken for a strategy result. Every row is labelled
+``is_simulated`` by the store; nothing here touches a venue order path.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from decimal import Decimal
+
+from nfr.persistence import db
+from nfr.persistence.records import DemoTradeRecord, TradeSettlement
+from nfr.persistence.repositories import (
+    ObservationRepository,
+    OpportunityRepository,
+    TradeRepository,
+)
+
+SETTLEMENT_RESULTS = frozenset({"won", "lost", "push", "void", "closed"})
+
+
+def _settle(row, *, result: str, settlement_price: Decimal | None, closed_at: datetime | None):
+    if result not in SETTLEMENT_RESULTS:
+        raise ValueError(f"unknown settlement result {result!r}")
+    closed_at = closed_at or datetime.now(UTC)
+    if closed_at.tzinfo is None:
+        raise ValueError("naive datetime refused")
+    entry_price = Decimal(row.entry_price)
+    stake = Decimal(row.stake)
+    quantity = Decimal(row.quantity)
+    if settlement_price is None:
+        settlement_price = {
+            "won": Decimal(1),
+            "lost": Decimal(0),
+        }.get(result, entry_price)
+    if not (0 <= settlement_price <= 1):
+        raise ValueError("settlement price must be a contract price in [0, 1]")
+    payout = quantity * settlement_price
+    gross_pnl = payout - stake
+    fee = Decimal(row.entry_fee_per_contract or 0)
+    net_pnl = gross_pnl - fee * quantity
+    return TradeSettlement(
+        result=result,
+        settlement_price=settlement_price,
+        payout=payout,
+        gross_pnl=gross_pnl,
+        net_pnl=net_pnl,
+        return_fraction=net_pnl / stake if stake else Decimal(0),
+        closed_at=closed_at,
+    )
+
+
+def open_demo_trade(
+    opportunity_id: str,
+    *,
+    stake: Decimal,
+    strategy_id: str,
+    strategy_version: str = "unversioned",
+    opened_at: datetime | None = None,
+    session=None,
+) -> object:
+    """Open a simulated position at the opportunity's latest observed price."""
+    stake = Decimal(stake)
+    if stake <= 0:
+        raise ValueError("stake must be positive")
+    opened_at = opened_at or datetime.now(UTC)
+    if opened_at.tzinfo is None:
+        raise ValueError("naive datetime refused")
+
+    def run(scoped):
+        opportunity = OpportunityRepository(scoped).get(opportunity_id)
+        if opportunity is None:
+            raise KeyError(opportunity_id)
+        observation = ObservationRepository(scoped).latest(opportunity_id)
+        if observation is None or observation.market_price is None:
+            raise ValueError("opportunity has no priced observation to trade against")
+        entry_price = Decimal(observation.market_price)
+        if not (0 < entry_price < 1):
+            raise ValueError("entry price must be a contract price in (0, 1)")
+        row, _created = TradeRepository(scoped).upsert(
+            DemoTradeRecord(
+                opportunity_id=opportunity.opportunity_id,
+                event_id=opportunity.event_id,
+                market_id=opportunity.market_id,
+                selection=opportunity.selection,
+                strategy_id=strategy_id,
+                strategy_version=strategy_version,
+                status="open",
+                opened_at=opened_at,
+                stake=stake,
+                quantity=stake / entry_price,
+                entry_price=entry_price,
+                entry_fair_probability=observation.fair_probability,
+                entry_probability_edge=observation.probability_edge,
+                entry_expected_return=observation.expected_return,
+                entry_fee_per_contract=observation.fee_per_contract,
+                data_environment=opportunity.data_environment,
+            )
+        )
+        return row
+
+    if session is not None:
+        return run(session)
+    with db.session_scope() as scoped:
+        return run(scoped)
+
+
+def settle_demo_trade(
+    demo_trade_id: str,
+    *,
+    result: str,
+    settlement_price: Decimal | None = None,
+    closed_at: datetime | None = None,
+    session=None,
+) -> object:
+    """Settle a simulated position: ``won``/``lost``/``push``/``void``/``closed``."""
+
+    def run(scoped):
+        trades = TradeRepository(scoped)
+        row = trades.get(demo_trade_id)
+        if row is None:
+            raise KeyError(demo_trade_id)
+        if row.status != "open":
+            raise ValueError(f"trade is already {row.status}")
+        return trades.apply_settlement(
+            demo_trade_id,
+            _settle(row, result=result, settlement_price=settlement_price, closed_at=closed_at),
+        )
+
+    if session is not None:
+        return run(session)
+    with db.session_scope() as scoped:
+        return run(scoped)
+
+
+def close_demo_trade(
+    demo_trade_id: str,
+    *,
+    exit_price: Decimal,
+    closed_at: datetime | None = None,
+    session=None,
+) -> object:
+    """Close a simulated position at an observed exit price (not a settlement)."""
+    return settle_demo_trade(
+        demo_trade_id,
+        result="closed",
+        settlement_price=Decimal(exit_price),
+        closed_at=closed_at,
+        session=session,
+    )

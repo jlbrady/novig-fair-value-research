@@ -1,0 +1,215 @@
+"""Public DTOs. Storage rows never cross this boundary.
+
+Units are the research system's, unchanged (``docs/PERSISTENCE_AND_API_SPEC.md`` section 4):
+probabilities and edges are normalised decimals in ``[0, 1]``, contract prices are dollar
+prices in ``(0, 1)``, money is a JSON number with at most eight decimal places, and every
+timestamp is timezone-aware UTC rendered as ISO-8601 with ``Z``.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, PlainSerializer
+
+
+def _iso_z(value: datetime) -> str:
+    moment = value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+    return moment.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _number(value: Decimal | None) -> float | None:
+    if value is None:
+        return None
+    quantised = Decimal(value).quantize(Decimal("0.00000001"))
+    return float(quantised)
+
+
+Timestamp = Annotated[datetime, PlainSerializer(_iso_z, return_type=str, when_used="json")]
+Number = Annotated[Decimal, PlainSerializer(_number, return_type=float, when_used="json")]
+OptionalNumber = Annotated[
+    Decimal | None, PlainSerializer(_number, return_type=float | None, when_used="json")
+]
+
+
+class DTO(BaseModel):
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
+
+
+class EventSummary(DTO):
+    event_id: str
+    sport: str
+    league: str
+    home_participant: str
+    away_participant: str
+    display_name: str
+    scheduled_start: Timestamp
+    state: str
+    result: str | None = None
+
+
+class MarketSummary(DTO):
+    market_id: str
+    market_type: str
+    period: str
+    strike: str | None = None
+    is_live: bool
+    venue: str
+    venue_ticker: str | None = None
+    yes_side: str | None = None
+
+
+class ObservationDTO(DTO):
+    observation_id: str
+    opportunity_id: str | None = None
+    market_id: str
+    selection: str
+    observed_at: Timestamp
+    ingested_at: Timestamp
+    source: str
+    market_price: Number
+    market_odds_decimal: OptionalNumber = None
+    market_implied_probability: Number
+    fair_price: OptionalNumber = None
+    fair_probability: OptionalNumber = None
+    probability_edge: OptionalNumber = None
+    expected_return: OptionalNumber = None
+    raw_edge: OptionalNumber = None
+    net_edge: OptionalNumber = None
+    fee_per_contract: OptionalNumber = None
+    available_liquidity: OptionalNumber = None
+    evaluated_quantity: OptionalNumber = None
+    decision: str | None = None
+    research_decision: str | None = None
+    settlement_basis: str | None = None
+    quote_age_seconds: OptionalNumber = None
+    book_state: str | None = None
+    allowances: dict
+    data_environment: str
+
+
+class OpportunityDTO(DTO):
+    opportunity_id: str
+    status: str
+    selection: str
+    model_id: str
+    model_version: str
+    first_detected_at: Timestamp
+    last_detected_at: Timestamp
+    last_qualifying_at: Timestamp | None = None
+    data_environment: str
+    event: EventSummary
+    market: MarketSummary
+    latest_observation: ObservationDTO | None = None
+    observation_count: int = 0
+    trade_count: int = 0
+    best_probability_edge: OptionalNumber = None
+    best_expected_return: OptionalNumber = None
+
+
+class DemoEventSummary(DTO):
+    event_id: str
+    sport: str
+    league: str
+    home_participant: str
+    away_participant: str
+    scheduled_start: Timestamp
+    state: str
+
+
+class TradeDTO(DTO):
+    demo_trade_id: str
+    opportunity_id: str
+    event_id: str
+    market_id: str
+    selection: str
+    strategy_id: str
+    strategy_version: str
+    status: str
+    opened_at: Timestamp
+    closed_at: Timestamp | None = None
+    stake: Number
+    quantity: Number
+    entry_price: Number
+    entry_fair_probability: OptionalNumber = None
+    entry_probability_edge: OptionalNumber = None
+    entry_expected_return: OptionalNumber = None
+    entry_fee_per_contract: OptionalNumber = None
+    settlement_price: OptionalNumber = None
+    payout: OptionalNumber = None
+    gross_pnl: OptionalNumber = None
+    net_pnl: OptionalNumber = None
+    return_fraction: OptionalNumber = None
+    is_simulated: bool
+    data_environment: str
+    event: DemoEventSummary | None = None
+    market: MarketSummary | None = None
+
+
+class OpportunityPage(DTO):
+    items: list[OpportunityDTO]
+    total: int
+    limit: int
+    offset: int
+
+
+class ObservationPage(DTO):
+    items: list[ObservationDTO]
+    total: int
+    limit: int
+    offset: int
+
+
+class TradePage(DTO):
+    items: list[TradeDTO]
+    total: int
+    limit: int
+    offset: int
+
+
+class PerformanceSummaryDTO(DTO):
+    environment: str
+    strategy_id: str | None = None
+    total_trades: int
+    open_trades: int
+    closed_trades: int
+    wins: int
+    losses: int
+    pushes: int
+    voids: int
+    total_staked: Number
+    total_payout: Number
+    realized_gross_pnl: Number
+    realized_net_pnl: Number
+    realized_return_fraction: Number
+    average_entry_probability_edge: OptionalNumber = None
+    average_entry_expected_return: OptionalNumber = None
+    first_opened_at: str | None = None
+    last_closed_at: str | None = None
+
+
+class PerformancePointDTO(DTO):
+    bucket_start: str
+    trades_closed: int
+    realized_net_pnl: Number
+    cumulative_realized_net_pnl: Number
+    cumulative_return_fraction: Number
+
+
+class MarketViewDTO(DTO):
+    market: MarketSummary
+    event: EventSummary
+    observation_count: int
+    latest_observation: ObservationDTO | None = None
+
+
+class HealthDTO(DTO):
+    status: str
+    service: str
+    version: str
+    database: str
+    opportunities: int
+    observations: int
+    trades: int

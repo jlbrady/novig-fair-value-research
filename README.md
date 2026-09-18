@@ -4,6 +4,30 @@ Read-only research pipeline: Owls Pinnacle odds → exact canonical market → r
 
 Research now spans explicit NFL/MLB/NBA/NHL/NCAAF/EPL/UCL/ATP/WTA profiles. A real joint sample matched NFL spreads, MLB winners, EPL half-point goals totals and WTA winners. Availability, exact mapping, freshness and fees determine eligibility; profiles alone do not approve execution. Integer/quarter lines, props, futures, combos and live taking remain out of scope.
 
+## Durable store and read API
+
+Research results are persisted in a canonical store (events, markets, opportunities,
+append-only observations, demo trades) and served by a **read-only** versioned API for an
+external dashboard. Repeated scans are idempotent, history is never overwritten, and demo
+trades are explicit paper decisions — never auto-created and never executed against a venue.
+
+```bash
+.venv/bin/python scripts/init_db.py                       # create the schema
+.venv/bin/python scripts/seed_demo_data.py                # optional labelled synthetic data
+.venv/bin/python scripts/import_existing_results.py --limit 200   # backfill an artifact
+.venv/bin/python -m nfr.api.app                           # serve on 127.0.0.1:8000
+curl -s "http://127.0.0.1:8000/api/v1/opportunities?status=active"
+.venv/bin/python research/verify_store_api.py              # end-to-end milestone check
+```
+
+Endpoints: `/api/v1/health`, `/opportunities`, `/opportunities/{id}`,
+`/opportunities/{id}/observations`, `/markets/{id}`, `/trades`, `/trades/{id}`,
+`/performance/summary`, `/performance/series`, plus `/openapi.json` and `/docs`. Units,
+enums, pagination, worked examples and the exact `probability_edge` and `expected_return`
+definitions are in [the API contract](docs/API_CONTRACT.md); setup, seeding, backfill, backup
+and troubleshooting are in [the operations runbook](docs/OPERATIONS_RUNBOOK.md). The frozen
+interfaces are in [the persistence/API specification](docs/PERSISTENCE_AND_API_SPEC.md).
+
 ```bash
 python3.12 -m venv .venv
 .venv/bin/pip install -e '.[dev]'

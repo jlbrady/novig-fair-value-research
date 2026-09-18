@@ -1,0 +1,149 @@
+"""Derived performance for the demo-trade ledger.
+
+Everything here is computed from settled simulated trades. There is no statistical claim:
+the summary reports counts and sums, never significance, and it never mixes ``live`` and
+``synthetic`` rows unless the caller asks for both explicitly.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from decimal import Decimal
+
+from sqlalchemy import select
+
+from nfr.persistence import db
+from nfr.persistence.models import DemoTradeRow
+
+SETTLED = ("won", "lost", "push", "void", "closed")
+
+
+def _zero(value) -> Decimal:
+    return Decimal(value) if value is not None else Decimal(0)
+
+
+def _iso_z(moment: datetime) -> str:
+    return moment.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _environment_filter(statement, environment: str):
+    if environment == "all":
+        return statement
+    return statement.where(DemoTradeRow.data_environment == environment)
+
+
+def _strategy_filter(statement, strategy_id: str | None):
+    if strategy_id:
+        return statement.where(DemoTradeRow.strategy_id == strategy_id)
+    return statement
+
+
+def summary(*, strategy_id: str | None = None, environment: str = "live", session=None) -> dict:
+    """Counts and sums over the demo ledger, split by status."""
+
+    def run(scoped) -> dict:
+        base = _strategy_filter(_environment_filter(select(DemoTradeRow), environment), strategy_id)
+        rows = scoped.scalars(base).all()
+        settled = [row for row in rows if row.status in SETTLED]
+        staked = sum((_zero(row.stake) for row in settled), Decimal(0))
+        payout = sum((_zero(row.payout) for row in settled), Decimal(0))
+        gross = sum((_zero(row.gross_pnl) for row in settled), Decimal(0))
+        net = sum((_zero(row.net_pnl) for row in settled), Decimal(0))
+        edges = [
+            Decimal(row.entry_probability_edge)
+            for row in settled
+            if row.entry_probability_edge is not None
+        ]
+        returns = [
+            Decimal(row.entry_expected_return)
+            for row in settled
+            if row.entry_expected_return is not None
+        ]
+        opened = [row.opened_at for row in rows if row.opened_at is not None]
+        closed = [row.closed_at for row in settled if row.closed_at is not None]
+        return {
+            "environment": environment,
+            "strategy_id": strategy_id,
+            "total_trades": len(rows),
+            "open_trades": sum(1 for row in rows if row.status == "open"),
+            "closed_trades": len(settled),
+            "wins": sum(1 for row in settled if row.status == "won"),
+            "losses": sum(1 for row in settled if row.status == "lost"),
+            "pushes": sum(1 for row in settled if row.status == "push"),
+            "voids": sum(1 for row in settled if row.status == "void"),
+            "total_staked": str(staked),
+            "total_payout": str(payout),
+            "realized_gross_pnl": str(gross),
+            "realized_net_pnl": str(net),
+            "realized_return_fraction": str(net / staked) if staked else "0",
+            "average_entry_probability_edge": (
+                str(sum(edges, Decimal(0)) / len(edges)) if edges else None
+            ),
+            "average_entry_expected_return": (
+                str(sum(returns, Decimal(0)) / len(returns)) if returns else None
+            ),
+            "first_opened_at": _iso_z(min(opened)) if opened else None,
+            "last_closed_at": _iso_z(max(closed)) if closed else None,
+        }
+
+    if session is not None:
+        return run(session)
+    with db.session_scope() as scoped:
+        return run(scoped)
+
+
+def _bucket_start(moment: datetime, bucket: str) -> datetime:
+    moment = moment.astimezone(UTC)
+    if bucket == "hour":
+        return moment.replace(minute=0, second=0, microsecond=0)
+    if bucket == "day":
+        return moment.replace(hour=0, minute=0, second=0, microsecond=0)
+    raise ValueError(f"unsupported bucket {bucket!r}")
+
+
+def series(
+    *,
+    strategy_id: str | None = None,
+    environment: str = "live",
+    since: datetime | None = None,
+    bucket: str = "day",
+    session=None,
+) -> list[dict]:
+    """Cumulative realized P&L over settled trades, ordered by bucket start."""
+
+    def run(scoped) -> list[dict]:
+        statement = _environment_filter(select(DemoTradeRow), environment).where(
+            DemoTradeRow.status.in_(SETTLED), DemoTradeRow.closed_at.is_not(None)
+        )
+        statement = _strategy_filter(statement, strategy_id)
+        if since is not None:
+            statement = statement.where(DemoTradeRow.closed_at >= since)
+        buckets: dict[datetime, list] = {}
+        for row in scoped.scalars(statement.order_by(DemoTradeRow.closed_at)).all():
+            buckets.setdefault(_bucket_start(row.closed_at, bucket), []).append(row)
+        out: list[dict] = []
+        cumulative_net = Decimal(0)
+        cumulative_staked = Decimal(0)
+        for start in sorted(buckets):
+            rows = buckets[start]
+            net = sum((_zero(row.net_pnl) for row in rows), Decimal(0))
+            staked = sum((_zero(row.stake) for row in rows), Decimal(0))
+            cumulative_net += net
+            cumulative_staked += staked
+            out.append(
+                {
+                    "bucket_start": _iso_z(start),
+                    "trades_closed": len(rows),
+                    "realized_net_pnl": str(net),
+                    "cumulative_realized_net_pnl": str(cumulative_net),
+                    "cumulative_return_fraction": (
+                        str(cumulative_net / cumulative_staked) if cumulative_staked else "0"
+                    ),
+                }
+            )
+        return out
+
+    if session is not None:
+        return run(session)
+    with db.session_scope() as scoped:
+        return run(scoped)
