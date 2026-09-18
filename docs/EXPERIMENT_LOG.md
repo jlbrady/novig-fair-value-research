@@ -250,7 +250,9 @@ NFL money +0.01338 (14), NFL spread +0.01272 (88), MLB total +0.00744 (20), EPL 
 (`KXNFLGAME-26SEP20MIASF-SF` away at a 0.11 ask, raw +0.01338 versus a 0.0100 fee) and after the
 0.040 cost allowances it nets -0.03662; no side anywhere had a positive net edge. Three rows - the
 largest in the NFL spread, NFL money and WTA money families - were recomputed by hand from the
-raw payloads and reproduced exactly, including the ask-side selection.
+raw payloads and reproduced exactly, including the ask-side selection. That best case would need
+the cost allowances to fall from 0.040 to at most 0.0034 - a 91.6% reduction - to break even,
+against the 61.6-71.3% the earlier single-market passive case needed.
 
 Interpretation/red team: the census converts a single-market negative into a population-level
 one at this hour, and it also shows *why* the sample is what it is - most matched sides were

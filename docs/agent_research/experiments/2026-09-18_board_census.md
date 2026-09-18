@@ -58,6 +58,12 @@ No side anywhere in the census had a positive net edge; the best net over all 24
 same -0.03662, and the best raw gap is 3.7x short of the fee-plus-allowance requirement at that
 price.
 
+INFERENCE: the best population case would need the cost allowances to fall from 0.040 to at most
+0.0034 - a **91.6% reduction** - to break even, against the 61.6-71.3% reduction the earlier
+single-market passive case required. Outcome calibration would need the settled-outcome sample in
+`allowance_power` (about 2,401 sides for a 0.02 error) before such a reduction could be argued at
+all, so the census strengthens the negative instead of opening a calibration path.
+
 VERIFIED FACT (independent recomputation): three rows, one from each family carrying the
 largest gaps, were recomputed by hand from the raw provider and venue payloads - the NFL
 spread alternate line (CAR -1.5), the NFL moneyline (SF/MIA) and the WTA moneyline

@@ -137,7 +137,9 @@
   taker fee and the recorded 0.040 cost allowances (0.045 including the required-edge
   threshold). One side (NFL moneyline Miami at a 0.11 ask) cleared
   its fee and still nets -3.66 cents, 2.7-3.7x short of the ~4.9-6.3 cent requirement depending
-  on entry mode. Census rows stay DIAGNOSTIC_ONLY (unsequenced REST listing, proposal-grade
+  on entry mode; that best case would need the cost allowances to fall 91.6% to break even,
+  against the 61.6-71.3% the earlier single-market passive case required. Census rows stay
+  DIAGNOSTIC_ONLY (unsequenced REST listing, proposal-grade
   mapping, settlement UNRESOLVED); a row that clears its fee triggers one strict capture, never
   an approval. Evidence: `data/derived/board_census.json`,
   `docs/agent_research/experiments/2026-09-18_board_census.md`.
