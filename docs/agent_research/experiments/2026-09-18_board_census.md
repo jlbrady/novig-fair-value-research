@@ -70,6 +70,14 @@ spread alternate line (CAR -1.5), the NFL moneyline (SF/MIA) and the WTA moneyli
 (Blinkova/Charaeva). The two-way de-vig, the ask-side selection (YES ask versus the venue's own
 NO ask) and the fee arithmetic reproduced exactly in all three cases.
 
+EMPIRICAL OBSERVATION (where the 120s policy bites): the scored share depends strongly on how
+close the event is to starting. Rows with a lead under 6 hours were 69% scoreable (110 scored,
+50 excluded); 6-24 hours, 12% (58 scored, 438 excluded); beyond 24 hours, 49% (2,566 scored,
+2,650 excluded). By family, exclusions run 96% (EPL totals), 91% (WTA moneylines), 64% (both MLB
+families) and 43% (all three NFL families). A census is therefore only informative when a slate
+is inside its pre-kickoff window; this run's scored population is dominated by NFL games two
+days out because everything closer was already in progress or frozen.
+
 ## Important Negative Findings
 
 - The largest row of the first (pre-fix) census run was a **false match**, not a dislocation:
@@ -112,9 +120,10 @@ a fill.
 
 ## Recommended Next Action
 
-Repeat the census in a window where several slates approach kickoff (for example an MLB
-evening plus EPL afternoon), and treat any side whose raw edge clears its fee as a trigger for
-one strict capture on that market rather than as evidence of profit.
+Repeat the census inside the pre-kickoff window where its coverage is real: rows with a lead
+under six hours were 69% scoreable against 12% at 6-24 hours, so run it over an MLB evening or
+an EPL matchday. Treat any side whose raw edge clears its fee as a trigger for one strict
+capture on that market (which requires a reviewed mapping first), never as evidence of profit.
 
 ## Reusable Artifacts
 

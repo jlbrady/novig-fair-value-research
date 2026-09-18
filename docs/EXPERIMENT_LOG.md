@@ -254,6 +254,12 @@ raw payloads and reproduced exactly, including the ask-side selection. That best
 the cost allowances to fall from 0.040 to at most 0.0034 - a 91.6% reduction - to break even,
 against the 61.6-71.3% the earlier single-market passive case needed.
 
+Where the policy bites: rows with a lead under six hours were 69% scoreable (110 scored, 50
+excluded by the 120s reference policy), 6-24 hours 12%, beyond 24 hours 49%; by family the
+exclusions run 96% EPL totals, 91% WTA moneylines, 64% both MLB families and 43% all three NFL
+families. The census is therefore only informative inside a slate's pre-kickoff window, which is
+where the next run belongs.
+
 Interpretation/red team: the census converts a single-market negative into a population-level
 one at this hour, and it also shows *why* the sample is what it is - most matched sides were
 excluded by the provider refresh policy, and the scored population is dominated by NFL games two
