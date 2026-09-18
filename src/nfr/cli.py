@@ -51,6 +51,11 @@ def main():
     )
     rs.add_argument("--cycle-timeout", type=float, default=3600.0)
     rs.add_argument(
+        "--supervise",
+        action="store_true",
+        help="wait for the next persistent budget window instead of exiting when exhausted",
+    )
+    rs.add_argument(
         "--dry-run",
         action="store_true",
         help="mechanics only: separate ledger, no provider calls, no spend",
@@ -103,6 +108,7 @@ def main():
                 interval_seconds=args.interval,
                 window_seconds=args.window_seconds,
                 max_cycles=args.cycles,
+                supervise=args.supervise,
                 dry_run=True,
             )
             runner.cycle = runner.offline_cycle
@@ -115,6 +121,7 @@ def main():
                 interval_seconds=args.interval,
                 window_seconds=args.window_seconds,
                 max_cycles=args.cycles,
+                supervise=args.supervise,
             )
             runner.cycle = runner.worker_cycle(
                 shlex.split(args.worker),

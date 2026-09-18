@@ -151,6 +151,10 @@ or the stop flag ends the run. There is no live order path.
     --worker ".venv/bin/python research/longer_window.py \
         --rest-limit 5 --owls-limit 3"
 
+# keep running across budget windows instead of exiting when one window is exhausted
+.venv/bin/kalshi-research runner-start --supervise \
+    --worker ".venv/bin/python research/longer_window.py --rest-limit 5 --owls-limit 3"
+
 # stop cleanly after the current cycle (honoured during backoff too)
 .venv/bin/kalshi-research runner-stop
 ```
@@ -164,6 +168,10 @@ refunds unused attempts only when the worker reports `request_attempts` or `requ
 in its JSON output. A failed worker or a missing usage report keeps the full reservation;
 that is conservative and visible in `runner-status`. WebSocket usage is one connection per
 worker invocation by construction; it is not treated as a cumulative request counter.
+
+`--supervise` changes budget exhaustion from a terminal state into `waiting_budget`: the
+runner sleeps in interruptible slices until the persistent window rolls, then resumes the
+cycle plan. `runner-stop` remains effective during that wait.
 
 Authorized limits come from the governing prompt — ≤30 Owls requests, ≤40 Kalshi REST GETs
 and one WebSocket per window. `config/runner.yaml` may lower them; a higher number is

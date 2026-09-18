@@ -200,6 +200,11 @@ class PersistentBudget:
     def remaining(self) -> dict[str, int]:
         return {key: self.limits[key] - self.spent[key] for key in self.limits}
 
+    def seconds_until_roll(self) -> float:
+        """Seconds until the next budget window; zero means it is already due."""
+
+        return max(0.0, self.window_started_at + self.window_seconds - self.clock())
+
     def exhausted(self) -> bool:
         return all(value <= 0 for value in self.remaining().values())
 
@@ -256,6 +261,7 @@ class Runner:
         backoff_base_seconds: float = BACKOFF_BASE_SECONDS,
         backoff_max_seconds: float = BACKOFF_MAX_SECONDS,
         stale_after_seconds: float | None = None,
+        supervise: bool = False,
         dry_run: bool = False,
         clock: Callable[[], float] = time.time,
         sleeper: Callable[[float], None] = time.sleep,
@@ -271,6 +277,7 @@ class Runner:
             else max(60.0, 2.0 * self.interval_seconds)
         )
         self.max_cycles = max_cycles
+        self.supervise = supervise
         self.backoff_base_seconds = max(0.0, float(backoff_base_seconds))
         self.backoff_max_seconds = max(0.0, float(backoff_max_seconds))
         self.clock = clock
@@ -595,8 +602,16 @@ class Runner:
                 self.state["status"] = "completed"
                 break
             if self.budget.exhausted():
-                self.state["status"] = "budget_exhausted"
-                break
+                if not self.supervise or all(limit <= 0 for limit in self.budget.limits.values()):
+                    self.state["status"] = "budget_exhausted"
+                    break
+                self.state["status"] = "waiting_budget"
+                self._write_state()
+                if not self._sleep(self.budget.seconds_until_roll()):
+                    self.state["status"] = "stopped"
+                    break
+                self.budget.roll()
+                continue
 
             key = self.window_key()
             outcome = self._run_one(key)

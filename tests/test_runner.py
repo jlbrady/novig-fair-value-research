@@ -148,6 +148,29 @@ def test_budget_exhaustion_stops_the_run(tmp_path):
     assert status["budget"]["spent"]["owls"] == 2
 
 
+def test_supervised_runner_waits_for_the_next_budget_window(tmp_path):
+    clock = FakeClock()
+    runner = Runner(
+        tmp_path,
+        limits={"owls": 1, "kalshi_rest": 0, "websocket": 0},
+        interval_seconds=10,
+        window_seconds=60,
+        max_cycles=3,
+        supervise=True,
+        clock=clock,
+        sleeper=clock.sleep,
+        dry_run=True,
+    )
+    runner.cycle = runner.offline_cycle
+
+    status = runner.run()
+
+    assert status["status"] == "completed"
+    assert status["cycles_completed"] == 3
+    assert status["budget"]["rollovers"] == 2
+    assert status["budget"]["spent"]["owls"] == 1
+
+
 def test_restart_does_not_forget_spent_budget(tmp_path):
     clock = FakeClock()
     options = {
