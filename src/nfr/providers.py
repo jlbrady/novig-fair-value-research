@@ -21,6 +21,60 @@ def american_to_decimal(value):
     return 1 + (odds / 100 if odds > 0 else 100 / -odds)
 
 
+def _odds_value(price, odds_format):
+    return american_to_decimal(price) if odds_format == "american" else Decimal(str(price))
+
+
+def _alternate_points(outcome):
+    """Map provider alternate point -> raw price, discarding malformed entries."""
+    points = {}
+    for alt in outcome.get("alternateLines") or []:
+        try:
+            point = Decimal(str(alt["point"]))
+        except (KeyError, TypeError, InvalidOperation):
+            continue
+        if point.is_finite():
+            points[point] = alt.get("price")
+    return points
+
+
+def alternate_line_pairings(market_type, outcomes, main_strike, canonical):
+    """Two-way alternate lines at sustained half-point strikes.
+
+    A sharp book migrates its main line as a game approaches, so the strike a Kalshi
+    contract names often disappears from the main line and remains quoted only as an
+    alternate line. Only mirrored pairings (home ``-p`` against away ``+p``, or an
+    identical total point on both sides) at half-point strikes are emitted, so the
+    pairing rule that guards the main line applies unchanged. Each pairing is returned
+    whole: a line quoted on one side only is not a market. The provider supplies no
+    per-line timestamp, so alternates carry the market-level clock.
+    """
+    pairings, first_points, second_points = [], {}, {}
+    if market_type == "TOTAL":
+        sides = {o["name"].upper(): o for o in outcomes}
+        first, second = sides["OVER"], sides["UNDER"]
+        first_points, second_points = _alternate_points(first), _alternate_points(second)
+        candidates = [(p, p) for p in sorted(first_points.keys() & second_points.keys())]
+    else:
+        first = next(o for o in outcomes if o["name"] == canonical.home_team)
+        second = next(o for o in outcomes if o["name"] == canonical.away_team)
+        first_points, second_points = _alternate_points(first), _alternate_points(second)
+        candidates = [(p, -p) for p in sorted(first_points) if -p in second_points]
+    for first_point, second_point in candidates:
+        if abs(first_point) % 1 != Decimal(".5") or first_point == main_strike:
+            continue
+        if market_type == "TOTAL" and first_point <= 0:
+            continue
+        # Both sides carry the home-anchored strike, exactly as the main pair does.
+        pairings.append(
+            [
+                (first, first_point, first_points[first_point]),
+                (second, first_point, second_points[second_point]),
+            ]
+        )
+    return pairings
+
+
 def normalize(
     payload,
     received,
@@ -90,6 +144,9 @@ def normalize(
                         )
                         continue
                     strike = None
+                    # A push-capable main line suppresses only its own main pair: the same
+                    # market's half-point alternate lines stay usable when they exist.
+                    main_supported = True
                     if market["key"] == "spreads":
                         points = {o["name"]: Decimal(str(o["point"])) for o in outcomes}
                         strike = points[canonical.home_team]
@@ -101,14 +158,7 @@ def normalize(
                                 {"event_id": event["id"], "reason": "spread sides/strike mismatch"}
                             )
                             continue
-                        if abs(strike) % 1 != Decimal(".5"):
-                            failures.append(
-                                {
-                                    "event_id": event["id"],
-                                    "reason": "push/split-line model unsupported",
-                                }
-                            )
-                            continue
+                        main_supported = abs(strike) % 1 == Decimal(".5")
                     if total:
                         strikes = {Decimal(str(o["point"])) for o in outcomes}
                         if len(strikes) != 1:
@@ -117,91 +167,110 @@ def normalize(
                             )
                             continue
                         strike = strikes.pop()
-                        if not strike.is_finite() or strike <= 0 or strike % 1 != Decimal(".5"):
-                            failures.append(
-                                {
-                                    "event_id": event["id"],
-                                    "reason": "push/split-line model unsupported",
-                                }
-                            )
-                            continue
-                    ts = market.get("last_update", book.get("last_update"))
-                    pair = [
-                        Quote(
-                            market=Market(
-                                event=canonical,
-                                market_type="TOTAL"
-                                if total
-                                else "SPREAD"
-                                if market["key"] == "spreads"
-                                else "MONEY",
-                                strike=strike,
-                            ),
-                            provider=provider,
-                            provider_market_id=market["key"],
-                            provider_outcome_id=str(o["selectionId"])
-                            if o.get("selectionId") is not None
-                            else None,
-                            source=book["key"],
-                            provider_event_id=event["id"],
-                            side=o["name"].upper()
-                            if total
-                            else "HOME"
-                            if o["name"] == canonical.home_team
-                            else "AWAY",
-                            odds_decimal=american_to_decimal(o["price"])
-                            if odds_format == "american"
-                            else o["price"],
-                            raw_odds=o["price"],
-                            odds_format=odds_format,
-                            source_family="pinnacle_ps3838"
-                            if book["key"] in {"pinnacle", "ps3838"}
-                            else book["key"],
-                            provider_freshness_age_seconds=(metadata or {})
-                            .get("freshness", {})
-                            .get("ageSeconds"),
-                            provider_received_monotonic_ns=received_monotonic_ns,
-                            provider_metadata={
-                                **(metadata or {}),
-                                **(
-                                    {
-                                        "event_observation": {
-                                            k: event.get(k)
-                                            for k in (
-                                                "lastUpdate",
-                                                "seenAt",
-                                                "isLive",
-                                                "freshness",
-                                                "status",
-                                            )
-                                        }
-                                    }
-                                    if provider == "owls_insight"
-                                    else {}
-                                ),
-                            },
-                            observed_refresh_timestamp=(
-                                datetime.fromtimestamp(
-                                    event["freshness"]["refreshedAt"] / 1000, UTC
-                                )
-                                if config.event_refresh_policy
-                                and type(event.get("freshness", {}).get("refreshedAt"))
-                                in (int, float)
-                                else None
-                            ),
-                            freshness_basis="provider_event_refresh"
-                            if config.event_refresh_policy
-                            else "provider_last_update",
-                            source_timestamp=utc(ts) if ts else None,
-                            timestamp_kind="provider_market_last_update"
-                            if market.get("last_update")
-                            else "provider_book_last_update",
-                            received_timestamp=received,
-                            processed_timestamp=processed,
-                            raw_payload_id=raw_id,
+                        main_supported = (
+                            strike.is_finite() and strike > 0 and strike % 1 == Decimal(".5")
                         )
-                        for o in outcomes
-                    ]
+                    market_type = (
+                        "TOTAL" if total else "SPREAD" if market["key"] == "spreads" else "MONEY"
+                    )
+                    ts = market.get("last_update", book.get("last_update"))
+                    base_metadata = {**(metadata or {})}
+                    if provider == "owls_insight":
+                        base_metadata["event_observation"] = {
+                            k: event.get(k)
+                            for k in ("lastUpdate", "seenAt", "isLive", "freshness", "status")
+                        }
+                    # (outcome, strike, raw price, line source); alternate lines are a
+                    # bounded set of adjacent strikes, never a substitute for the main line.
+                    lines = (
+                        [(o, strike, o["price"], "main") for o in outcomes]
+                        if main_supported
+                        else []
+                    )
+                    if market_type != "MONEY":
+                        for pairing in alternate_line_pairings(
+                            market_type, outcomes, strike, canonical
+                        ):
+                            try:
+                                for _, _, alt_price in pairing:
+                                    _odds_value(alt_price, odds_format)
+                            except (ValueError, TypeError, InvalidOperation):
+                                # A line is a market only when both sides quote it.
+                                continue
+                            lines.extend(
+                                (o, alt_strike, alt_price, "alternate")
+                                for o, alt_strike, alt_price in pairing
+                            )
+                    if not lines:
+                        failures.append(
+                            {
+                                "event_id": event["id"],
+                                "reason": "push/split-line model unsupported",
+                            }
+                        )
+                        continue
+                    pair = []
+                    for o, line_strike, raw_price, line_source in lines:
+                        try:
+                            odds_decimal = _odds_value(raw_price, odds_format)
+                        except (ValueError, TypeError, InvalidOperation):
+                            if line_source == "main":
+                                raise
+                            continue
+                        pair.append(
+                            Quote(
+                                market=Market(
+                                    event=canonical, market_type=market_type, strike=line_strike
+                                ),
+                                provider=provider,
+                                provider_market_id=market["key"],
+                                provider_outcome_id=str(o["selectionId"])
+                                if o.get("selectionId") is not None
+                                else None,
+                                source=book["key"],
+                                provider_event_id=event["id"],
+                                side=o["name"].upper()
+                                if total
+                                else "HOME"
+                                if o["name"] == canonical.home_team
+                                else "AWAY",
+                                odds_decimal=odds_decimal,
+                                raw_odds=raw_price,
+                                odds_format=odds_format,
+                                source_family="pinnacle_ps3838"
+                                if book["key"] in {"pinnacle", "ps3838"}
+                                else book["key"],
+                                provider_freshness_age_seconds=(metadata or {})
+                                .get("freshness", {})
+                                .get("ageSeconds"),
+                                provider_received_monotonic_ns=received_monotonic_ns,
+                                provider_metadata={
+                                    **base_metadata,
+                                    "line_source": line_source,
+                                    "main_line": str(strike),
+                                    "main_line_supported": main_supported,
+                                },
+                                observed_refresh_timestamp=(
+                                    datetime.fromtimestamp(
+                                        event["freshness"]["refreshedAt"] / 1000, UTC
+                                    )
+                                    if config.event_refresh_policy
+                                    and type(event.get("freshness", {}).get("refreshedAt"))
+                                    in (int, float)
+                                    else None
+                                ),
+                                freshness_basis="provider_event_refresh"
+                                if config.event_refresh_policy
+                                else "provider_last_update",
+                                source_timestamp=utc(ts) if ts else None,
+                                timestamp_kind="provider_market_last_update"
+                                if market.get("last_update")
+                                else "provider_book_last_update",
+                                received_timestamp=received,
+                                processed_timestamp=processed,
+                                raw_payload_id=raw_id,
+                            )
+                        )
                     quotes.extend(pair)
         except (ValueError, KeyError, TypeError, InvalidOperation) as exc:
             failures.append({"event_id": event.get("id"), "reason": type(exc).__name__})

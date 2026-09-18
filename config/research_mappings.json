@@ -368,13 +368,13 @@
         "semantics_validated": true,
         "settlement_review": {
           "disposition": "UNRESOLVED",
-          "evidence": "",
+          "evidence": "Provider and venue abandonment rules are not equivalent. Pinnacle American Football (https://www.pinnacle.com/en/future/betting-rules, retrieved 2026-09-17, sha256 63d6432114be131dfbab98baf91f8777a98549221a59c288fa76916c3d8303fd): a game suspended with fewer than 55 minutes completed and not completed within 12 hours is void for Game-period bets, and full-game markets have no action when cumulative playing time is under 55 minutes; a game suspended after 55 minutes and not resumed within 12 hours settles on the score at suspension. Kalshi FOOTBALLSPREAD terms (sha256 1daaea87a853adcb485bdb80fb8bd5c5fa7c831d8e237f7446bc16ea43705f5a) resolve specified suspended/abandoned/postponed states at an exchange-determined last fair price (55-minute and 48-hour provisions), a partial payout rather than a refund. No evidenced probability bound covers these states, so unconditional scoring stays unapproved.",
           "exceptional_probability_upper": null,
-          "provider_rules_hash": "",
-          "provider_rules_url": "",
-          "reviewed": false,
-          "terms_hash": "",
-          "terms_url": ""
+          "provider_rules_hash": "63d6432114be131dfbab98baf91f8777a98549221a59c288fa76916c3d8303fd",
+          "provider_rules_url": "https://www.pinnacle.com/en/future/betting-rules",
+          "reviewed": true,
+          "terms_hash": "1daaea87a853adcb485bdb80fb8bd5c5fa7c831d8e237f7446bc16ea43705f5a",
+          "terms_url": "https://assets.kalshi.com/contract_terms/FOOTBALLSPREAD.pdf"
         },
         "validated": false,
         "version": "kalshi-reviewed-v2",
