@@ -189,10 +189,16 @@ model-risk or threshold allowance. At a 0.51 NO ask the fee is 2.40× the raw ed
 fresh-reference raw edges from the synchronized captures are worse still (fee/edge ratios
 5.6× for MLB and 8.6× for NFL).
 
-Consequence: no calibration effort can rescue the taker framing on this universe, because
-the fee alone exceeds the best measured dislocation. The remaining options are a different
-fee basis (passive/maker) or a market family whose dislocations are structurally larger
-than one Kalshi tick plus the taker fee.
+Consequence: the fee-only escape is closed. A zero-fee (passive/maker) entry would still
+face the remaining 0.045 allowance stack, so to make the best measured dislocation
+(1.73 cents) viable the allowances would have to shrink by roughly 62% — from 4.5 cents to
+below 1.7 cents. That is a calibration question, not a fee question: it requires measured
+fair-value error (Brier/log-loss against outcomes or closing lines) before any allowance
+can be reduced, and it rests on a single 1.73-cent dislocation observed in ~45
+market-hours of matched observation. Without that evidence the taker framing stays
+rejected on this universe, and the remaining directions are allowance calibration backed
+by outcomes, a market family with structurally larger dislocations, or passive quoting
+where fill probability rather than the taker fee is the binding model.
 
 ## Integration fixes in this pass
 

@@ -1,4 +1,23 @@
-# Next-cycle prompt — Cycle 9: freshness semantics, feasibility, decision-grade measurement
+# Next-cycle prompt — Cycle 10: outcome calibration vs passive arithmetic
+
+## Cycle 9 outcome (read this first; it supersedes Cycle 9's questions)
+
+Cycle 9 was executed. Its decisive result is arithmetic: the strongest dislocation the
+project has ever measured — the recovered alternate-line NFL move of **1.729 cents** —
+does **not** clear the modeled taker fee alone (**1.750 cents** at a 0.50 ask; ratio 1.01,
+net −0.00021 with *zero* allowances). Every allowance is therefore irrelevant to that
+case, and no fee-only or sampling change rescues taker entry on this universe. A zero-fee
+(passive) entry would still face the 0.045 allowance stack, which would have to shrink by
+~62% (to below 1.7 cents) to make the same case viable.
+
+Also established in Cycle 9: provider realtime payloads already carry alternate lines
+(byte-identical with and without `alternates=true`), normalization now retains mirrored
+half-point alternates with `line_source` provenance, the freshness `refreshedAt` field is
+an observation clock while `lastUpdate` is the price clock (478 of 534 gated quotes
+carried a >120s-old price), and realised Kalshi liquidity is 2–4 orders of magnitude below
+displayed ladder size (median prints 18–43 contracts). Synthesis:
+`docs/CYCLE9_FEASIBILITY_REPORT.md`, `data/derived/taker_fee_bound.json`,
+`data/derived/alt_line_coverage.json`.
 
 This prompt is cycle-scoped and subordinate to `docs/KALSHI_GUIDING_PROMPT_UPDATED_2.md`
 (the governing specification and its Autonomous Progress Protocol). If anything here
@@ -51,6 +70,27 @@ Reproduce them with `.venv/bin/python research/freshness_feasibility.py`, which 
    event was sampled within the final minutes before start.
 
 ## 3. The cycle
+
+### Cycle 10 — question
+
+Two escapes remain from the Cycle 9 conclusion. Decide between them with evidence:
+
+1. **Allowance calibration (outcomes).** The 0.045 stack (0.02 uncertainty, 0.01 model
+   risk, 0.005 latency, 0.005 adverse selection, 0.005 threshold) is assumption, not
+   measurement. Pull the public Kalshi settlement results for every matched ticker in
+   `config/research_mappings.json` (seed file: `data/derived/matched_market_results.json`,
+   currently all `active`), join them to the last pregame fair probability we recorded for
+   the same contract side, and compute Brier score and log loss. Report how many settled
+   contracts would be needed to move the uncertainty floor with any statistical
+   defensibility, and state plainly if the sample is too small.
+2. **Passive/maker arithmetic.** Verify the current maker fee schedule for the selected
+   series from official documentation and series metadata, then compute whether passive
+   entry at the observed one-cent spread could ever clear a 1.73-cent dislocation once
+   fill probability and selection bias are treated honestly. Fill probability must not be
+   assumed favourable; a maker EV calculated as fair-minus-quote is invalid.
+
+Reject the framing rather than force it. If neither escape survives its arithmetic, record
+the rejection and stop spending provider quota on this universe.
 
 ### Q1 (offline, zero external cost) — decision-grade feasibility and freshness audit
 
