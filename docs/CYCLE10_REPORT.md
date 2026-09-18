@@ -103,6 +103,31 @@ quiet market rather than an unusable one. Book state and deltas stream normally;
 is the first to run under the corrected policy and will be reported with its own artifact
 once it completes.
 
+### Capture result (completed 2026-09-18T01:27:37Z)
+
+55 minutes on `KXMLBGAME-26SEP172138MINLAA-LAA`, started 65 minutes before the 01:38Z
+kickoff with the corrected watch policy. 111 Owls requests, 5 Kalshi REST reads, one
+WebSocket, **0 errors, 0 replay mismatches**: 1 snapshot, 1,998 deltas, 8,702 exchange-wide
+lifecycle frames, 5,286 decision rows, **880 fresh-reference rows** and 464 valid reference
+marks (all zero movement — the fair value only moved at discrete source updates).
+
+- **Dislocation ceiling:** 303 positive raw-edge rows, largest **+0.2927 cents** (NO,
+  fair 0.4929 vs ask 0.49 at 01:13:44Z). Required raw edge for this contract is **0.055**
+  (fee 0.00875 + 0.045 allowances + 0.005 threshold), so the best observed dislocation is
+  **~19× short**.
+- **Venue response (first measured):** three Pinnacle price changes (0.12, 0.11 and 0.47
+  cents of fair value). Kalshi's book changed within 300s after two of them (65s and 299s)
+  and not after the third; both moves were one tick and neither was directionally aligned
+  with the fair move (after the −0.47-cent decline the YES bid rose one cent). With
+  sub-tick fair moves the one-cent tick grid dominates, so a response study needs
+  ≥1-tick fair moves — of which the whole record contains one (1.73 cents).
+- **Selection behaved as designed:** the two-day-out EPL candidate was rejected
+  `OUTSIDE_SELECTION_WINDOW`, while the near-term MLB market was watched through a frozen
+  refresh clock, which reactivated at 00:41:45Z and immediately produced fresh references.
+
+Full evidence: `docs/agent_research/experiments/2026-09-18_minlaa_moneyline_capture.md`,
+`data/derived/capture_bundle.json`, `research/capture_bundle.py`.
+
 ## Remaining uncertainties
 
 1. Outcome-based calibration: the 0.045 allowance stack is assumption, not measurement.
