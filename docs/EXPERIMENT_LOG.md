@@ -270,6 +270,26 @@ was a cross-date false match between two different games. Artifact:
 `data/derived/board_census.json`; rows `data/derived/board_census_rows.jsonl`; durable report
 `docs/agent_research/experiments/2026-09-18_board_census.md`. 215 tests pass.
 
+## E020 — Cycle 12d: the model-risk allowance re-measured from the estimator's own spread
+
+Hypothesis: the 0.01 model-risk allowance is either comfortably conservative or an unmeasured
+hole in the binding constraint, and that can be settled offline by comparing defensible de-vig
+methods on the same saved quotes. Dataset: `data/raw/owls_insight.jsonl`, 1,656 unique two-sided
+Pinnacle quotes (514 h2h, 570 spreads, 572 totals; MLB 893, tennis 358, NCAAF 162, NFL 143,
+soccer 100). Method: `research/devig_sensitivity.py` compares proportional (the pipeline's
+estimator) against additive, power, logit-shift and Shin, then slices the resulting spread by
+market and by the favorite's implied price. Findings: **Shin and additive are exactly identical
+for two-outcome markets**, so there are four distinct estimators, not five; overall method spread
+is 0.36 cents median / 2.34 p90 / 3.77 max, and 427 of 1,656 quotes (25.8%) exceed the 0.01
+allowance. The driver is price extremity: at a favorite below 0.7 the median spread is 0.19 cents
+and p90 0.78, while above 0.7 it is 1.85-2.61 cents median. Interpretation: at the 0.50-0.60
+prices the pipeline actually scores, the estimator is an order of magnitude smaller than the
+requirement, so the measured gaps are not de-vig artifacts; at extreme prices the model-risk
+allowance is too small rather than too large, and the only census row that cleared its fee (a
+~0.89 favorite) carried a 1.34-cent edge against a 2.6-cent median method spread. No allowance,
+gate or estimator changed; the price band is recorded as a diagnostic. 238 tests pass. Detail:
+docs/agent_research/economics/2026-09-18_devig_method_sensitivity.md.
+
 ## E019 — Cycle 12c: forward information - does the reference lead the venue, or describe it?
 
 Hypothesis: the fresh sharp reference leads the venue, so a simultaneous gap should be followed by

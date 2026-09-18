@@ -157,3 +157,17 @@
   gate and does not change the fee, freshness, mapping, settlement or NO_TRADE rules. Evidence:
   `research/forward_information.py`, `data/derived/forward_information.json`,
   `docs/agent_research/experiments/2026-09-18_forward_information.md`.
+
+- 2026-09-18 (model risk, offline): keep proportional de-vigging and the 0.01 model-risk
+  allowance exactly as recorded, and record the favorite's price band as a diagnostic condition.
+  Over 1,656 saved two-sided sharp quotes the spread across four distinct de-vig estimators
+  (proportional, additive/Shin, power, logit-shift - additive and Shin are identical for two
+  outcomes) is 0.19 cents at the median below a 0.7 favorite and 1.85-2.61 cents above it, so the
+  allowance is conservative where the pipeline scores and too small at extreme prices, where the
+  only fee-clearing census row's 1.34-cent edge was inside the estimator's own ambiguity. A
+  candidate whose favorite is above 0.7 must show a raw edge larger than that band's method
+  spread before the estimator can be excluded as its source. This adds a diagnostic, weakens no
+  gate, and does not license lowering the allowance: the estimator spread is only a lower bound
+  on model risk, since source bias is unmeasured without outcome evidence. Evidence:
+  `research/devig_sensitivity.py`, `data/derived/devig_sensitivity.json`,
+  `docs/agent_research/economics/2026-09-18_devig_method_sensitivity.md`.

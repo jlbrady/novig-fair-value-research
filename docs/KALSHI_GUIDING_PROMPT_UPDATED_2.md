@@ -296,7 +296,7 @@ Do not manufacture a reason to hand control back to the user.
 - Protocol-validation contract `KXNFLSPREAD-26SEP21NYGLAR-NYG8` asks whether New York G wins by more than 7.5 points. It had no overlap with the eight-event Owls snapshot; it is not an approved main-line match.
 - A signed 20-second one-market WebSocket capture received two subscription acknowledgments, one valid snapshot, 34 lifecycle messages and zero book deltas, with zero book errors. This verifies authentication/snapshot parsing, not real delta continuity, reconnect correctness or sustained feed latency.
 - That market exposed 99 interior penny ticks and fractional contract quantities. Do not generalize its tick grid to every market.
-- Tests last passed: 230 (2026-09-18). Offline replays are synthetic engineering evidence, not opportunity frequency, calibration, execution or profitability evidence. A local Docker build/help smoke succeeded; no cloud deployment exists.
+- Tests last passed: 238 (2026-09-18). Offline replays are synthetic engineering evidence, not opportunity frequency, calibration, execution or profitability evidence. A local Docker build/help smoke succeeded; no cloud deployment exists.
 - Four receipt-timed observation windows exist (22:21, 23:02, 23:04, 23:11 UTC 2026-09-17). The 23:04 and 23:11 freshness-first windows produced 2,329 valid reference marks and zero candidate episodes; maximum raw conditional edge was +0.00232 per $1 payout against 0.01–0.02/contract fees. Kalshi bid prices moved only on the MLB market (69 one-cent moves); the NFL market's only source move was ±0.00232, below one tick.
 - `rules_confirmed: false`, `fee_verified: false` and live trading disabled remain intentional. Do not flip gates merely because credentials or a snapshot work.
 
@@ -448,18 +448,38 @@ fees and allowances, and it is why capture budget is not spent looking for a wid
 same gap. No gate, threshold or allowance changed. Detail:
 docs/agent_research/experiments/2026-09-18_forward_information.md.
 
+## Cycle 12d evidence — 2026-09-18 (the model-risk component, re-measured)
+
+The allowance stack's model-risk component was re-measured offline against saved raw quotes
+(`research/devig_sensitivity.py`, 1,656 unique two-sided Pinnacle quotes, zero requests). Across
+four distinct de-vig estimators (proportional, additive, power, logit-shift — additive and Shin
+are identical for two-outcome markets, so "five methods" would overcount) the spread is **0.19
+cents at the median below a 0.7 favorite** (0.78 p90) and **1.85–2.61 cents above it**; 427 of
+1,656 quotes exceed the recorded 0.01 allowance, essentially all of them extreme-price quotes.
+Two consequences: the estimator is an order of magnitude below the ~5-cent requirement at the
+0.50–0.60 prices the pipeline scores, so the measured gaps are not de-vig artifacts; and the
+0.01 model-risk allowance is too *small*, not too large, at extreme prices — the only census row
+that cleared its fee was a ~0.89 favorite whose 1.34-cent edge was inside the 2.6-cent median
+method spread at that price. No gate, allowance or estimator changed; the price band is recorded
+as a diagnostic (a >0.7-favorite candidate must exceed that band's method spread before the
+estimator is excluded). Detail:
+`docs/agent_research/economics/2026-09-18_devig_method_sensitivity.md`.
+
 ## Current continuation state
 
-The discovery, longer-window, Cycle 9/10, Cycle 12a/b (MLB capture and whole-board census) and
-Cycle 12c (forward-information/signal-validity) cycles are complete. Supporting reports:
+The discovery, longer-window, Cycle 9/10, Cycle 12a/b (MLB capture and whole-board census),
+Cycle 12c (forward-information/signal-validity) and Cycle 12d (allowance-component audit) cycles
+are complete. Supporting reports:
 CURRENT_CYCLE_REPORT.md, LONGER_WINDOW_OBSERVATION_REPORT.md, CYCLE9_FEASIBILITY_REPORT.md,
 CYCLE10_REPORT.md and docs/agent_research/. The pipeline is end-to-end and replayable for the
 bounded universe; the taker framing and the passive/maker framing are rejected there on
 quantified economics; and the simultaneous reference-venue gap has now been shown to carry no
 measurable forward information (mean drift toward the reference ≤0.024 cents against a ~5-cent
-requirement, largest convergent movement one tick, zero qualifying pairs in 42,726). Signal
-validity, fee arithmetic and the population census therefore all point the same way. Settlement,
-account fee precision and the `refreshedAt` basis remain unresolved, and no market is approved.
+requirement, largest convergent movement one tick, zero qualifying pairs in 42,726), while the
+one allowance component that could be re-measured offline is conservative at the prices scored.
+Signal validity, fee arithmetic, the population census and the model-risk component therefore all
+point the same way. Settlement, account fee precision and the `refreshedAt` basis remain
+unresolved, and no market is approved.
 Next focus: (a) keep the outcome-calibration path warm as matched contracts settle, reporting
 Brier/log loss only when the sample can support it; (b) close the remaining cheap evidence gaps
 (account fee precision, an authoritative exceptional-settlement bound) with bounded public reads;
