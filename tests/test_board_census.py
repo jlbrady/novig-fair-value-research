@@ -121,7 +121,7 @@ def test_scoring_instant_must_follow_receipt_or_the_board_reads_as_stale():
         home_team="Buffalo Bills",
         away_team="Detroit Lions",
     )
-    market = Market(event=event, market_type="SPREAD", strike=Decimal("-3"))
+    market = Market(event=event, market_type="SPREAD", strike=Decimal(-3))
     pairs = {market.key: [quote(market, "HOME", -120, now), quote(market, "AWAY", 110, now)]}
     kalshi = [
         {
