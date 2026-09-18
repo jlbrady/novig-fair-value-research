@@ -10,6 +10,7 @@ from research.outcome_calibration import (
     brier,
     last_pregame_references,
     log_loss,
+    settlement_state,
     side_outcome,
 )
 
@@ -39,6 +40,23 @@ def test_side_outcome_follows_the_venue_result():
     assert side_outcome("yes", "no") == 0
     assert side_outcome("no", "no") == 1
     assert side_outcome("", "yes") is None
+
+
+def test_settlement_state_separates_exceptional_from_pending():
+    """A fair-price settlement has finished; only the binary formula cannot score it.
+
+    Kalshi settled 4 of 100 WTA events at ``result: "scalar"``. Classifying those as
+    PENDING_SETTLEMENT would leave a finished contract looking unresolved forever and hide
+    the project's only measured exceptional-settlement evidence from the calibration report.
+    """
+    assert settlement_state("yes", "finalized") == "BINARY"
+    assert settlement_state("no", "finalized") == "BINARY"
+    assert settlement_state("scalar", "finalized") == "EXCEPTIONAL"
+    assert settlement_state("scalar", None) == "EXCEPTIONAL"
+    # a finalized market with no result field is still an exception, not pending
+    assert settlement_state("", "finalized") == "EXCEPTIONAL"
+    assert settlement_state("", "active") == "PENDING"
+    assert settlement_state(None, "active") == "PENDING"
 
 
 def test_last_pregame_reference_uses_the_latest_valid_pregame_row():

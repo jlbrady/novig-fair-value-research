@@ -53,6 +53,24 @@ def side_outcome(result, contract_side):
     return int(result == contract_side)
 
 
+def settlement_state(result, status=None):
+    """Three-way settlement state, because "not binary" is not the same as "not settled".
+
+    The venue settles some markets at an exchange-determined fair price (``result:
+    "scalar"``), which the project's settled-history scan found in 4 of 100 WTA events. Such a
+    market has finished; only the *binary* formula cannot score it. Treating it as pending
+    would leave a finished contract looking permanently unresolved, so it is classified
+    separately and carries its recorded payout.
+    """
+    if result in {"yes", "no"}:
+        return "BINARY"
+    if result:
+        return "EXCEPTIONAL"
+    if status == "finalized":
+        return "EXCEPTIONAL"
+    return "PENDING"
+
+
 def load_mappings():
     payload = json.loads(MAPPINGS.read_text())
     return [item.get("mapping", item) for item in payload["mappings"]]
@@ -143,7 +161,7 @@ def score(references, results):
         ticker = mapping["kalshi_market_ticker"]
         market = results.get(ticker, {})
         venue_result = market.get("result")
-        settled = venue_result in {"yes", "no"}
+        state = settlement_state(venue_result, market.get("status"))
         for side in ("yes", "no"):
             reference = references.get((ticker, side))
             if reference is None:
@@ -155,8 +173,21 @@ def score(references, results):
                     }
                 )
                 continue
-            if not settled:
+            if state == "PENDING":
                 unscored.append({"ticker": ticker, "side": side, "reason": "PENDING_SETTLEMENT"})
+                continue
+            if state == "EXCEPTIONAL":
+                # Settled at a fair price: real outcome evidence that the binary Brier score
+                # cannot express. Record the payout rather than scoring or discarding it.
+                unscored.append(
+                    {
+                        "ticker": ticker,
+                        "side": side,
+                        "reason": "EXCEPTIONAL_SETTLEMENT",
+                        "venue_result": venue_result,
+                        "settlement_value": market.get("settlement_value"),
+                    }
+                )
                 continue
             outcome = side_outcome(venue_result, side)
             probability = Decimal(reference["probability"])
@@ -220,6 +251,11 @@ def main():
     RESULTS_CACHE.write_text(dumps(results) + "\n")
     scored, unscored = score(references, results)
     settled = [entry for entry in results.values() if entry.get("result") in {"yes", "no"}]
+    exceptional = [
+        entry
+        for entry in results.values()
+        if settlement_state(entry.get("result"), entry.get("status")) == "EXCEPTIONAL"
+    ]
     artifact = {
         "retrieved_at": datetime.now(UTC).isoformat(),
         "request_budget": REQUEST_BUDGET,
@@ -242,11 +278,24 @@ def main():
             ),
         },
         "settled_count": len(settled),
+        "exceptional_settlement_count": len(exceptional),
+        "exceptional_settlements": [
+            {
+                "ticker": entry.get("ticker"),
+                "result": entry.get("result"),
+                "settlement_value": entry.get("settlement_value"),
+            }
+            for entry in exceptional
+        ],
     }
     artifact["interpretation"] = (
         "no matched contract has settled"
-        if not settled
-        else f"{len(settled)} matched contract(s) settled; only valid pregame references score"
+        if not settled and not exceptional
+        else (
+            f"{len(settled)} matched contract(s) settled binary and {len(exceptional)} "
+            "settled at a non-binary fair price; only valid pregame references score, and "
+            "an exceptional settlement is recorded rather than scored by the binary formula"
+        )
     )
     OUT.write_text(dumps(artifact) + "\n")
     print(
