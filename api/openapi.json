@@ -1,50 +1,6 @@
 {
   "components": {
     "schemas": {
-      "DemoEventSummary": {
-        "additionalProperties": false,
-        "properties": {
-          "away_participant": {
-            "title": "Away Participant",
-            "type": "string"
-          },
-          "event_id": {
-            "title": "Event Id",
-            "type": "string"
-          },
-          "home_participant": {
-            "title": "Home Participant",
-            "type": "string"
-          },
-          "league": {
-            "title": "League",
-            "type": "string"
-          },
-          "scheduled_start": {
-            "title": "Scheduled Start",
-            "type": "string"
-          },
-          "sport": {
-            "title": "Sport",
-            "type": "string"
-          },
-          "state": {
-            "title": "State",
-            "type": "string"
-          }
-        },
-        "required": [
-          "event_id",
-          "sport",
-          "league",
-          "home_participant",
-          "away_participant",
-          "scheduled_start",
-          "state"
-        ],
-        "title": "DemoEventSummary",
-        "type": "object"
-      },
       "EventSummary": {
         "additionalProperties": false,
         "properties": {
@@ -123,6 +79,12 @@
         "properties": {
           "data_environment": {
             "default": "live",
+            "enum": [
+              "live",
+              "synthetic",
+              "mixed",
+              "none"
+            ],
             "title": "Data Environment",
             "type": "string"
           },
@@ -147,21 +109,19 @@
             "type": "integer"
           },
           "schema_version": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Schema Version"
+            "default": "unknown",
+            "title": "Schema Version",
+            "type": "string"
           },
           "service": {
             "title": "Service",
             "type": "string"
           },
           "status": {
+            "enum": [
+              "ok",
+              "degraded"
+            ],
             "title": "Status",
             "type": "string"
           },
@@ -198,6 +158,11 @@
             "type": "string"
           },
           "market_type": {
+            "enum": [
+              "MONEY",
+              "SPREAD",
+              "TOTAL"
+            ],
             "title": "Market Type",
             "type": "string"
           },
@@ -316,12 +281,23 @@
             "title": "Book State"
           },
           "data_environment": {
+            "enum": [
+              "live",
+              "synthetic",
+              "mixed",
+              "none"
+            ],
             "title": "Data Environment",
             "type": "string"
           },
           "decision": {
             "anyOf": [
               {
+                "enum": [
+                  "NO_TRADE",
+                  "TRADE_CANDIDATE",
+                  "DIAGNOSTIC_ONLY"
+                ],
                 "type": "string"
               },
               {
@@ -478,6 +454,11 @@
           "research_decision": {
             "anyOf": [
               {
+                "enum": [
+                  "NO_RESEARCH_CANDIDATE",
+                  "CONDITIONAL_RESEARCH_CANDIDATE",
+                  "NOT_ENABLED"
+                ],
                 "type": "string"
               },
               {
@@ -487,6 +468,14 @@
             "title": "Research Decision"
           },
           "selection": {
+            "enum": [
+              "HOME",
+              "AWAY",
+              "OVER",
+              "UNDER",
+              "YES",
+              "NO"
+            ],
             "title": "Selection",
             "type": "string"
           },
@@ -590,6 +579,12 @@
             "title": "Best Probability Edge"
           },
           "data_environment": {
+            "enum": [
+              "live",
+              "synthetic",
+              "mixed",
+              "none"
+            ],
             "title": "Data Environment",
             "type": "string"
           },
@@ -646,6 +641,14 @@
             "type": "string"
           },
           "selection": {
+            "enum": [
+              "HOME",
+              "AWAY",
+              "OVER",
+              "UNDER",
+              "YES",
+              "NO"
+            ],
             "title": "Selection",
             "type": "string"
           },
@@ -661,6 +664,13 @@
             "title": "Selection Label"
           },
           "status": {
+            "enum": [
+              "active",
+              "expired",
+              "event_started",
+              "settled",
+              "invalidated"
+            ],
             "title": "Status",
             "type": "string"
           },
@@ -938,6 +948,12 @@
             "title": "Closed At"
           },
           "data_environment": {
+            "enum": [
+              "live",
+              "synthetic",
+              "mixed",
+              "none"
+            ],
             "title": "Data Environment",
             "type": "string"
           },
@@ -996,7 +1012,7 @@
           "event": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/DemoEventSummary"
+                "$ref": "#/components/schemas/EventSummary"
               },
               {
                 "type": "null"
@@ -1082,6 +1098,14 @@
             "title": "Return Fraction"
           },
           "selection": {
+            "enum": [
+              "HOME",
+              "AWAY",
+              "OVER",
+              "UNDER",
+              "YES",
+              "NO"
+            ],
             "title": "Selection",
             "type": "string"
           },
@@ -1101,6 +1125,14 @@
             "type": "number"
           },
           "status": {
+            "enum": [
+              "open",
+              "won",
+              "lost",
+              "push",
+              "void",
+              "closed"
+            ],
             "title": "Status",
             "type": "string"
           },

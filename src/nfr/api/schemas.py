@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, PlainSerializer
 
@@ -38,6 +38,13 @@ class DTO(BaseModel):
     model_config = ConfigDict(extra="forbid", from_attributes=True)
 
 
+Environment = Literal["live", "synthetic", "mixed", "none"]
+MarketType = Literal["MONEY", "SPREAD", "TOTAL"]
+OpportunityStatus = Literal["active", "expired", "event_started", "settled", "invalidated"]
+TradeStatus = Literal["open", "won", "lost", "push", "void", "closed"]
+Selection = Literal["HOME", "AWAY", "OVER", "UNDER", "YES", "NO"]
+
+
 class EventSummary(DTO):
     event_id: str
     sport: str
@@ -52,7 +59,7 @@ class EventSummary(DTO):
 
 class MarketSummary(DTO):
     market_id: str
-    market_type: str
+    market_type: MarketType
     period: str
     strike: str | None = None
     is_live: bool
@@ -65,7 +72,7 @@ class ObservationDTO(DTO):
     observation_id: str
     opportunity_id: str | None = None
     market_id: str
-    selection: str
+    selection: Selection
     observed_at: Timestamp
     ingested_at: Timestamp
     source: str
@@ -81,25 +88,27 @@ class ObservationDTO(DTO):
     fee_per_contract: OptionalNumber = None
     available_liquidity: OptionalNumber = None
     evaluated_quantity: OptionalNumber = None
-    decision: str | None = None
-    research_decision: str | None = None
+    decision: Literal["NO_TRADE", "TRADE_CANDIDATE", "DIAGNOSTIC_ONLY"] | None = None
+    research_decision: (
+        Literal["NO_RESEARCH_CANDIDATE", "CONDITIONAL_RESEARCH_CANDIDATE", "NOT_ENABLED"] | None
+    ) = None
     settlement_basis: str | None = None
     quote_age_seconds: OptionalNumber = None
     book_state: str | None = None
     allowances: dict
-    data_environment: str
+    data_environment: Environment
 
 
 class OpportunityDTO(DTO):
     opportunity_id: str
-    status: str
-    selection: str
+    status: OpportunityStatus
+    selection: Selection
     model_id: str
     model_version: str
     first_detected_at: Timestamp
     last_detected_at: Timestamp
     last_qualifying_at: Timestamp | None = None
-    data_environment: str
+    data_environment: Environment
     event: EventSummary
     market: MarketSummary
     latest_observation: ObservationDTO | None = None
@@ -115,25 +124,15 @@ class OpportunityDTO(DTO):
     selection_label: str | None = None
 
 
-class DemoEventSummary(DTO):
-    event_id: str
-    sport: str
-    league: str
-    home_participant: str
-    away_participant: str
-    scheduled_start: Timestamp
-    state: str
-
-
 class TradeDTO(DTO):
     demo_trade_id: str
     opportunity_id: str
     event_id: str
     market_id: str
-    selection: str
+    selection: Selection
     strategy_id: str
     strategy_version: str
-    status: str
+    status: TradeStatus
     opened_at: Timestamp
     closed_at: Timestamp | None = None
     stake: Number
@@ -149,8 +148,10 @@ class TradeDTO(DTO):
     net_pnl: OptionalNumber = None
     return_fraction: OptionalNumber = None
     is_simulated: bool
-    data_environment: str
-    event: DemoEventSummary | None = None
+    data_environment: Environment
+    # One event shape for the whole contract: trades embed the same EventSummary as
+    # opportunities (contract conformance found the previous twin type drifting).
+    event: EventSummary | None = None
     market: MarketSummary | None = None
 
 
@@ -217,7 +218,7 @@ class MarketViewDTO(DTO):
 
 
 class HealthDTO(DTO):
-    status: str
+    status: Literal["ok", "degraded"]
     service: str
     version: str
     database: str
@@ -225,6 +226,7 @@ class HealthDTO(DTO):
     observations: int
     trades: int
     # R-5: schema/version and ingest freshness so the UI can tell fixtures from live data.
-    schema_version: str | None = None
-    data_environment: str = "live"
+    # Always present: "unknown" when the schema_migrations row cannot be read.
+    schema_version: str = "unknown"
+    data_environment: Environment = "live"
     last_ingest_at: dict[str, str] = {}

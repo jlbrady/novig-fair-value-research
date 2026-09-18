@@ -64,7 +64,9 @@ def row(index: int, *, ask: str, fair: str, edge: str, minute: int = 0) -> dict:
         "raw_edge": edge,
         "net_edge": str(Decimal(edge) - Decimal("0.0200") - Decimal("0.045")),
         "decision": "DIAGNOSTIC_ONLY",
-        "research_decision": "SYNTHETIC_DEMO",
+        # A real engine value; synthetic-ness is carried by data_environment, not invented
+        # as a new research enum member.
+        "research_decision": "NO_RESEARCH_CANDIDATE",
         "ask_size_contracts": "500",
         "book_state": "READY",
         "data_environment": "synthetic",

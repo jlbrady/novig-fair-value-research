@@ -376,17 +376,8 @@ def list_trades(
 
 
 def _trade_event(event: EventRow):
-    from nfr.api.schemas import DemoEventSummary
-
-    return DemoEventSummary(
-        event_id=event.event_id,
-        sport=event.sport,
-        league=event.league,
-        home_participant=event.home_participant,
-        away_participant=event.away_participant,
-        scheduled_start=event.scheduled_start,
-        state=event.state,
-    )
+    """Trades embed the same event summary shape as opportunities (contract conformance)."""
+    return _event_dto(event)
 
 
 @router.get("/trades/{demo_trade_id}", response_model=TradeDTO)

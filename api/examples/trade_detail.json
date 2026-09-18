@@ -9,9 +9,11 @@
   "entry_probability_edge": 0.03,
   "event": {
     "away_participant": "Demo Away 6",
+    "display_name": "Demo Away 6 at Demo Home 6",
     "event_id": "evt_79dca7ea74586709b0de6b13d6379cec",
     "home_participant": "Demo Home 6",
     "league": "MLB",
+    "result": null,
     "scheduled_start": "2026-10-16T23:05:00Z",
     "sport": "baseball",
     "state": "scheduled"

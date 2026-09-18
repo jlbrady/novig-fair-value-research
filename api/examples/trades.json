@@ -11,9 +11,11 @@
       "entry_probability_edge": 0.03,
       "event": {
         "away_participant": "Demo Away 6",
+        "display_name": "Demo Away 6 at Demo Home 6",
         "event_id": "evt_79dca7ea74586709b0de6b13d6379cec",
         "home_participant": "Demo Home 6",
         "league": "MLB",
+        "result": null,
         "scheduled_start": "2026-10-16T23:05:00Z",
         "sport": "baseball",
         "state": "scheduled"
@@ -56,9 +58,11 @@
       "entry_probability_edge": 0.005,
       "event": {
         "away_participant": "Demo Away 4",
+        "display_name": "Demo Away 4 at Demo Home 4",
         "event_id": "evt_66cc6f8f52d49c2a879fe70c181efe2d",
         "home_participant": "Demo Home 4",
         "league": "MLB",
+        "result": null,
         "scheduled_start": "2026-10-14T23:05:00Z",
         "sport": "baseball",
         "state": "scheduled"
@@ -101,9 +105,11 @@
       "entry_probability_edge": 0.03,
       "event": {
         "away_participant": "Demo Away 3",
+        "display_name": "Demo Away 3 at Demo Home 3",
         "event_id": "evt_2d0bc17b68e69eab61b64bcd6ba9ab44",
         "home_participant": "Demo Home 3",
         "league": "MLB",
+        "result": null,
         "scheduled_start": "2026-10-13T23:05:00Z",
         "sport": "baseball",
         "state": "scheduled"
@@ -146,9 +152,11 @@
       "entry_probability_edge": -0.02,
       "event": {
         "away_participant": "Demo Away 2",
+        "display_name": "Demo Away 2 at Demo Home 2",
         "event_id": "evt_d3031f17db82fca9e90c08dfc692f2f7",
         "home_participant": "Demo Home 2",
         "league": "MLB",
+        "result": null,
         "scheduled_start": "2026-10-12T23:05:00Z",
         "sport": "baseball",
         "state": "scheduled"
@@ -191,9 +199,11 @@
       "entry_probability_edge": 0.02,
       "event": {
         "away_participant": "Demo Away 1",
+        "display_name": "Demo Away 1 at Demo Home 1",
         "event_id": "evt_01cbce42049e470860ef99be5f8f41e0",
         "home_participant": "Demo Home 1",
         "league": "MLB",
+        "result": null,
         "scheduled_start": "2026-10-11T23:05:00Z",
         "sport": "baseball",
         "state": "scheduled"

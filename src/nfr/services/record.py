@@ -238,6 +238,19 @@ def record_row(
     else:
         existing = opportunities.find(market_row.market_id, selection, model_id)
         opportunity_id = existing.opportunity_id if existing is not None else None
+        # Spec section 1: current_status is active "while the latest observation's raw edge is
+        # positive and the event has not started, otherwise expired / event_started". A row that
+        # no longer shows a positive raw edge must therefore move an *active* opportunity out of
+        # active instead of leaving it stranded there until the silence sweep runs. Terminal or
+        # already-transitioned states are never rewritten.
+        if existing is not None and existing.current_status == "active":
+            opportunities.set_status(
+                existing.opportunity_id,
+                # Same clock convention as the qualifying branch above and the event state set
+                # earlier in this function: compare the start against ingestion time.
+                "event_started" if start <= ingested_at else "expired",
+                observed_at,
+            )
 
     probability_edge = fair_probability - market_price if fair_probability is not None else None
     allowances = {
