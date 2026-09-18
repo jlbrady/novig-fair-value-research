@@ -103,6 +103,19 @@
   events (rule-of-three 95% bounds of 3.0%, 3.0% and 6.0%). Treat settlement risk as
   league-specific and quantified rather than as a uniform rare tail: tennis cannot be scored
   with the binary formula without pricing a ~4% fair-price state, and the small-sample bounds
-  on team sports do not license assuming zero. The provider-side void/postponement comparison
-  that would expose a venue/provider disagreement is still missing, so mapping settlement
-  dispositions stay UNRESOLVED and no market is approved.
+  on team sports do not license assuming zero. The provider-side comparison that exposes a
+  venue/provider disagreement follows in the next entry, so mapping settlement dispositions
+  stay UNRESOLVED and no market is approved.
+- 2026-09-18 (settlement matching, both sides primary): the provider comparison is no longer
+  missing. Pinnacle's retained rules resolve the tennis money line 0/1 when a set was
+  completed and **void** it otherwise, void American Football game-period bets when a game is
+  suspended under 55 minutes and resumed within 12 hours, and void uncompleted Soccer periods;
+  Kalshi's observed payouts include a scalar fair price (4 of 100 WTA events) and its terms
+  allow an exchange-determined fair price for suspended/abandoned/rescheduled games. The two
+  payout functions therefore disagree in the same exceptional state, and because a void
+  returns stake while a scalar pays the prevailing fair value, the sign depends on where fair
+  value sat. The settlement-induced error term is bounded by the same order as the 0.045
+  allowance stack (up to ~0.04 on the measured tennis rate), so tennis cannot be scored with
+  the binary formula, team-sport bounds stay small-sample rather than zero, and settlement
+  dispositions remain UNRESOLVED with no market approved. Evidence:
+  `docs/evidence/kalshi_vs_pinnacle_settlement.md`.

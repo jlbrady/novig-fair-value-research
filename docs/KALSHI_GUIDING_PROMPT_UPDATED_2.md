@@ -291,7 +291,20 @@ Legal ticks come from market `price_ranges`. Gaps, duplicates, disconnects, matc
 
 The retained official PDF SHA256 is `1daaea87a853adcb485bdb80fb8bd5c5fa7c831d8e237f7446bc16ea43705f5a`. Re-verify when rules change. Retain full contract terms and their hash alongside the market rules hash and review version; short API `rules_primary` is insufficient. Mapping v2 now persists full venue/provider document hashes and checks observed documents; conservative exceptional payout bounds are implemented. No evidenced live exceptional-probability bound or full authoritative provider-rule capture exists, so live candidate approval remains blocked.
 
-Measured 2026-09-18 (`research/settlement_history.py`, 11 bounded public historical reads): the exceptional path is real and league-specific, not a hypothetical tail. Of 1,000 settled markets / 362 events in the project's own series, four WTA events (4.0% of 100) settled as `result: "scalar"` at fair prices (0.82/0.18, 0.44/0.56, 0.37/0.63); MLB games, NFL games and EPL totals recorded none in 100, 100 and 50 events, giving rule-of-three 95% upper bounds of 3.0%, 3.0% and 6.0% (NFL spreads: 12 events, a weak 25% bound). Tennis therefore cannot be scored with the binary formula without pricing a ~4% fair-price state, and the team-sport bounds are small-sample, not zeros. This bounds the venue's own payout behaviour only; the provider-side void/postponement comparison that would expose a venue/provider disagreement on the same game is still missing, so settlement dispositions remain UNRESOLVED and no market is approved.
+Measured 2026-09-18 (`research/settlement_history.py`, 11 bounded public historical reads): the exceptional path is real and league-specific, not a hypothetical tail. Of 1,000 settled markets / 362 events in the project's own series, four WTA events (4.0% of 100) settled as `result: "scalar"` at fair prices (0.82/0.18, 0.44/0.56, 0.37/0.63); MLB games, NFL games and EPL totals recorded none in 100, 100 and 50 events, giving rule-of-three 95% upper bounds of 3.0%, 3.0% and 6.0% (NFL spreads: 12 events, a weak 25% bound). Tennis therefore cannot be scored with the binary formula without pricing a ~4% fair-price state, and the team-sport bounds are small-sample, not zeros. This bounds the venue's own payout behaviour only; the provider-side comparison that would expose a venue/provider disagreement is taken up in the next paragraph, and settlement dispositions remain UNRESOLVED with no market approved.
+
+The provider comparison is now also primary-source, and it is a **mismatch, not a missing
+document**. Pinnacle's retained rules act on the tennis money line only when one set was
+completed and void it otherwise, void American Football game-period bets when a game is
+suspended under 55 minutes and not resumed within 12 hours, and void uncompleted Soccer
+periods; Kalshi pays a scalar fair price in its exceptional states. The two payout functions
+therefore disagree in the same state, and a void returns stake while a scalar pays the
+prevailing fair value, so the sign depends on where fair value sat when play stopped. The
+settlement-induced error term is bounded by the same order as the allowance stack (up to
+about 0.04 at the measured tennis rate), which further weakens any candidate rather than
+rescuing one. Verbatim rule text, the observed settlements and the impact bound:
+`docs/evidence/kalshi_vs_pinnacle_settlement.md`. Settlement dispositions stay UNRESOLVED and
+tennis stays unscorable under the binary formula.
 
 For general settlement states `s`, the correct expected profit is `C × sum(probability(s) × payout_per_contract(s)) − C × ask − expected_total_fees`. State probabilities/payouts must be supported by evidence or conservative bounds, not invented. A sportsbook conditional win probability alone does not identify unconditional expected Kalshi payout when exceptional settlement differs. If bounds cannot establish the required net edge, reject or leave unscored.
 
