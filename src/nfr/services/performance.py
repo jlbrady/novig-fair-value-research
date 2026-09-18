@@ -7,7 +7,7 @@ the summary reports counts and sums, never significance, and it never mixes ``li
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -84,6 +84,9 @@ def summary(*, strategy_id: str | None = None, environment: str = "live", sessio
             ),
             "first_opened_at": _iso_z(min(opened)) if opened else None,
             "last_closed_at": _iso_z(max(closed)) if closed else None,
+            # Window the aggregates cover (R-6): earliest open to latest close.
+            "since": _iso_z(min(opened)) if opened else None,
+            "until": _iso_z(max(closed)) if closed else None,
         }
 
     if session is not None:
@@ -98,6 +101,15 @@ def _bucket_start(moment: datetime, bucket: str) -> datetime:
         return moment.replace(minute=0, second=0, microsecond=0)
     if bucket == "day":
         return moment.replace(hour=0, minute=0, second=0, microsecond=0)
+    raise ValueError(f"unsupported bucket {bucket!r}")
+
+
+def _bucket_end(start: datetime, bucket: str) -> datetime:
+    """Exclusive end of a bucket, so the client never has to guess its width."""
+    if bucket == "hour":
+        return start.replace(minute=0) + timedelta(hours=1)
+    if bucket == "day":
+        return start + timedelta(days=1)
     raise ValueError(f"unsupported bucket {bucket!r}")
 
 
@@ -133,8 +145,11 @@ def series(
             out.append(
                 {
                     "bucket_start": _iso_z(start),
+                    # Explicit bucket boundaries so the chart never infers them (R-6).
+                    "bucket_end": _iso_z(_bucket_end(start, bucket)),
                     "trades_closed": len(rows),
                     "realized_net_pnl": str(net),
+                    "incremental_net_pnl": str(net),
                     "cumulative_realized_net_pnl": str(cumulative_net),
                     "cumulative_return_fraction": (
                         str(cumulative_net / cumulative_staked) if cumulative_staked else "0"

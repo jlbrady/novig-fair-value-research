@@ -258,6 +258,7 @@ class OpportunityRepository:
                 "trade_count": 0,
                 "best_probability_edge": None,
                 "best_expected_return": None,
+                "best_observed_at": None,
                 "latest_observation_at": None,
             }
             for opportunity_id in opportunity_ids
@@ -284,6 +285,23 @@ class OpportunityRepository:
         ):
             result[opportunity_id]["best_probability_edge"] = best_edge
             result[opportunity_id]["best_expected_return"] = best_return
+        best_seen: set[str] = set()
+        for opportunity_id, observed_at in self.session.execute(
+            select(
+                ObservationRow.opportunity_id,
+                ObservationRow.observed_at,
+            )
+            .where(ObservationRow.opportunity_id.in_(opportunity_ids))
+            .order_by(
+                ObservationRow.opportunity_id,
+                func.cast(ObservationRow.expected_return, Numeric(18, 8)).desc(),
+            )
+        ).all():
+            # First row per opportunity is its best expected_return (NULLs sort last in
+            # SQLite's DESC ordering for our data; the max() query above stays authoritative).
+            if opportunity_id not in best_seen:
+                result[opportunity_id]["best_observed_at"] = observed_at
+                best_seen.add(opportunity_id)
         for opportunity_id, trades in self.session.execute(
             select(DemoTradeRow.opportunity_id, func.count())
             .where(DemoTradeRow.opportunity_id.in_(opportunity_ids))

@@ -191,3 +191,40 @@ def test_cors_origins_are_configurable_but_a_wildcard_is_refused(monkeypatch):
 
     with pytest.raises(ValueError, match="at least one origin"):
         allowed_origins(Settings(api_allowed_origins=""))
+
+
+def test_frontend_contract_requests_are_satisfied(client):
+    """R-1..R-8 from the SillySportsDash contract-requests document."""
+    # R-1 embedded event/market summary; R-2 latest observation; R-3 best observed at;
+    # R-4 lifecycle reason; R-7 display-ready selection label.
+    row = client.get("/api/v1/opportunities", params={"environment": "all", "limit": 1}).json()[
+        "items"
+    ][0]
+    assert row["event"]["display_name"]
+    assert row["event"]["scheduled_start"].endswith("Z")
+    assert row["market"]["market_type"]
+    assert row["latest_observation"]["observed_at"].endswith("Z")
+    assert row["latest_observation"]["market_implied_probability"] is not None
+    assert row["best_observed_at"] is not None
+    assert row["status_reason"]
+    assert row["selection_label"] not in {"HOME", "AWAY", "OVER", "UNDER", ""}
+
+    # R-5 health/freshness fields.
+    health = client.get("/api/v1/health").json()
+    assert health["schema_version"]
+    assert health["data_environment"] in {"live", "synthetic", "mixed", "none"}
+    assert isinstance(health["last_ingest_at"], dict)
+
+    # R-6 summary window and explicit bucket boundaries.
+    summary = client.get("/api/v1/performance/summary", params={"environment": "all"}).json()
+    assert summary["since"] and summary["until"]
+    point = client.get("/api/v1/performance/series", params={"environment": "all"}).json()[0]
+    assert point["bucket_end"] > point["bucket_start"]
+    assert point["incremental_net_pnl"] == point["realized_net_pnl"]
+
+    # R-8 opportunity history must never contain census rows (opportunity_id is null).
+    history = client.get(
+        f"/api/v1/opportunities/{row['opportunity_id']}/observations", params={"limit": 50}
+    ).json()
+    assert history["total"] >= 1
+    assert all(item["opportunity_id"] == row["opportunity_id"] for item in history["items"])

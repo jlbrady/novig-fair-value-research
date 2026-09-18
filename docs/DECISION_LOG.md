@@ -236,3 +236,19 @@
   two trials, and both are *worse* than climatology in this sample, so no calibration conclusion
   may be drawn in either direction; the entry exists to prove the settlement -> score path runs,
   and the recorded power statement (2,401 sides for a 0.02 error) still governs.
+
+- 2026-09-18 (frontend contract reconciliation, SillySportsDash R-1…R-8): R-1 (embedded
+  event/market) and R-2 (latest observation) were already satisfied and are ACCEPTED without
+  change. R-3 is ACCEPTED with a flat representation (`best_probability_edge`,
+  `best_expected_return`, new `best_observed_at`) instead of the proposed nested object; R-4 is
+  ACCEPTED with a new backend-authored `status_reason` while the `status` enum stays
+  authoritative; R-5 is ACCEPTED with `schema_version`, `data_environment` and `last_ingest_at`
+  per source; R-6 is ACCEPTED for the aggregate window (`since`/`until`) and explicit bucket
+  boundaries (`bucket_end`, `incremental_net_pnl`) but REPLACED on names — the frontend maps to
+  `realized_net_pnl`/`total_staked`/`realized_return_fraction` rather than the backend renaming
+  its financial fields; R-7 is REPLACED: `selection` stays the canonical token and display is
+  served by the new backend-computed `selection_label`, with `period` remaining a backend enum
+  rather than the illustrative `"full"`; R-8 is ACCEPTED as an explicit guarantee — opportunity
+  history never contains census observations, and the census is served only under
+  `/api/v1/markets/{id}/observations`. No request was allowed to redefine a quantitative
+  concept, and the frontend never recomputes edge, EV or P&L.

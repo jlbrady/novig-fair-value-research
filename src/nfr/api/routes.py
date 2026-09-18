@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -123,7 +123,46 @@ def _opportunity_dto(
         trade_count=metrics.get("trade_count", 0),
         best_probability_edge=metrics.get("best_probability_edge"),
         best_expected_return=metrics.get("best_expected_return"),
+        best_observed_at=metrics.get("best_observed_at"),
+        status_reason=_status_reason(opportunity, observation),
+        selection_label=_selection_label(event, market, opportunity.selection),
     )
+
+
+STATUS_REASONS = {
+    "active": "latest observation still shows a positive raw edge",
+    "expired": "the market stopped showing a positive raw edge",
+    "event_started": "the scheduled start has passed",
+    "settled": "the event settled",
+    "invalidated": "the mapping or its validation failed",
+}
+
+
+def _status_reason(opportunity: OpportunityRow, observation: ObservationRow | None) -> str:
+    """Short backend-authored explanation; the enum stays authoritative."""
+    if observation is not None and opportunity.current_status == "expired":
+        edge = observation.raw_edge
+        if edge is not None and Decimal(edge) <= 0:
+            return "latest observation shows no positive raw edge"
+    return STATUS_REASONS.get(opportunity.current_status, opportunity.current_status)
+
+
+def _selection_label(event: EventRow, market: MarketRow, selection: str) -> str:
+    """Display-ready selection: the participant for HOME/AWAY, Over/Under plus strike."""
+    token = (selection or "").upper()
+    if token == "HOME":
+        return event.home_participant
+    if token == "AWAY":
+        return event.away_participant
+    if token == "OVER":
+        return f"Over {market.strike}" if market.strike else "Over"
+    if token == "UNDER":
+        return f"Under {market.strike}" if market.strike else "Under"
+    if token == "YES":
+        return f"{event.home_participant} YES" if market.yes_side == "HOME" else "YES"
+    if token == "NO":
+        return f"{event.home_participant} NO" if market.yes_side == "HOME" else "NO"
+    return token or "UNKNOWN"
 
 
 @router.get("/health", response_model=HealthDTO)
@@ -138,11 +177,31 @@ def health(session: SessionDep) -> HealthDTO:
         "observations": session.scalar(select(func.count()).select_from(ObservationRow)) or 0,
         "trades": session.scalar(select(func.count()).select_from(DemoTradeRow)) or 0,
     }
+    schema_version = session.scalar(text("SELECT MAX(version) FROM schema_migrations"))
+    environments = {
+        value
+        for (value,) in session.execute(select(ObservationRow.data_environment).distinct()).all()
+    }
+    data_environment = (
+        "none" if not environments else environments.pop() if len(environments) == 1 else "mixed"
+    )
+    last_ingest = {
+        source: ingested.astimezone(UTC).isoformat().replace("+00:00", "Z")
+        for source, ingested in session.execute(
+            select(ObservationRow.source, func.max(ObservationRow.ingested_at)).group_by(
+                ObservationRow.source
+            )
+        ).all()
+        if ingested is not None
+    }
     return HealthDTO(
         status="ok" if database == "ok" else "degraded",
         service=SERVICE_NAME,
         version=API_VERSION,
         database=database,
+        schema_version=schema_version,
+        data_environment=data_environment,
+        last_ingest_at=last_ingest,
         **counts,
     )
 

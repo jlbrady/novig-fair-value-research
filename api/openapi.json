@@ -121,9 +121,22 @@
       "HealthDTO": {
         "additionalProperties": false,
         "properties": {
+          "data_environment": {
+            "default": "live",
+            "title": "Data Environment",
+            "type": "string"
+          },
           "database": {
             "title": "Database",
             "type": "string"
+          },
+          "last_ingest_at": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Last Ingest At",
+            "type": "object"
           },
           "observations": {
             "title": "Observations",
@@ -132,6 +145,17 @@
           "opportunities": {
             "title": "Opportunities",
             "type": "integer"
+          },
+          "schema_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schema Version"
           },
           "service": {
             "title": "Service",
@@ -543,6 +567,17 @@
             ],
             "title": "Best Expected Return"
           },
+          "best_observed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Best Observed At"
+          },
           "best_probability_edge": {
             "anyOf": [
               {
@@ -614,9 +649,31 @@
             "title": "Selection",
             "type": "string"
           },
+          "selection_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selection Label"
+          },
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "status_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Reason"
           },
           "trade_count": {
             "default": 0,
@@ -674,6 +731,10 @@
       "PerformancePointDTO": {
         "additionalProperties": false,
         "properties": {
+          "bucket_end": {
+            "title": "Bucket End",
+            "type": "string"
+          },
           "bucket_start": {
             "title": "Bucket Start",
             "type": "string"
@@ -684,6 +745,10 @@
           },
           "cumulative_return_fraction": {
             "title": "Cumulative Return Fraction",
+            "type": "number"
+          },
+          "incremental_net_pnl": {
+            "title": "Incremental Net Pnl",
             "type": "number"
           },
           "realized_net_pnl": {
@@ -697,8 +762,10 @@
         },
         "required": [
           "bucket_start",
+          "bucket_end",
           "trades_closed",
           "realized_net_pnl",
+          "incremental_net_pnl",
           "cumulative_realized_net_pnl",
           "cumulative_return_fraction"
         ],
@@ -784,6 +851,17 @@
             "title": "Realized Return Fraction",
             "type": "number"
           },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
           "strategy_id": {
             "anyOf": [
               {
@@ -806,6 +884,17 @@
           "total_trades": {
             "title": "Total Trades",
             "type": "integer"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Until"
           },
           "voids": {
             "title": "Voids",

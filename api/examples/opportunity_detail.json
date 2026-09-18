@@ -1,5 +1,6 @@
 {
   "best_expected_return": -0.035,
+  "best_observed_at": "2026-09-18T06:00:00Z",
   "best_probability_edge": 0.03,
   "data_environment": "synthetic",
   "event": {
@@ -65,6 +66,8 @@
   "observation_count": 1,
   "opportunity_id": "opp_c0f4b6a811f873782c8bc9cc535f12f8",
   "selection": "HOME",
+  "selection_label": "Demo Home 6",
   "status": "active",
+  "status_reason": "latest observation still shows a positive raw edge",
   "trade_count": 1
 }

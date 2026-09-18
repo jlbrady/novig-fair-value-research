@@ -278,12 +278,26 @@ async function activeOpportunities(baseUrl = "http://127.0.0.1:8000"): Promise<P
 }
 ```
 
-## What this API does not yet provide
+## Reconciliation with SillySportsDash contract requests (2026-09-18)
 
-* No EV/dashboard contract from SillySportsDash existed to reconcile against (the mounted
-  `silly-sports-dash` repository is a New York **scores** dashboard with no odds, probability
-  or trade types — verified 2026-09-18). When an EV frontend appears, diff its types against
-  this document field-by-field and record the result rather than renaming backend fields.
+The frontend's `docs/API_CONTRACT_REQUESTS.md` (R-1…R-8) was reviewed against this contract.
+Classifications below; the backend keeps ownership of quantitative meaning.
+
+| Request | Decision | Resolution |
+| --- | --- | --- |
+| R-1 embedded event + market summary | **ACCEPT** (already implemented) | Every opportunity row carries `event` and `market` objects; field names match the request. No `expand=` parameter is needed. |
+| R-2 latest observation on rows | **ACCEPT** (already implemented) | `latest_observation` carries price, implied probability, fair probability, edge, expected return, observed_at, quote age, book state and liquidity. |
+| R-3 peak/best edge over lifetime | **ACCEPT (representation replaced)** | Flat `best_probability_edge`, `best_expected_return` and the new `best_observed_at` (timestamp of the strongest observation). No nested `best_observed` object. |
+| R-4 lifecycle reason | **ACCEPT** | New `status_reason` string, backend-authored, from a fixed mapping; the `status` enum stays authoritative. |
+| R-5 health/freshness | **ACCEPT** | `schema_version`, `data_environment` (`live`/`synthetic`/`mixed`/`none`) and `last_ingest_at` per source, plus existing counts. |
+| R-6 performance completeness | **ACCEPT for window and buckets; REPLACE for names** | Added `since`/`until` and per-point `bucket_end` + `incremental_net_pnl`. Names stay `realized_net_pnl`, `total_staked`, `realized_return_fraction` — the mapping is documented above; the frontend should not re-derive. |
+| R-7 selection display semantics | **REPLACE** | `selection` remains the canonical token (`HOME`/`AWAY`/`OVER`/`UNDER`/`YES`/`NO`). Display is served by the new backend-computed `selection_label` (participant name, or `Over 48.5`). `period` tokens are backend enums (`FULL_GAME`, …), not the illustrative `"full"` in the request. |
+| R-8 census rows out of opportunity history | **ACCEPT (guarantee)** | `/api/v1/opportunities/{id}/observations` returns only observations attached to that opportunity (census rows have a null `opportunity_id`); the census is exposed at `/api/v1/markets/{id}/observations`. Asserted in `tests/test_api.py::test_frontend_contract_requests_are_satisfied`. |
+
+Nothing was deferred, and no request was allowed to change a quantitative definition. The
+frontend multiplies probabilities by 100 for display; it never recomputes edge, EV or P&L.
+
+## What this API does not yet provide
 * No order, cancellation, settlement or research-trigger endpoint exists, by design.
 * `settlement_basis` is present but normally `null`: settlement dispositions remain UNRESOLVED
   in the research record, and this API never fabricates one.

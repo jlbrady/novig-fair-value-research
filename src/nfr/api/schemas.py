@@ -107,6 +107,12 @@ class OpportunityDTO(DTO):
     trade_count: int = 0
     best_probability_edge: OptionalNumber = None
     best_expected_return: OptionalNumber = None
+    # R-3: timestamp of the strongest observation; the frontend shows "peak edge at ...".
+    best_observed_at: Timestamp | None = None
+    # R-4: short backend-authored explanation of the current lifecycle state.
+    status_reason: str | None = None
+    # R-7: display-ready label for the selection (participant name or Over/Under + strike).
+    selection_label: str | None = None
 
 
 class DemoEventSummary(DTO):
@@ -188,12 +194,17 @@ class PerformanceSummaryDTO(DTO):
     average_entry_expected_return: OptionalNumber = None
     first_opened_at: str | None = None
     last_closed_at: str | None = None
+    # R-6: the window the aggregates cover.
+    since: str | None = None
+    until: str | None = None
 
 
 class PerformancePointDTO(DTO):
     bucket_start: str
+    bucket_end: str
     trades_closed: int
     realized_net_pnl: Number
+    incremental_net_pnl: Number
     cumulative_realized_net_pnl: Number
     cumulative_return_fraction: Number
 
@@ -213,3 +224,7 @@ class HealthDTO(DTO):
     opportunities: int
     observations: int
     trades: int
+    # R-5: schema/version and ingest freshness so the UI can tell fixtures from live data.
+    schema_version: str | None = None
+    data_environment: str = "live"
+    last_ingest_at: dict[str, str] = {}
