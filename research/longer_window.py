@@ -14,7 +14,6 @@ import asyncio
 import json
 from collections import Counter
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
 from time import monotonic
@@ -25,6 +24,7 @@ from nfr.budget import BudgetExceeded, RequestBudget
 from nfr.config import Risk, Settings, Strategy
 from nfr.domain import Mapping, utc
 from nfr.fair_value import estimate
+from nfr.fees import pending_changes, resolve_fee_regime, unsupported_reason
 from nfr.kalshi import Book, KalshiClient, SubscriptionBooks, ticks_from_market
 from nfr.mapping import rules_hash
 from nfr.observations import analyze, diagnostic_summary, source_refresh_summary
@@ -35,13 +35,19 @@ from nfr.sports import profile, verify_start
 from nfr.storage import Store, dumps
 
 
-def rank_candidates(candidates, quotes, now, max_markets, max_refresh_age=None):
-    """Order candidates by observed event-refresh evidence; missing pairs last.
+def rank_candidates(
+    candidates, quotes, now, max_markets, max_refresh_age=None, max_time_to_start_seconds=None
+):
+    """Order by exact-pair presence, time to start, then refresh evidence.
 
-    A candidate is selected only when its exact source pair is present and its observed
-    refresh age is inside ``max_refresh_age`` (when supplied). Selection never widens the
-    scoring freshness gate; it prevents watching a market that cannot produce a valid
-    reference while a better candidate exists.
+    Selection decides which markets to *watch*; the 120s reference policy still decides
+    which observations count as valid references. Watching is therefore permissive: a
+    near-term market whose event-refresh clock is momentarily frozen is still observed,
+    because its price moves exactly when that clock reactivates (0 of 6,150 saved poll
+    pairs changed price while the refresh clock stayed frozen). The optional
+    ``max_refresh_age`` remains for callers wanting a stricter selection policy, and
+    ``max_time_to_start_seconds`` prevents the recorded failure where a two-day-out
+    market was watched while the intended near-term market was temporarily unquotable.
     """
     ranked = []
     for mapping in candidates:
@@ -58,31 +64,40 @@ def rank_candidates(candidates, quotes, now, max_markets, max_refresh_age=None):
                 "mapping": mapping,
                 "quotes": pair,
                 "refresh_age_seconds": min(ages) if ages else None,
+                "time_to_start_seconds": (
+                    mapping.market.event.scheduled_start - now
+                ).total_seconds(),
             }
         )
-    ranked.sort(key=lambda e: (e["refresh_age_seconds"] is None, e["refresh_age_seconds"] or 0.0))
+    ranked.sort(
+        key=lambda e: (
+            not e["quotes"],
+            e["time_to_start_seconds"],
+            e["refresh_age_seconds"] is None,
+            e["refresh_age_seconds"] or 0.0,
+        )
+    )
     for position, entry in enumerate(ranked):
         entry["rank"] = position
-        if max_refresh_age is None:
-            # Positional mode keeps the historical behaviour: the first ranked candidates
-            # are validated, and missing pairs are rejected with their own reason.
-            entry["selected"] = position < max_markets
-            entry["selection_reason"] = (
-                "POSITIONAL_SELECTION" if entry["selected"] else "BELOW_POSITIONAL_CUT"
-            )
-        else:
-            inside_policy = (
-                entry["refresh_age_seconds"] is not None
-                and entry["refresh_age_seconds"] <= max_refresh_age
-            )
-            entry["selected"] = position < max_markets and inside_policy
-            entry["selection_reason"] = (
-                "INSIDE_SELECTION_POLICY"
-                if entry["selected"]
-                else "MISSING_SOURCE_PAIR"
-                if entry["refresh_age_seconds"] is None
-                else "OUTSIDE_SELECTION_POLICY"
-            )
+        inside_age = max_refresh_age is None or (
+            entry["refresh_age_seconds"] is not None
+            and entry["refresh_age_seconds"] <= max_refresh_age
+        )
+        inside_window = max_time_to_start_seconds is None or (
+            0 < entry["time_to_start_seconds"] <= max_time_to_start_seconds
+        )
+        entry["selected"] = (
+            position < max_markets and bool(entry["quotes"]) and inside_age and inside_window
+        )
+        entry["selection_reason"] = (
+            "INSIDE_SELECTION_POLICY"
+            if entry["selected"]
+            else "MISSING_SOURCE_PAIR"
+            if not entry["quotes"]
+            else "OUTSIDE_SELECTION_WINDOW"
+            if not inside_window
+            else "OUTSIDE_SELECTION_POLICY"
+        )
     return ranked
 
 
@@ -108,7 +123,8 @@ async def record(
     prefer_fresh=False,
     rest_limit=24,
     owls_limit=24,
-    max_selection_refresh_age=120.0,
+    max_selection_refresh_age=None,
+    max_time_to_start_seconds=10800.0,
     selection_wait_seconds=60.0,
 ):
     settings = Settings()
@@ -141,6 +157,7 @@ async def record(
         "poll_seconds_target": poll_seconds,
         "prefer_fresh": prefer_fresh,
         "max_selection_refresh_age_seconds": max_selection_refresh_age,
+        "max_time_to_start_seconds": max_time_to_start_seconds,
         "selection_wait_seconds": selection_wait_seconds,
         "observation_limit": 10000,
         "ws_connection_limit": 1,
@@ -189,12 +206,14 @@ async def record(
                 if series_schedule.get("series_fee_change_arr") != []:
                     raise RuntimeError("series fee schedule requires review")
                 series_cache = {}
+                event_cache = {}
                 ranking = rank_candidates(
                     mappings,
                     quotes,
                     datetime.now(UTC),
                     max_markets,
                     max_selection_refresh_age if prefer_fresh else None,
+                    max_time_to_start_seconds if prefer_fresh else None,
                 )
                 # A temporarily absent or stale source must not be replaced by watching an
                 # economically hopeless market; wait briefly for a candidate to freshen.
@@ -213,13 +232,19 @@ async def record(
                         errors.append({"kind": "SELECTION_WAIT_BUDGET_EXHAUSTED"})
                         break
                     ranking = rank_candidates(
-                        mappings, quotes, datetime.now(UTC), max_markets, max_selection_refresh_age
+                        mappings,
+                        quotes,
+                        datetime.now(UTC),
+                        max_markets,
+                        max_selection_refresh_age,
+                        max_time_to_start_seconds,
                     )
                 summary["candidate_ranking"] = [
                     {
                         "ticker": entry["mapping"].kalshi_market_ticker,
                         "league": entry["mapping"].market.event.league,
                         "refresh_age_seconds": entry["refresh_age_seconds"],
+                        "time_to_start_seconds": entry["time_to_start_seconds"],
                         "rank": entry["rank"],
                         "selected": entry["selected"],
                         "selection_reason": entry["selection_reason"],
@@ -286,35 +311,23 @@ async def record(
                     if history.get("cursor") or type(history.get("event_fee_changes")) is not list:
                         rejected.append({"ticker": ticker, "reason": "INCOMPLETE_FEE_HISTORY"})
                         continue
+                    event_ticker = mapping.kalshi_event_ticker
+                    if event_ticker not in event_cache:
+                        event_cache[event_ticker] = (
+                            await client.get("/events/" + event_ticker)
+                        )["event"]
+                    event = event_cache[event_ticker]
                     now = datetime.now(UTC)
                     changes = history.get("event_fee_changes", [])
-                    if any(
-                        now < utc(c["scheduled_ts"]) <= now + timedelta(seconds=240)
-                        for c in changes
-                    ):
+                    if pending_changes(changes, now, 240):
                         rejected.append(
                             {"ticker": ticker, "reason": "SCHEDULED_FEE_CHANGE_IN_WINDOW"}
                         )
                         continue
-                    effective = sorted(
-                        [c for c in changes if utc(c["scheduled_ts"]) <= now],
-                        key=lambda c: utc(c["scheduled_ts"]),
-                    )
-                    fee_type, multiplier = (
-                        series["fee_type"],
-                        Decimal(str(series["fee_multiplier"])),
-                    )
-                    if effective:
-                        fee_type = effective[-1].get("fee_type_override") or fee_type
-                        override = effective[-1].get("fee_multiplier_override")
-                        if override is not None:
-                            multiplier = Decimal(str(override))
-                    if (
-                        fee_type not in {"quadratic", "quadratic_with_maker_fees"}
-                        or not multiplier.is_finite()
-                        or multiplier < 0
-                    ):
-                        rejected.append({"ticker": ticker, "reason": "UNSUPPORTED_FEES"})
+                    fee_type, multiplier = resolve_fee_regime(series, event, changes, now)
+                    reason = unsupported_reason(fee_type, multiplier)
+                    if reason is not None:
+                        rejected.append({"ticker": ticker, "reason": reason})
                         continue
                     strategy = Strategy(
                         research_normal_settlement=True,
@@ -332,6 +345,7 @@ async def record(
                             "mapping": mapping,
                             "book": book,
                             "strategy": strategy,
+                            "fee_inputs": (series, event, changes),
                             "ticks": ticks_from_market(current),
                             "last_pair": pair,
                         }
@@ -343,6 +357,7 @@ async def record(
                             "series": series,
                             "market": current,
                             "milestones": milestones,
+                            "event": event,
                             "event_fee_history": history,
                             "received_at": now,
                         },
@@ -356,6 +371,13 @@ async def record(
                         m = s["mapping"]
                         if ticker is not None and m.kalshi_market_ticker != ticker:
                             continue
+                        # Re-resolve fees on every scoring pass: an event override scheduled
+                        # at kickoff must not be priced as the pregame series multiplier once
+                        # it is in force. Selection already guaranteed complete history.
+                        fee_type, multiplier = resolve_fee_regime(*s["fee_inputs"], now)
+                        s["strategy"] = s["strategy"].model_copy(
+                            update={"fee_type": fee_type, "fee_multiplier": multiplier}
+                        )
                         pair = [q for q in quotes[m.market.event.league] if q.market == m.market]
                         if pair:
                             s["last_pair"] = pair

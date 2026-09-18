@@ -69,7 +69,7 @@ def quote(mapping, refresh_age_seconds, received, side="HOME"):
     )
 
 
-def test_rank_candidates_prefers_recent_event_refresh():
+def test_rank_candidates_orders_by_pair_then_time_to_start():
     stale = candidate("KXTEST-26SEP17AAA", "MLB", "2026-09-18T01:00:00Z")
     fresh = candidate("KXTEST-26SEP17BBB", "MLB", "2026-09-18T02:00:00Z")
     missing = candidate("KXTEST-26SEP17CCC", "MLB", "2026-09-18T03:00:00Z")
@@ -79,13 +79,14 @@ def test_rank_candidates_prefers_recent_event_refresh():
     }
     ranked = rank_candidates([stale, fresh, missing], quotes, utc(received), max_markets=2)
     assert [entry["mapping"].kalshi_market_ticker for entry in ranked] == [
-        fresh.kalshi_market_ticker,
         stale.kalshi_market_ticker,
+        fresh.kalshi_market_ticker,
         missing.kalshi_market_ticker,
     ]
     assert [entry["selected"] for entry in ranked] == [True, True, False]
-    assert ranked[0]["refresh_age_seconds"] == 20
+    assert ranked[0]["refresh_age_seconds"] == 400
     assert ranked[2]["refresh_age_seconds"] is None
+    assert ranked[2]["selection_reason"] == "MISSING_SOURCE_PAIR"
 
 
 def test_rank_candidates_applies_selection_policy_when_supplied():
@@ -98,6 +99,22 @@ def test_rank_candidates_applies_selection_policy_when_supplied():
     assert ranked[0]["selection_reason"] == "INSIDE_SELECTION_POLICY"
     assert ranked[1]["selected"] is False
     assert ranked[1]["selection_reason"] == "OUTSIDE_SELECTION_POLICY"
+
+
+def test_rank_candidates_watches_frozen_refresh_inside_time_window():
+    """A quiet near-term market must still be watched: its price moves only when the
+    refresh clock reactivates, so a strict refresh-age selection misses the move."""
+    near = candidate("KXTEST-26SEP17AAA", "MLB", "2026-09-17T23:30:00Z")
+    far = candidate("KXTEST-26SEP19BBB", "MLB", "2026-09-19T11:30:00Z")
+    received = "2026-09-17T23:00:00Z"
+    quotes = {"MLB": [quote(near, 4000, received), quote(far, 5, received)]}
+    ranked = rank_candidates(
+        [far, near], quotes, utc(received), 1, None, max_time_to_start_seconds=10800
+    )
+    assert ranked[0]["mapping"].kalshi_market_ticker == near.kalshi_market_ticker
+    assert ranked[0]["selected"] is True
+    assert ranked[1]["selected"] is False
+    assert ranked[1]["selection_reason"] == "OUTSIDE_SELECTION_WINDOW"
 
 
 @pytest.mark.asyncio
@@ -149,13 +166,17 @@ async def test_stale_only_candidates_stop_without_opening_socket(tmp_path, monke
             pytest.fail("stale-only candidates must not open a socket")
 
     monkeypatch.setattr(longer_window, "KalshiClient", FakeClient)
-    await longer_window.record(prefer_fresh=True, selection_wait_seconds=0.0)
+    # A one-hour watch window excludes the 2.25h-out candidate entirely: the run stops
+    # instead of falling back to a market that cannot produce a usable reference.
+    await longer_window.record(
+        prefer_fresh=True, selection_wait_seconds=0.0, max_time_to_start_seconds=3600
+    )
     summary = json.loads((tmp_path / "derived/latest_longer_window.json").read_text())
     assert summary["stop_reason"] == "NO_CANDIDATE_INSIDE_SELECTION_POLICY"
     assert summary["decision_observations"] == 0
     assert all(not entry["selected"] for entry in summary["candidate_ranking"])
     reasons = {entry["selection_reason"] for entry in summary["candidate_ranking"]}
-    assert "OUTSIDE_SELECTION_POLICY" in reasons
+    assert reasons & {"OUTSIDE_SELECTION_WINDOW", "OUTSIDE_SELECTION_POLICY"}
 
 
 def test_recorder_summary_shape_serializes_with_models_and_datetimes():
@@ -266,5 +287,6 @@ async def test_missing_current_pairs_persist_rejections_without_opening_socket(
     assert summary["request_attempts"]["kalshi_rest"] == 1
     assert summary["mapping_rejections"]
     assert all(
-        r["reason"] == "CURRENT_EXACT_SOURCE_PAIR_MISSING" for r in summary["mapping_rejections"]
+        r["reason"] in {"MISSING_SOURCE_PAIR", "CURRENT_EXACT_SOURCE_PAIR_MISSING"}
+        for r in summary["mapping_rejections"]
     )
