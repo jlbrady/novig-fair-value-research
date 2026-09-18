@@ -114,6 +114,30 @@ pass. Red team: spread is a venue-structure statistic, not evidence of a mispric
 spread is necessary for a large ask-side gap but not sufficient, and unmatched series remain
 untested rather than qualified. Artifact: `data/derived/family_screen.json`.
 
+## E014 — Cycle 11 Q1b: the provider does not quote the wide families
+
+Hypothesis: the wide Kalshi families identified by the screen are still testable because the
+sharp provider prices the same propositions, so the screen's "no matched source" label might
+be an artefact of never having looked. Dataset: one realtime poll per sport for NFL, MLB, NBA,
+NHL, EPL and ATP (six bounded read-only Owls requests, raw persisted), plus the series
+mapping. Method: `research/provider_market_coverage.py` collapses each provider market key
+(`special_<event>_<family>_<period>_...`, plus alternate-line suffixes) into a family and a
+period, then asks whether the family/period a wide Kalshi series needs exists anywhere.
+
+Results: NFL player props (`player_receiving_yards`, `player_rushing_yards`,
+`player_passing_yards`, `player_anytime_touchdown`) are **absent** - the provider publishes no
+player-prop family at all, so those families are closed until a different sharp source is
+licensed. Later-period markets are also closed: the provider publishes full game (`p0`), first
+half (`p1`) and first quarter (`p3`) only, so a second-half or second-quarter Kalshi market has
+no counterpart to match even in principle. The matched families are the tight ones
+(`KXNFL1HSPREAD` at a 4.5-cent median spread needs 7.2 cents of staleness, `KXNFL1HTOTAL` at 2
+cents needs 5.9). NBA, NHL and EPL returned zero events in this poll, so their absence is
+unmeasured rather than established. No scanned family is simultaneously wide and
+source-matched, so a bounded capture is not justified by structure. 182 tests pass. Red team:
+one poll per sport is a coverage snapshot, not a licence catalogue, and the family/period
+mapping is inferred from key naming; both limitations are recorded in the artifact rather than
+converted into a positive claim. Artifact: `data/derived/provider_market_coverage.json`.
+
 ## E013 — Cycle 10 (recorded after the Cycle 11 entry): fee regime, primary-source fee verification, and the two escapes
 
 Hypothesis: one of Cycle 10's two escapes from the taker rejection survives - outcome data can shrink the 0.045 allowance stack, or passive/maker entry changes the fee basis enough to make the measured dislocation viable. Dataset: public Kalshi series/event/fee-change reads for six matched events; the official fee schedule PDF; saved captures and 4,000 public prints. Method: `research/event_fee_regimes.py` (16 requests), `research/outcome_calibration.py` (6 requests, saved-capture join), `research/passive_fill_measurement.py` (zero requests), plus a retrying fetch of the fee schedule. Findings: (1) the MLB discount multiplier ends at scheduled start - two matched events carry `fee_multiplier_override: 1` with `last_updated_ts` equal to kickoff, and a third has a scheduled change at its 01:38Z kickoff, so the recorded 0.5 pregame multiplier is only valid before the boundary; `src/nfr/fees.py` now resolves and re-resolves the regime on every scoring pass. (2) The fee schedule PDF is retrievable (retained, sha256 `c326a69f596a11e8f8be2620402d39a8d4823920c21cc97c93a114d862699601`, effective 2026-07-07) and states the maker formula `round up(M x 0.0175 x C x P x (1-P))` with maker `M` defaulting to 0; the modeled taker fee reproduces all 21 published rows at 1 and 100 contracts (42 checks, 0 mismatches). (3) Outcome calibration is reproducible but unusable here: 0 matched contracts settled, and 475 settled contract sides would be needed to detect a 0.045 error at 95% (2,401 for 0.02, 9,604 for 0.01). (4) Passive entry clears the fee and fills (1,323 taker-YES fills for 323,404 contracts in the 20.6 pregame minutes at a resting 0.50 NO bid, with zero below-0.50 taker-NO buys) and still fails: +0.0129 net before allowances, -0.0321 after, 2.86x short of the required raw edge, with a 71.3% allowance reduction needed (61.6% even with no maker fee). Red team: one alternate-line observation with a market-level clock and a carried book bounds the best case; the fill window is one live-traded event and does not price selection cost; the power model is optimistic about independence; maker multipliers on 0.5-multiplier series are reported under both readings. 164 tests pass. Detail: docs/CYCLE10_REPORT.md.

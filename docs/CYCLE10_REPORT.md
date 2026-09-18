@@ -82,6 +82,17 @@ staleness, and none has a matched sharp source. The tightest mainline families n
 5.4-5.9 cents, and the only family ever matched and scored measured a largest sharp move of
 1.73 cents over ~43 observed market-hours. Artifact: `data/derived/family_screen.json`.
 
+**The wide families are unquotable by our provider (Cycle 11 Q1b).** `research/provider_market_coverage.py`
+polled each sport once (six bounded Owls requests) and collapsed every provider market key into
+a family and a period. Pinnacle publishes full-game (`p0`), first-half (`p1`) and first-quarter
+(`p3`) game markets plus alternate lines, but **no player-prop family at all** - so the NFL
+receiving/rushing/passing-yard and anytime-touchdown series cannot be matched at any cadence -
+and no second-half or second-quarter market, so a 2H/2Q Kalshi series has no counterpart even in
+principle. The period families that can be matched are the tight ones: first-half spread needs
+about 7.2 cents of mid staleness and first-half total about 5.9. No scanned family is
+simultaneously wide and source-matched, so a bounded capture is not justified by structure.
+Artifact: `data/derived/provider_market_coverage.json`.
+
 ## Running capture
 
 A 55-minute synchronized capture on `KXMLBGAME-26SEP172138MINLAA-LAA` (MLB moneyline,

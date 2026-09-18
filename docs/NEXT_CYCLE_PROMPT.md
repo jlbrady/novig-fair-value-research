@@ -30,6 +30,11 @@ quality. Detail and evidence: `docs/CYCLE10_REPORT.md`,
 
 ### Q1 (zero external cost, mandatory first) — structural family screen
 
+**Executed 2026-09-18.** Result: 5,000 open markets across 49 series screened; no family is
+structurally advantaged, and the wide ones are the illiquid ones. See
+`data/derived/family_screen.json` and Q1b below. Do not repeat the screen; extend it only if a
+new market population (a different close window, or a newly listed family) appears.
+
 Over saved discovery and capture artifacts only, build `research/family_screen.py` and
 `data/derived/family_screen.json` covering every series already observed. For each: tick
 structure and price step, `fee_type`/`fee_multiplier`, maker-fee applicability, two-sidedness,
@@ -41,6 +46,10 @@ one-cent tick grid with a five-cent requirement) and which are untested for want
 matched source or a captured book.
 
 ### Q2 (bounded external, only if Q1 identifies a structural path) — one candidate test
+
+**Not triggered.** Q1 and its provider-coverage follow-up found no family that is both wide
+enough and matched to a sharp source, so there is no candidate worth a capture under the
+current budgets. Reopen only if a wide family gains a matched sharp source.
 
 At most one bounded capture using the existing recorder, with its enforced budgets unchanged
 (≤30 Owls requests, ≤40 Kalshi REST GETs, one WebSocket connection, ≤15,000 decision rows,
@@ -59,6 +68,17 @@ retried with a bigger budget.
   the disposition UNRESOLVED and invent nothing.
 * Re-run `research/outcome_calibration.py` if any matched contract has settled; report Brier
   and log loss with the explicit power statement.
+
+### Q1b (executed) — provider coverage for the wide families
+
+`research/provider_market_coverage.py` polled NFL, MLB, NBA, NHL, EPL and ATP once each. The
+provider publishes full-game, first-half and first-quarter game markets plus alternate lines,
+but **no player-prop family** and **no second-half or later-quarter market**. Result: NFL
+receiving/rushing/passing-yard and anytime-touchdown series are closed until a different sharp
+source is licensed; 2H/2Q series are closed at this provider by construction; the matched
+period families are the tight ones. NBA, NHL and EPL returned zero events in that poll, so
+their coverage is unmeasured rather than established - re-poll once those leagues are in
+season before drawing a conclusion about them.
 
 ### Q4 — documentation and regression
 

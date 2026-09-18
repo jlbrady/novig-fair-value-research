@@ -416,6 +416,18 @@ ever matched and scored measured a largest sharp move of 1.73 cents over ~43 obs
 market-hours. No scanned family has a structural advantage, so steps 2-3 are not justified by
 structure alone; anything further must first produce a matched sharp source for a wide family.
 
+**Step 1b result, provider coverage (2026-09-18, `research/provider_market_coverage.py`, six
+bounded read-only Owls polls).** The wide families are not merely unmatched in our captures:
+the provider does not quote them. Pinnacle publishes full-game, first-half and first-quarter
+game markets (plus alternate lines) but **no player-prop family**, so the NFL receiving/
+rushing/passing-yard and anytime-touchdown series cannot be matched at any cadence; and it
+publishes no second-half or second-quarter market, so 2H/2Q series have no counterpart even in
+principle. The period families that can be matched are the tight ones (first-half spread: 4.5
+cent median spread, 7.2 cents of required mid staleness; first-half total: 5.9). No scanned
+family is simultaneously wide and source-matched, so a bounded capture (step 2) is **not
+justified by structure**: the remaining path is a different sharp source for a wide family, or
+settlement evidence at the sample sizes above, not another window on this provider's universe.
+
 ## RETAINED CHECKLIST — Cycle 9/10 (completed; retained for provenance)
 
 Proceed in order where possible; preserve completed integration evidence.

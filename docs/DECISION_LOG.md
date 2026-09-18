@@ -75,3 +75,13 @@
   tightest mainline families need about 5.4-5.9 cents and measured a largest sharp move of
   1.73 cents over ~43 market-hours. Treat unmatched series as untested, never as qualified,
   and do not launch a capture for a wide family until a sharp source match exists for it.
+- 2026-09-18 (Cycle 11 Q1b, provider coverage): the wide families are not merely unmatched in
+  our captures, they are unquotable by the provider we have. Pinnacle (via Owls) publishes
+  full-game, first-half and first-quarter game markets and their alternate lines, but no
+  player-prop family, and no second-half or second-quarter market. NFL receiving/rushing/
+  passing-yard and anytime-touchdown Kalshi series are therefore closed until a different sharp
+  source is licensed, and second-half/later-quarter series are closed at this provider by
+  construction. Do not spend capture budget on a family whose proposition the provider does not
+  price, and do not read that closure as evidence that the family is mispriced. The matched
+  period families are the tight ones (first-half spread needs 7.2 cents of mid staleness,
+  first-half total 5.9), so no capture is justified by structure alone.
