@@ -13,6 +13,16 @@ edge of +1.47 cents against a 5.5–6.5 cent requirement, and a forward-informat
 showing the venue does not follow the sharp reference (mean movement toward fair ≈ 0).
 `research/forward_information.py`, `data/derived/board_census.json`.
 
+The negative now rests on the **fee**, not on the contested allowance stack: 1 of 226 scored
+sides ever cleared its own fee, and none cleared fee + 0.005 or fee + 0.045
+(`docs/agent_research/experiments/` census red-team reproductions). Account fee precision is
+closed conservatively (six-decimal rounding, $0.01/$0.0001 alignment, rebate capped at zero
+net fee), so the runner reuses the recorded model rather than re-deriving it.
+
+The one regime that is **not** established is the pre-kickoff window: only 110 rows across
+10 sides and 2.14 side-hours were captured inside it. Closing that gap is the runner's
+primary evidential purpose.
+
 So the runner exists to catch a rare, large dislocation if one appears, and to accumulate
 matched market-hours, settlement outcomes and calibration data. It must never be described
 as producing opportunities, and it must carry an explicit quiet-down rule (§8).

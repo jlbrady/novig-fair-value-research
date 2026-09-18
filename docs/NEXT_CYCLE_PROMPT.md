@@ -231,6 +231,14 @@ slate, ≤ 4 hours, ≤ 1,500 Owls requests, one WebSocket, dry-run escalation d
 publish the run artifact plus the dashboard. Report matched sides, scored sides, best raw
 edge per family, escalation events, budget actuals, and any data-quality incident.
 
+This window has one specific evidential job: the population negative is measured almost
+entirely outside the pre-kickoff regime (110 rows, 10 sides, 2.14 side-hours inside six
+hours of start), and 1 of 226 scored sides ever cleared its own fee. The window must
+therefore report, for the near-kickoff population it observes: scored sides inside six
+hours, side-hours accumulated, how many sides clear their own fee, how many clear fee +
+0.005, and how many clear fee + 0.045 — with the same per-family breakdown the census uses,
+so the result is directly comparable to `data/derived/board_census.json`.
+
 ## Success, rejection and inconclusive criteria
 
 - **Success:** the runner completes a real slate window unattended within budget, artifacts
