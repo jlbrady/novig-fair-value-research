@@ -58,10 +58,12 @@ results. Every `demo_trade` carries `is_simulated: true`.
 | GET | `/api/v1/opportunities/{opportunity_id}` | one opportunity with its latest observation |
 | GET | `/api/v1/opportunities/{opportunity_id}/observations` | paged observation history |
 | GET | `/api/v1/markets/{market_id}` | market, its event, and its observation count |
+| GET | `/api/v1/markets/{market_id}/observations` | market-scoped observation history, including census rows |
 | GET | `/api/v1/trades` | paged demo-trade list with filters |
 | GET | `/api/v1/trades/{demo_trade_id}` | one demo trade with event and market summaries |
 | GET | `/api/v1/performance/summary` | counts and sums over settled demo trades |
 | GET | `/api/v1/performance/series` | cumulative realized P&L per day or hour |
+| GET | `/api/v1/monitoring` | runner health, persistent budget and prospective paper-record summary |
 
 ### Query parameters
 
@@ -72,10 +74,12 @@ max 200), `offset`.
 `/opportunities/{id}`: `observation_limit`, `observation_offset`.
 `/opportunities/{id}/observations`: `limit`, `offset`.
 `/markets/{id}`: `limit`, `offset`.
+`/markets/{id}/observations`: `selection`, `limit`, `offset`.
 `/trades`: `status` (repeatable), `sport`, `event_id`, `opened_after`, `opened_before`,
 `strategy_id`, `environment`, `limit`, `offset`.
 `/performance/summary`: `strategy_id`, `environment`.
 `/performance/series`: `strategy_id`, `environment`, `since`, `bucket=day|hour`.
+`/monitoring`: none; it is read-only and side-effect free.
 
 List responses always use the same envelope:
 
