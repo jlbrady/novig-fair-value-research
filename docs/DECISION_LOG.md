@@ -227,3 +227,12 @@
   nets -0.0053 against its fee before any allowance, so the rejection does not depend on the
   contested allowance stack. Do not restate the rejection as "the allowance stack is binding" at
   population scale; the fee is.
+
+- 2026-09-18 (first settlement, parent verification): the first settled matched contract's
+  calibration numbers were recomputed by the parent from `data/derived/settlement_calibration.json`
+  and agree to every recorded digit - `KXMLBGAME-26SEP171915PHINYM-NYM` settled `no`, scored
+  against the pregame reference at T-304s, Brier 0.28857541 and log loss 0.77044334 against the
+  climatology baselines 0.25 and 0.69314718. One settled contract is two complementary sides, not
+  two trials, and both are *worse* than climatology in this sample, so no calibration conclusion
+  may be drawn in either direction; the entry exists to prove the settlement -> score path runs,
+  and the recorded power statement (2,401 sides for a 0.02 error) still governs.
