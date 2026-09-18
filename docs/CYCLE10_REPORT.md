@@ -12,11 +12,16 @@ universe is closed by arithmetic:
 2. **Recovered near-kickoff move.** The strongest source move measured (alternate-line
    NFL −5.5, 1.729 cents) does not clear the **1.750 cent** taker fee alone at a 0.50 ask
    (`data/derived/taker_fee_bound.json`).
-3. **Executed-price dislocation (new).** `research/trade_dislocation.py` matches public
-   Kalshi trade prints to the as-of recorded fair value, using only prints whose taker
-   side matches the contract side under test and only fresh references. For the NFL
-   matched ticker: 2,201 fresh-reference YES prints, 15 with a positive edge, maximum
-   **+1.0 cent**, and **zero** prints clearing the 0.0175 NFL fee.
+3. **Executed-price dislocation (new, corrected).** `research/trade_dislocation.py`
+   matches public Kalshi trade prints to the as-of recorded fair value, taker-side prints
+   only, and now requires the provider *price* clock inside 120s as well as the refresh
+   clock. Under that standard the saved NFL tape yields **zero** scorable prints: the
+   sharp line had not moved, so every as-of reference carried a price 17–57 minutes old.
+   An earlier version accepted those references and reported a +1.0-cent YES edge; against
+   the recovered fresh fair for the same strike (BUF 0.482708) that edge is **−0.0073**,
+   and the NO side is **+0.0073** — both below the 0.0175 fee. The uncorrected comparison
+   is retained only as the `price_stale_included` diagnostic in the artifact, with both
+   clocks reported per print.
 
 Maker arithmetic does not rescue the framing either: Kalshi's own API reference states
 the standard maker multiplier is **0.25** (0.5 for the combo variant) and the changelog

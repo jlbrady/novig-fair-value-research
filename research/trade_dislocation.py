@@ -34,17 +34,34 @@ def prepare(rows, ticker, side):
     return selected
 
 
-def asof_fair(rows, times, stamp):
+def reference_price_age(row, stamp):
+    """Age of the provider price clock (last price change), not the refresh clock."""
+    quotes = row["fair_value"].get("quotes") or []
+    if not quotes:
+        return None
+    source = quotes[0].get("source_timestamp")
+    return None if source is None else (stamp - utc(source)).total_seconds()
+
+
+def asof_fair(rows, times, stamp, max_price_age_seconds=120.0):
     index = bisect_right(times, stamp) - 1
     if index < 0:
         return None
     row = rows[index]
     if not row["fair_value"]["valid"] or STALE in (row.get("research_reasons") or []):
         return None
+    # The 120s policy governs the provider refresh clock; a reference can pass it while
+    # its last price change is an hour old. Dislocation scoring must bound the price
+    # clock too, or a stale price is compared against a current print.
+    price_age = reference_price_age(row, stamp)
+    if price_age is None or price_age > max_price_age_seconds:
+        return None
     return row
 
 
-def analyse(rows, trades, ticker, fee_thresholds=("0.00875", "0.0175")):
+def analyse(
+    rows, trades, ticker, fee_thresholds=("0.00875", "0.0175"), max_price_age_seconds=120.0
+):
     """Return per-side dislocation stats for prints matched to a fresh reference."""
     results = {}
     for side in ("yes", "no"):
@@ -58,7 +75,7 @@ def analyse(rows, trades, ticker, fee_thresholds=("0.00875", "0.0175")):
             if trade.get("taker_side") != side:
                 continue
             stamp = utc(trade["created_time"])
-            row = asof_fair(selected, times, stamp)
+            row = asof_fair(selected, times, stamp, max_price_age_seconds)
             if row is None:
                 continue
             fair = Decimal(row["fair_value"]["probability"])
@@ -77,6 +94,7 @@ def analyse(rows, trades, ticker, fee_thresholds=("0.00875", "0.0175")):
                     "edge": str(edge),
                     "contracts": trade["count_fp"],
                     "reference_age_seconds": (stamp - utc(row["timestamp"])).total_seconds(),
+                    "price_age_seconds": reference_price_age(row, stamp),
                 }
             )
         positive = [d for d in dislocations if Decimal(d["edge"]) > 0]
@@ -103,10 +121,15 @@ def main(ticker, trades_path, rows_path="data/derived/longer_window_opportunitie
     result = {
         "ticker": ticker,
         "trades": len(trades),
-        "sides": analyse(rows, trades, ticker),
+        # Strict: the provider price clock must also be inside the 120s policy.
+        "sides": analyse(rows, trades, ticker, max_price_age_seconds=120.0),
+        # Diagnostic: refresh-fresh references regardless of price age. Reported so the
+        # cost of a 57-minute-old price cannot be hidden, never as an edge claim.
+        "price_stale_included": analyse(rows, trades, ticker, max_price_age_seconds=86400.0),
         "caveat": (
             "trade price is an executed price, not a resting ask; only taker-side prints "
-            "are used and the as-of reference must be inside the freshness policy"
+            "are used; 'sides' additionally requires the provider price clock inside 120s, "
+            "while 'price_stale_included' shows what a stale-price comparison would claim"
         ),
     }
     out = Path("data/derived/trade_dislocation.json")
@@ -114,6 +137,12 @@ def main(ticker, trades_path, rows_path="data/derived/longer_window_opportunitie
     print(dumps({k: v for k, v in result.items() if k != "sides"}))
     for side, stats in result["sides"].items():
         print(side, dumps({k: v for k, v in stats.items() if k != "largest_examples"}))
+    for side, stats in result["price_stale_included"].items():
+        print(
+            "price_stale_included",
+            side,
+            dumps({k: v for k, v in stats.items() if k != "largest_examples"}),
+        )
 
 
 if __name__ == "__main__":
