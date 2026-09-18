@@ -221,6 +221,13 @@ def summarize(rows):
         best = max(valid, key=lambda row: Decimal(row["net_edge"]), default=None)
         return {
             "observations": len(selected),
+            # Repeated polls of one contract are one market, not many experiments.
+            "distinct_contract_sides": len(
+                {(row["kalshi_ticker"], row["side"]) for row in selected}
+            ),
+            "valid_contract_sides": len(
+                {(row["kalshi_ticker"], row["side"]) for row in valid}
+            ),
             "with_ask": len(with_ask),
             "valid_references": len(valid),
             "max_raw_edge": str(max(raw)) if raw else None,

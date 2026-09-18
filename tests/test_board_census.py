@@ -170,6 +170,8 @@ def test_summary_counts_only_valid_references_and_keeps_invalid_reasons():
         {
             "league": "NFL",
             "market_type": "SPREAD",
+            "kalshi_ticker": "KXNFLSPREAD-A",
+            "side": "HOME",
             "raw_edge": "0.02",
             "net_edge": "-0.03",
             "fee_per_contract": "0.0175",
@@ -179,6 +181,8 @@ def test_summary_counts_only_valid_references_and_keeps_invalid_reasons():
         {
             "league": "NFL",
             "market_type": "SPREAD",
+            "kalshi_ticker": "KXNFLSPREAD-A",
+            "side": "HOME",
             "raw_edge": "0.06",
             "net_edge": "0.01",
             "fee_per_contract": "0.0175",
@@ -188,6 +192,8 @@ def test_summary_counts_only_valid_references_and_keeps_invalid_reasons():
         {
             "league": "NFL",
             "market_type": "SPREAD",
+            "kalshi_ticker": "KXNFLSPREAD-A",
+            "side": "AWAY",
             "raw_edge": "0.5",
             "net_edge": "0.45",
             "fee_per_contract": "0.0175",
@@ -197,6 +203,8 @@ def test_summary_counts_only_valid_references_and_keeps_invalid_reasons():
         {
             "league": "MLB",
             "market_type": "MONEY",
+            "kalshi_ticker": "KXMLBGAME-B",
+            "side": "HOME",
             "raw_edge": None,
             "net_edge": None,
             "fee_per_contract": None,
@@ -206,6 +214,10 @@ def test_summary_counts_only_valid_references_and_keeps_invalid_reasons():
     ]
     summary = summarize(rows)
     assert summary["overall"]["observations"] == 4
+    # three distinct sides carry four rows: repeated polls are one market, not four
+    assert summary["overall"]["distinct_contract_sides"] == 3
+    # only the ticker/side with a valid reference and a recorded ask is a scorable market
+    assert summary["overall"]["valid_contract_sides"] == 1
     assert summary["overall"]["with_ask"] == 3
     assert summary["overall"]["valid_references"] == 2
     assert summary["overall"]["max_raw_edge"] == "0.06"
