@@ -63,22 +63,31 @@ state and the capture timestamp when it depends on an API observation.
 
 ## 4. Briefing a worker: prior reports are included automatically
 
-Before spawning any worker, run:
+Before spawning any worker, generate the whole task text:
 
 ```bash
-.venv/bin/python research/agent_brief.py --area <area> --task "<one-line task>"
+.venv/bin/python research/agent_brief.py --area <area> --task "<one-line task>" \
+    --emit task --report-path docs/agent_research/<area>/<YYYY-MM-DD>_<slug>.md \
+    --budget "<requests/time>" --question "<bounded question>" > /tmp/worker_task.md
 ```
 
-The brief is generated from `docs/agent_research/INDEX.md` and the reports it points at. It
-returns:
+Paste that output verbatim as the worker's task message; do not retype or paraphrase the report
+paths. Because the task is generated from `docs/agent_research/INDEX.md` and the reports it
+points at, it always carries:
 
 - the governing prompt path and the gate list the worker must not weaken;
 - the relevant prior report paths, each with its recorded question, result and reuse status;
-- the unresolved questions those reports left behind.
+- the unresolved questions those reports left behind;
+- the worker's required durable report path, required report sections and evidence labels.
 
-Paste the generated brief into the worker's task text. A worker that never sees the prior
-report paths will rediscover old information. Do not paraphrase the paths from memory: run
-the tool, so the list matches the durable record.
+If a task text was assembled by hand for any reason, prove it carries the paths before spawning:
+
+```bash
+.venv/bin/python research/agent_brief.py --area <area> --check /tmp/worker_task.md
+```
+
+`--check` exits non-zero and lists every missing index path. A worker that never sees the prior
+report paths will rediscover old information, and a paraphrased brief is how that happens.
 
 ## 5. Worker constraints (mandatory in every task text)
 

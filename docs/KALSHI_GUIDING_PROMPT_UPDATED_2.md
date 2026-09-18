@@ -208,15 +208,20 @@ Do not wait for the user to say `continue` between ordinary work cycles.
 
 Subagents may be used when independent, parallel investigation increases information,
 verification quality or speed. They operate under `docs/AGENT_RESEARCH_PROTOCOL.md`, and every
-worker task must carry the brief produced by
+worker task must be the text produced by
 
 ```bash
-.venv/bin/python research/agent_brief.py --area <area> --task "<task>"
+.venv/bin/python research/agent_brief.py --area <area> --task "<task>" --emit task \
+    --report-path docs/agent_research/<area>/<YYYY-MM-DD>_<slug>.md \
+    --budget "<requests/time>" --question "<bounded question>"
 ```
 
 so the worker receives the governing prompt path, the relevant prior report paths from
 `docs/agent_research/INDEX.md`, the unresolved questions those reports left behind, and the
-standing constraints. Never paraphrase prior report paths from memory.
+standing constraints plus its own required report path and sections. Paste the tool output
+verbatim; never paraphrase prior report paths from memory. A hand-assembled task must pass
+`research/agent_brief.py --area <area> --check <file>` before the worker is spawned, and that
+check fails closed on any missing index path.
 
 Workers are read-only by default: they do not edit existing files, do not commit and do not
 run git mutations, and they may write only their own new `docs/agent_research/` report. They
@@ -291,7 +296,7 @@ Do not manufacture a reason to hand control back to the user.
 - Protocol-validation contract `KXNFLSPREAD-26SEP21NYGLAR-NYG8` asks whether New York G wins by more than 7.5 points. It had no overlap with the eight-event Owls snapshot; it is not an approved main-line match.
 - A signed 20-second one-market WebSocket capture received two subscription acknowledgments, one valid snapshot, 34 lifecycle messages and zero book deltas, with zero book errors. This verifies authentication/snapshot parsing, not real delta continuity, reconnect correctness or sustained feed latency.
 - That market exposed 99 interior penny ticks and fractional contract quantities. Do not generalize its tick grid to every market.
-- Tests last passed: 215 (2026-09-18). Offline replays are synthetic engineering evidence, not opportunity frequency, calibration, execution or profitability evidence. A local Docker build/help smoke succeeded; no cloud deployment exists.
+- Tests last passed: 230 (2026-09-18). Offline replays are synthetic engineering evidence, not opportunity frequency, calibration, execution or profitability evidence. A local Docker build/help smoke succeeded; no cloud deployment exists.
 - Four receipt-timed observation windows exist (22:21, 23:02, 23:04, 23:11 UTC 2026-09-17). The 23:04 and 23:11 freshness-first windows produced 2,329 valid reference marks and zero candidate episodes; maximum raw conditional edge was +0.00232 per $1 payout against 0.01–0.02/contract fees. Kalshi bid prices moved only on the MLB market (69 one-cent moves); the NFL market's only source move was ±0.00232, below one tick.
 - `rules_confirmed: false`, `fee_verified: false` and live trading disabled remain intentional. Do not flip gates merely because credentials or a snapshot work.
 
@@ -426,18 +431,42 @@ net positive**, and the best raw gap is 3.7x short of the fee-plus-allowance req
 price. Rows are `DIAGNOSTIC_ONLY`; three rows were recomputed by hand from the raw payloads.
 Detail: `docs/agent_research/experiments/2026-09-18_board_census.md`.
 
+## Cycle 12c evidence — 2026-09-18 (the gap is not information the venue is missing)
+
+The simultaneous reference-venue gap has no measurable forward predictive content on the scored
+universe. `research/forward_information.py` (offline, zero requests) paired each observation with
+a later one at 1/3/6 census polls and 60/300/600 seconds across **42,726 pairs** (216 census
+sides and four captured contracts): the venue mid was unchanged in 92.7–99.4% of horizons, mean
+movement *toward* the fresh reference was −0.008 to +0.024 cents per $1 payout against the
+recorded ~4.9–6.3 cent requirement, the largest convergent movement anywhere was one tick, and
+**no pair reached either requirement**. The widest-gap tercile was no more convergent than the
+rest. At 60 seconds the venue moved *away* from the reference in 72% of the pairs that moved at
+all (n=72), and in the reverse direction census references that did move went toward the venue
+75% of the time (n=16/40/40). Read: the measured gaps are consistent with the reference lagging
+the venue rather than the venue lagging the reference. This is a rejection path independent of
+fees and allowances, and it is why capture budget is not spent looking for a wider version of the
+same gap. No gate, threshold or allowance changed. Detail:
+docs/agent_research/experiments/2026-09-18_forward_information.md.
+
 ## Current continuation state
 
-The discovery, longer-window and Cycle 9/10 cycles are complete (CURRENT_CYCLE_REPORT.md,
-LONGER_WINDOW_OBSERVATION_REPORT.md, CYCLE9_FEASIBILITY_REPORT.md, CYCLE10_REPORT.md). The
-pipeline is end-to-end and replayable for the bounded universe, and the taker and passive
-framings are both rejected there on quantified economics. Settlement, account fee precision
-and the `refreshedAt` basis remain unresolved, and no market is approved. Next focus: a
-bounded search for a market family whose executable dislocations can exceed the allowance
-stack, using saved discovery data first and at most one bounded capture to test the best
-candidate. Do not repeat completed work, do not spend quota on liquid pregame mainlines
-without a structural reason, and do not weaken any gate. Demo API order integration and demo
-trades remain much later, after evidence and risk/replay readiness.
+The discovery, longer-window, Cycle 9/10, Cycle 12a/b (MLB capture and whole-board census) and
+Cycle 12c (forward-information/signal-validity) cycles are complete. Supporting reports:
+CURRENT_CYCLE_REPORT.md, LONGER_WINDOW_OBSERVATION_REPORT.md, CYCLE9_FEASIBILITY_REPORT.md,
+CYCLE10_REPORT.md and docs/agent_research/. The pipeline is end-to-end and replayable for the
+bounded universe; the taker framing and the passive/maker framing are rejected there on
+quantified economics; and the simultaneous reference-venue gap has now been shown to carry no
+measurable forward information (mean drift toward the reference ≤0.024 cents against a ~5-cent
+requirement, largest convergent movement one tick, zero qualifying pairs in 42,726). Signal
+validity, fee arithmetic and the population census therefore all point the same way. Settlement,
+account fee precision and the `refreshedAt` basis remain unresolved, and no market is approved.
+Next focus: (a) keep the outcome-calibration path warm as matched contracts settle, reporting
+Brier/log loss only when the sample can support it; (b) close the remaining cheap evidence gaps
+(account fee precision, an authoritative exceptional-settlement bound) with bounded public reads;
+and (c) treat a structurally wide family as a scope/cost decision - it needs a licensed sharp
+source this provider does not offer, so it is not a capture-budget question. Do not repeat
+completed work, do not spend quota on liquid pregame mainlines, and do not weaken any gate. Demo
+API order integration and demo trades remain much later, after evidence and risk/replay readiness.
 
 ## CURRENT WORK CYCLE (CYCLE 11) — CONTINUATION CHECKLIST
 

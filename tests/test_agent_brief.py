@@ -1,6 +1,14 @@
 """Worker-brief generation: prior report paths must reach the worker task. Offline."""
 
-from research.agent_brief import GATES, build_brief, parse_index, select
+from research.agent_brief import (
+    GATES,
+    REPORT_SECTIONS,
+    build_brief,
+    build_task,
+    parse_index,
+    select,
+    verify_task_text,
+)
 
 INDEX_TEXT = """# Agent research index
 
@@ -72,3 +80,63 @@ def test_empty_selection_says_so_and_keeps_the_gates(tmp_path):
     brief = build_brief([], root=tmp_path, task="t", areas=["mapping"])
     assert "No indexed prior report matches" in brief
     assert GATES[0] in brief
+
+
+def test_emitted_task_carries_every_relevant_report_path_and_skeleton(tmp_path):
+    write(tmp_path, "settlement/a.md", REPORT)
+    rows = select(parse_index(INDEX_TEXT), ["settlement"])
+    task = build_task(
+        rows,
+        root=tmp_path,
+        task="bound the settlement tail",
+        areas=["settlement"],
+        report_path="docs/agent_research/settlement/2026-09-18_tail.md",
+        budget="2 public GETs, 10 minutes",
+        question="Does the provider disagree on the same game?",
+    )
+
+    # The point of task mode: every relevant prior report path is present by construction.
+    assert verify_task_text(task, rows, root=tmp_path) == []
+    # A worker that never sees the path will rediscover the work, so the path must be literal.
+    assert str(tmp_path / "settlement/a.md") in task
+    assert "red_team/b.md" not in task
+    assert "docs/agent_research/settlement/2026-09-18_tail.md" in task
+    assert "2 public GETs, 10 minutes" in task
+    assert "Does the provider disagree on the same game?" in task
+    for section in REPORT_SECTIONS:
+        assert section in task
+    for gate in GATES:
+        assert gate in task
+
+
+def test_task_default_report_path_is_derived_from_area_and_task(tmp_path):
+    task = build_task([], root=tmp_path, task="Red team the fee bound!", areas=["red_team"])
+    expected = str(tmp_path / "red_team" / "<YYYY-MM-DD>_red_team_the_fee_bound.md")
+    assert expected in task
+
+
+def test_verify_task_text_flags_a_paraphrased_brief(tmp_path):
+    rows = select(parse_index(INDEX_TEXT), ["settlement"])
+    paraphrased = (
+        "# Worker task\n\nRead the settlement report already in the repository, "
+        "then bound the tail.\n"
+    )
+    missing = verify_task_text(paraphrased, rows, root=tmp_path)
+    assert missing == [str(tmp_path / "settlement/a.md")]
+
+
+def test_worker_task_builder_covers_the_real_index(tmp_path):
+    """The live index is the source of truth: a task for any area lists its reports."""
+    from pathlib import Path
+
+    from research.agent_brief import ROOT, load_rows
+
+    rows = load_rows()
+    if not rows:
+        return
+    by_area = {}
+    for row in rows:
+        by_area.setdefault(row["area"], []).append(row)
+    for area, area_rows in by_area.items():
+        task = build_task(area_rows, root=Path(ROOT), task=f"any {area} task", areas=[area])
+        assert verify_task_text(task, area_rows, root=Path(ROOT)) == []

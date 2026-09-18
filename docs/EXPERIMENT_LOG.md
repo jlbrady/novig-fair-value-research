@@ -270,6 +270,29 @@ was a cross-date false match between two different games. Artifact:
 `data/derived/board_census.json`; rows `data/derived/board_census_rows.jsonl`; durable report
 `docs/agent_research/experiments/2026-09-18_board_census.md`. 215 tests pass.
 
+## E019 — Cycle 12c: forward information - does the reference lead the venue, or describe it?
+
+Hypothesis: the fresh sharp reference leads the venue, so a simultaneous gap should be followed by
+the venue moving toward the reference; that is what would make the measured dislocation a signal
+rather than the reference's own lag. Dataset: saved artifacts only, no requests -
+`data/derived/board_census_rows.jsonl` (24 polls, 216 sides with a valid reference and a
+two-sided book) and `data/derived/longer_window_opportunities.jsonl` (13,126 valid-reference rows
+across four captured contracts). Method: `research/forward_information.py` pairs each observation
+with a later one at 1/3/6 census polls and 60/300/600 seconds, measures the mean movement of the
+venue mid toward the reference (`dfut x sign(gap)`) and the sign agreement of venue moves with the
+gap, and bootstraps intervals over contract sides rather than rows. Findings: 42,726 pairs; the
+venue mid is unchanged in 92.7%-99.4% of pairs; mean toward-fair drift is -0.008 to +0.024 cents
+per $1 payout against the recorded ~4.9-6.3 cent requirement; the largest toward-fair movement
+anywhere is one tick; **zero** pairs reached either requirement; the top gap tercile is no more
+convergent than the rest; and at 60 seconds the venue moved away from the reference in 72% of the
+pairs that moved at all (n=72). In the reverse direction, census references that did move moved
+toward the venue 75% of the time (n=16/40/40). Red team: 92.7%-99.4% unchanged mids make the
+hit-rate intervals wide and clustered by side (6-8 capture sides); overlapping pairs are not
+independent; a sub-tick drift is unmeasurable on a one-cent venue grid; a mid move is not a fill.
+Interpretation: the project's gaps are not information the venue is missing, which is a second
+rejection path independent of fees and allowances. 230 tests pass. Detail:
+docs/agent_research/experiments/2026-09-18_forward_information.md.
+
 ## E013 — Cycle 10 (recorded after the Cycle 11 entry): fee regime, primary-source fee verification, and the two escapes
 
 Hypothesis: one of Cycle 10's two escapes from the taker rejection survives - outcome data can shrink the 0.045 allowance stack, or passive/maker entry changes the fee basis enough to make the measured dislocation viable. Dataset: public Kalshi series/event/fee-change reads for six matched events; the official fee schedule PDF; saved captures and 4,000 public prints. Method: `research/event_fee_regimes.py` (16 requests), `research/outcome_calibration.py` (6 requests, saved-capture join), `research/passive_fill_measurement.py` (zero requests), plus a retrying fetch of the fee schedule. Findings: (1) the MLB discount multiplier ends at scheduled start - two matched events carry `fee_multiplier_override: 1` with `last_updated_ts` equal to kickoff, and a third has a scheduled change at its 01:38Z kickoff, so the recorded 0.5 pregame multiplier is only valid before the boundary; `src/nfr/fees.py` now resolves and re-resolves the regime on every scoring pass. (2) The fee schedule PDF is retrievable (retained, sha256 `c326a69f596a11e8f8be2620402d39a8d4823920c21cc97c93a114d862699601`, effective 2026-07-07) and states the maker formula `round up(M x 0.0175 x C x P x (1-P))` with maker `M` defaulting to 0; the modeled taker fee reproduces all 21 published rows at 1 and 100 contracts (42 checks, 0 mismatches). (3) Outcome calibration is reproducible but unusable here: 0 matched contracts settled, and 475 settled contract sides would be needed to detect a 0.045 error at 95% (2,401 for 0.02, 9,604 for 0.01). (4) Passive entry clears the fee and fills (1,323 taker-YES fills for 323,404 contracts in the 20.6 pregame minutes at a resting 0.50 NO bid, with zero below-0.50 taker-NO buys) and still fails: +0.0129 net before allowances, -0.0321 after, 2.86x short of the required raw edge, with a 71.3% allowance reduction needed (61.6% even with no maker fee). Red team: one alternate-line observation with a market-level clock and a carried book bounds the best case; the fill window is one live-traded event and does not price selection cost; the power model is optimistic about independence; maker multipliers on 0.5-multiplier series are reported under both readings. 164 tests pass. Detail: docs/CYCLE10_REPORT.md.

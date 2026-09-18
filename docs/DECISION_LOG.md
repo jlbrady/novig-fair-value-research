@@ -143,3 +143,17 @@
   mapping, settlement UNRESOLVED); a row that clears its fee triggers one strict capture, never
   an approval. Evidence: `data/derived/board_census.json`,
   `docs/agent_research/experiments/2026-09-18_board_census.md`.
+
+- 2026-09-18 (signal validity, offline): the simultaneous reference-venue gap is not treated as
+  a signal on this universe, and capture budget is not spent looking for a wider version of it.
+  Over 42,726 forward pairs (216 census sides and four captured contracts) the venue mid was
+  unchanged at 92.7%-99.4% of horizons; the mean movement *toward* the fresh reference was
+  -0.008 to +0.024 cents per $1 payout against the recorded ~4.9-6.3 cent requirement; the
+  largest convergent movement anywhere was one tick; and no pair reached either requirement.
+  The top gap tercile was no more convergent than the rest, and at 60 seconds the venue moved
+  away from the reference in 72% of the pairs that moved at all. This is a rejection path
+  independent of fees and allowances: the gaps the pipeline measures are consistent with the
+  reference lagging the venue rather than the venue lagging the reference. It does not lower any
+  gate and does not change the fee, freshness, mapping, settlement or NO_TRADE rules. Evidence:
+  `research/forward_information.py`, `data/derived/forward_information.json`,
+  `docs/agent_research/experiments/2026-09-18_forward_information.md`.
