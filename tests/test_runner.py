@@ -257,6 +257,33 @@ def test_worker_failure_keeps_the_reservation_instead_of_undercounting(tmp_path)
     assert status["budget"]["spent"] == {"owls": 5, "kalshi_rest": 5, "websocket": 0}
 
 
+def test_worker_heartbeat_advances_during_a_long_child(tmp_path, monkeypatch):
+    runner = Runner(
+        tmp_path,
+        limits={"owls": 1, "kalshi_rest": 0, "websocket": 0},
+        heartbeat_interval_seconds=0.05,
+        dry_run=True,
+    )
+    runner.start()
+    calls = 0
+    original = runner._write_heartbeat
+
+    def counted():
+        nonlocal calls
+        calls += 1
+        original()
+
+    monkeypatch.setattr(runner, "_write_heartbeat", counted)
+    returncode, _stdout, _stderr = runner._run_worker_process(
+        [sys.executable, "-c", "import time; time.sleep(0.2)"],
+        None,
+        None,
+    )
+
+    assert returncode == 0
+    assert calls >= 1
+
+
 def test_second_runner_is_refused_while_another_process_is_active(tmp_path):
     clock = FakeClock()
     runner = make_runner(tmp_path, clock, lambda key, residual: {})

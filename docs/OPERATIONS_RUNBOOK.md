@@ -173,6 +173,9 @@ worker invocation by construction; it is not treated as a cumulative request cou
 runner sleeps in interruptible slices until the persistent window rolls, then resumes the
 cycle plan. `runner-stop` remains effective during that wait.
 
+The runner refreshes `heartbeat.json` every 30 seconds while a worker process is running,
+so a long capture is not misreported as stale merely because the worker has not exited.
+
 Authorized limits come from the governing prompt — ≤30 Owls requests, ≤40 Kalshi REST GETs
 and one WebSocket per window. `config/runner.yaml` may lower them; a higher number is
 refused at load time rather than silently clamped. Two runners cannot share a ledger:

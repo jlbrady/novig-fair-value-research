@@ -37,6 +37,7 @@ AUTHORIZED_LIMITS: dict[str, int] = {"owls": 30, "kalshi_rest": 40, "websocket":
 DEFAULT_INTERVAL_SECONDS = 300
 DEFAULT_WINDOW_SECONDS = 6 * 3600
 DEFAULT_STALE_AFTER_SECONDS = 600.0
+DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 30.0
 BACKOFF_BASE_SECONDS = 5
 BACKOFF_MAX_SECONDS = 900
 MAX_RECORDED_CYCLES = 20
@@ -261,6 +262,7 @@ class Runner:
         backoff_base_seconds: float = BACKOFF_BASE_SECONDS,
         backoff_max_seconds: float = BACKOFF_MAX_SECONDS,
         stale_after_seconds: float | None = None,
+        heartbeat_interval_seconds: float = DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
         supervise: bool = False,
         dry_run: bool = False,
         clock: Callable[[], float] = time.time,
@@ -278,6 +280,7 @@ class Runner:
         )
         self.max_cycles = max_cycles
         self.supervise = supervise
+        self.heartbeat_interval_seconds = max(0.05, float(heartbeat_interval_seconds))
         self.backoff_base_seconds = max(0.0, float(backoff_base_seconds))
         self.backoff_max_seconds = max(0.0, float(backoff_max_seconds))
         self.clock = clock
@@ -322,6 +325,11 @@ class Runner:
         temporary = self.state_path.with_suffix(".json.tmp")
         temporary.write_text(json.dumps(self.state, indent=2, sort_keys=True) + "\n")
         os.replace(temporary, self.state_path)
+        self._write_heartbeat()
+
+    def _write_heartbeat(self) -> None:
+        self.state["updated_at"] = _iso(self.clock())
+        self.state["last_heartbeat_at"] = self.state["updated_at"]
         heartbeat = {
             "status": self.state["status"],
             "updated_at": self.state["updated_at"],
@@ -545,22 +553,13 @@ class Runner:
             for provider, amount in reservations.items():
                 self.budget.reserve_amount(provider, amount)
 
-            completed = subprocess.run(
-                command,
-                cwd=str(cwd) if cwd else None,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                check=False,
-            )
-            if completed.returncode != 0:
+            returncode, stdout, stderr = self._run_worker_process(command, cwd, timeout)
+            if returncode != 0:
                 # The reservation intentionally remains spent: the worker may have made
                 # requests before failing, and under-counting is the unsafe direction.
-                raise RuntimeError(
-                    f"worker exited {completed.returncode}: {completed.stderr.strip()[:400]}"
-                )
+                raise RuntimeError(f"worker exited {returncode}: {stderr.strip()[:400]}")
 
-            actual = self._worker_attempts(completed.stdout)
+            actual = self._worker_attempts(stdout)
             if actual is not None:
                 for provider, reserved in reservations.items():
                     used = actual.get(provider, reserved)
@@ -576,10 +575,42 @@ class Runner:
                 "reserved_budget": reservations,
                 "actual_attempts": actual,
                 "residual_budget": self.budget.remaining(),
-                "stdout": completed.stdout.strip()[:4000],
+                "stdout": stdout.strip()[:4000],
             }
 
         return cycle
+
+    def _run_worker_process(
+        self,
+        command: Sequence[str],
+        cwd: Path | None,
+        timeout: float | None,
+    ) -> tuple[int, str, str]:
+        """Wait for a worker while refreshing the heartbeat.
+
+        ``subprocess.run`` offers no liveness hook, so a long capture looks like a dead
+        runner to monitoring. Polling ``communicate`` lets the process remain the source of
+        truth while the heartbeat advances independently.
+        """
+
+        process = subprocess.Popen(
+            list(command),
+            cwd=str(cwd) if cwd else None,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        started = time.monotonic()
+        while True:
+            try:
+                stdout, stderr = process.communicate(timeout=self.heartbeat_interval_seconds)
+                return int(process.returncode or 0), stdout, stderr
+            except subprocess.TimeoutExpired:
+                self._write_heartbeat()
+                if timeout is not None and time.monotonic() - started >= timeout:
+                    process.kill()
+                    stdout, stderr = process.communicate()
+                    raise subprocess.TimeoutExpired(command, timeout, output=stdout, stderr=stderr)
 
     # -- main loop -------------------------------------------------------------
 
