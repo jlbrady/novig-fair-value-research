@@ -177,3 +177,34 @@ evidence-based reduction of the 0.045 allowance stack, (b) changing the universe
 families with structurally wider dispersion (thin series, props, live), or (c) abandoning
 the taker framing for the passive/maker direction, where the fee basis differs. Option (c)
 is the only one that changes the fee arithmetic rather than the sampling regime.
+
+## Taker fee floor — option (a) is closed by arithmetic
+
+`research/taker_fee_bound.py` (`data/derived/taker_fee_bound.json`) tests the most
+charitable version of option (a) by deleting every allowance except the fee. Against the
+strongest dislocation the project has ever measured — the recovered alternate-line NFL
+move of 1.729 cents, NO side — the modeled taker fee alone at a 0.50 NO ask is 1.750
+cents: ratio **1.01**, net **−0.00021** with *zero* uncertainty, latency, adverse-selection,
+model-risk or threshold allowance. At a 0.51 NO ask the fee is 2.40× the raw edge. The best
+fresh-reference raw edges from the synchronized captures are worse still (fee/edge ratios
+5.6× for MLB and 8.6× for NFL).
+
+Consequence: no calibration effort can rescue the taker framing on this universe, because
+the fee alone exceeds the best measured dislocation. The remaining options are a different
+fee basis (passive/maker) or a market family whose dislocations are structurally larger
+than one Kalshi tick plus the taker fee.
+
+## Integration fixes in this pass
+
+- **Selector cannot silently substitute a hopeless market.** `rank_candidates` now takes a
+  selection freshness policy, and freshness-first runs stop with
+  `NO_CANDIDATE_INSIDE_SELECTION_POLICY` (after a bounded wait for a candidate to freshen)
+  instead of watching a stale market. Regression tests cover the policy filter and the
+  no-socket stop path.
+- **The `alternates=true` request flag is unnecessary.** Live checks returned byte-identical
+  realtime payloads with and without it (92,037 bytes, 386 alternate entries, 16 spread
+  events), so realtime already carries alternate lines and the normalizer change alone is
+  sufficient; a redundant transport change was reverted rather than left in the tree.
+- **Provider availability probe.** `research/provider_availability_probe.py` records when
+  events enter and leave the provider board; it exists because the near-kickoff window's
+  selection failure was initially misattributed to the event disappearing.

@@ -21,7 +21,7 @@ from time import monotonic
 
 import httpx
 
-from nfr.budget import RequestBudget
+from nfr.budget import BudgetExceeded, RequestBudget
 from nfr.config import Risk, Settings, Strategy
 from nfr.domain import Mapping, utc
 from nfr.fair_value import estimate
@@ -35,8 +35,14 @@ from nfr.sports import profile, verify_start
 from nfr.storage import Store, dumps
 
 
-def rank_candidates(candidates, quotes, now, max_markets):
-    """Order candidates by observed event-refresh evidence; missing pairs last."""
+def rank_candidates(candidates, quotes, now, max_markets, max_refresh_age=None):
+    """Order candidates by observed event-refresh evidence; missing pairs last.
+
+    A candidate is selected only when its exact source pair is present and its observed
+    refresh age is inside ``max_refresh_age`` (when supplied). Selection never widens the
+    scoring freshness gate; it prevents watching a market that cannot produce a valid
+    reference while a better candidate exists.
+    """
     ranked = []
     for mapping in candidates:
         pair = [
@@ -57,7 +63,26 @@ def rank_candidates(candidates, quotes, now, max_markets):
     ranked.sort(key=lambda e: (e["refresh_age_seconds"] is None, e["refresh_age_seconds"] or 0.0))
     for position, entry in enumerate(ranked):
         entry["rank"] = position
-        entry["selected"] = position < max_markets
+        if max_refresh_age is None:
+            # Positional mode keeps the historical behaviour: the first ranked candidates
+            # are validated, and missing pairs are rejected with their own reason.
+            entry["selected"] = position < max_markets
+            entry["selection_reason"] = (
+                "POSITIONAL_SELECTION" if entry["selected"] else "BELOW_POSITIONAL_CUT"
+            )
+        else:
+            inside_policy = (
+                entry["refresh_age_seconds"] is not None
+                and entry["refresh_age_seconds"] <= max_refresh_age
+            )
+            entry["selected"] = position < max_markets and inside_policy
+            entry["selection_reason"] = (
+                "INSIDE_SELECTION_POLICY"
+                if entry["selected"]
+                else "MISSING_SOURCE_PAIR"
+                if entry["refresh_age_seconds"] is None
+                else "OUTSIDE_SELECTION_POLICY"
+            )
     return ranked
 
 
@@ -83,6 +108,8 @@ async def record(
     prefer_fresh=False,
     rest_limit=24,
     owls_limit=24,
+    max_selection_refresh_age=120.0,
+    selection_wait_seconds=60.0,
 ):
     settings = Settings()
     store = Store(settings.data_dir)
@@ -113,6 +140,8 @@ async def record(
         "capture_seconds_target": capture_seconds,
         "poll_seconds_target": poll_seconds,
         "prefer_fresh": prefer_fresh,
+        "max_selection_refresh_age_seconds": max_selection_refresh_age,
+        "selection_wait_seconds": selection_wait_seconds,
         "observation_limit": 10000,
         "ws_connection_limit": 1,
         "mapping_rejections": rejected,
@@ -160,7 +189,32 @@ async def record(
                 if series_schedule.get("series_fee_change_arr") != []:
                     raise RuntimeError("series fee schedule requires review")
                 series_cache = {}
-                ranking = rank_candidates(mappings, quotes, datetime.now(UTC), max_markets)
+                ranking = rank_candidates(
+                    mappings,
+                    quotes,
+                    datetime.now(UTC),
+                    max_markets,
+                    max_selection_refresh_age if prefer_fresh else None,
+                )
+                # A temporarily absent or stale source must not be replaced by watching an
+                # economically hopeless market; wait briefly for a candidate to freshen.
+                wait_deadline = monotonic() + selection_wait_seconds
+                while (
+                    prefer_fresh
+                    and selection_wait_seconds > 0
+                    and not any(entry["selected"] for entry in ranking)
+                    and monotonic() < wait_deadline
+                ):
+                    await asyncio.sleep(min(poll_seconds, max(1.0, wait_deadline - monotonic())))
+                    try:
+                        for league in sorted(seen):
+                            await get_source(league)
+                    except BudgetExceeded:
+                        errors.append({"kind": "SELECTION_WAIT_BUDGET_EXHAUSTED"})
+                        break
+                    ranking = rank_candidates(
+                        mappings, quotes, datetime.now(UTC), max_markets, max_selection_refresh_age
+                    )
                 summary["candidate_ranking"] = [
                     {
                         "ticker": entry["mapping"].kalshi_market_ticker,
@@ -168,6 +222,7 @@ async def record(
                         "refresh_age_seconds": entry["refresh_age_seconds"],
                         "rank": entry["rank"],
                         "selected": entry["selected"],
+                        "selection_reason": entry["selection_reason"],
                     }
                     for entry in ranking
                 ]
@@ -175,7 +230,7 @@ async def record(
                     mapping = entry["mapping"]
                     ticker = mapping.kalshi_market_ticker
                     if not entry["selected"]:
-                        rejected.append({"ticker": ticker, "reason": "BELOW_FRESHNESS_RANK_CUT"})
+                        rejected.append({"ticker": ticker, "reason": entry["selection_reason"]})
                         continue
                     pair = entry["quotes"]
                     sides = {q.side for q in pair}
@@ -375,7 +430,12 @@ async def record(
                         score(datetime.now(UTC))
                         await asyncio.sleep(min(5, max(0, capture_seconds - (monotonic() - start))))
                 else:
-                    summary["stop_reason"] = "NO_REVALIDATED_EXACT_MAPPINGS"
+                    any_pair = any(entry["quotes"] for entry in ranking)
+                    summary["stop_reason"] = (
+                        "NO_CANDIDATE_INSIDE_SELECTION_POLICY"
+                        if any_pair
+                        else "NO_REVALIDATED_EXACT_MAPPINGS"
+                    )
         except (TimeoutError, RuntimeError, ValueError, KeyError, httpx.HTTPError):
             summary["stop_reason"] = "TIME_BUDGET_OR_VALIDATION_FAILURE"
             errors.append({"kind": "RUN_STOPPED_FAIL_CLOSED"})

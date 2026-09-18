@@ -1,5 +1,6 @@
 import json
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -85,6 +86,76 @@ def test_rank_candidates_prefers_recent_event_refresh():
     assert [entry["selected"] for entry in ranked] == [True, True, False]
     assert ranked[0]["refresh_age_seconds"] == 20
     assert ranked[2]["refresh_age_seconds"] is None
+
+
+def test_rank_candidates_applies_selection_policy_when_supplied():
+    fresh = candidate("KXTEST-26SEP17AAA", "MLB", "2026-09-18T01:00:00Z")
+    stale = candidate("KXTEST-26SEP17BBB", "MLB", "2026-09-18T02:00:00Z")
+    received = "2026-09-17T23:00:00Z"
+    quotes = {"MLB": [quote(fresh, 20, received), quote(stale, 4000, received)]}
+    ranked = rank_candidates([stale, fresh], quotes, utc(received), 2, max_refresh_age=120)
+    assert ranked[0]["selected"] is True
+    assert ranked[0]["selection_reason"] == "INSIDE_SELECTION_POLICY"
+    assert ranked[1]["selected"] is False
+    assert ranked[1]["selection_reason"] == "OUTSIDE_SELECTION_POLICY"
+
+
+@pytest.mark.asyncio
+async def test_stale_only_candidates_stop_without_opening_socket(tmp_path, monkeypatch):
+    """A stale or absent source must not be replaced by watching a hopeless market."""
+
+    class FixedTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 9, 17, 22, tzinfo=UTC)
+
+    monkeypatch.setattr(longer_window, "datetime", FixedTime)
+    settings = SimpleNamespace(
+        data_dir=tmp_path, owls_insight_api_key=SimpleNamespace(get_secret_value=lambda: "test")
+    )
+    monkeypatch.setattr(longer_window, "Settings", lambda: settings)
+    prior = json.loads((Path(__file__).parents[1] / "config/research_mappings.json").read_text())
+    nfl = Mapping.model_validate(
+        next(
+            item["mapping"]
+            for item in prior["mappings"]
+            if item["mapping"]["kalshi_series_ticker"] == "KXNFLSPREAD"
+        )
+    )
+
+    class StaleSource:
+        def __init__(self, *args):
+            pass
+
+        async def record_once(self):
+            return [
+                quote(nfl, 4000, "2026-09-17T21:59:00Z", side="HOME"),
+                quote(nfl, 4000, "2026-09-17T21:59:00Z", side="AWAY"),
+            ]
+
+    monkeypatch.setattr(longer_window, "OwlsInsight", StaleSource)
+
+    class FakeClient:
+        def __init__(self, http, *args):
+            self.http = http
+
+        async def get(self, route):
+            assert route == "/series/fee_changes"
+            for hook in self.http.event_hooks["request"]:
+                await hook(SimpleNamespace(method="GET"))
+            return {"series_fee_change_arr": []}
+
+        async def stream(self, *args, **kwargs):
+            pytest.fail("stale-only candidates must not open a socket")
+
+    monkeypatch.setattr(longer_window, "KalshiClient", FakeClient)
+    await longer_window.record(prefer_fresh=True, selection_wait_seconds=0.0)
+    summary = json.loads((tmp_path / "derived/latest_longer_window.json").read_text())
+    assert summary["stop_reason"] == "NO_CANDIDATE_INSIDE_SELECTION_POLICY"
+    assert summary["decision_observations"] == 0
+    assert all(not entry["selected"] for entry in summary["candidate_ranking"])
+    reasons = {entry["selection_reason"] for entry in summary["candidate_ranking"]}
+    assert "OUTSIDE_SELECTION_POLICY" in reasons
 
 
 def test_recorder_summary_shape_serializes_with_models_and_datetimes():
