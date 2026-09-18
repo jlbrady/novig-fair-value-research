@@ -586,10 +586,15 @@ or gate. Full prompt: `docs/NEXT_CYCLE_PROMPT.md` § "Cycle 13"; frozen interfac
    independent adversarial review for idempotency, observation overwrite, naive timestamps,
    float money, ORM leakage, secrets, write surfaces, CORS wildcard and misleading performance
    metrics.
-   **Partial:** the census handoff is wired (`research/board_census.py` records by default) and
-   `research/verify_store_api.py` passes 15/15 on a throwaway database
-   (`data/derived/store_api_verification.json`); the independent adversarial review of the
-   persistence/services/API trio is still outstanding.
+   **Mostly done:** the census handoff is wired (`research/board_census.py` records by
+   default); `research/verify_store_api.py` passes 15/15 on a throwaway database
+   (`data/derived/store_api_verification.json`); `tests/test_persistence.py` adds the 11
+   invariants the store shipped without; and a parent-performed adversarial pass found and
+   fixed two real defects (a naive `received_at` was silently replaced with "now"; a wildcard
+   CORS origin was accepted) - see
+   `docs/agent_research/red_team/2026-09-18_persistence_api_review.md`. **Still outstanding:**
+   a genuinely *independent* adversarial review (the two workers spawned for it produced
+   nothing and were interrupted), a parallel-writer test, and any PostgreSQL run.
 
 This cycle changes no formula, threshold, gate or allowance. The frontend repository is
 read-only. The EV contract described in the task brief is **not** present on this machine: what
