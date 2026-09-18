@@ -120,7 +120,7 @@ def select(rows, areas, statuses=None):
     return chosen
 
 
-def build_brief(rows, root=ROOT, task="(unspecified)", areas=()):
+def build_brief(rows, root=ROOT, task="(unspecified)", areas=(), write_scope=None):
     """Markdown brief: prior reports, their unresolved questions, and standing constraints."""
     chosen = list(rows)
     lines = [
@@ -164,13 +164,19 @@ def build_brief(rows, root=ROOT, task="(unspecified)", areas=()):
             lines += ["", "### Unresolved questions carried forward", *unresolved]
     lines += ["", "### Standing constraints that may not be weakened"]
     lines += [f"- {gate}" for gate in GATES]
+    edit_rule = (
+        f"- Write scope: you may create or edit only these paths: {write_scope}. Do not "
+        "commit and do not run git mutations; the parent commits."
+        if write_scope
+        else (
+            "- Read-only by default: do not edit existing files, do not commit, do not run "
+            "git mutations. Write only your own new report path if one is assigned."
+        )
+    )
     lines += [
         "",
         "### Worker rules",
-        (
-            "- Read-only by default: do not edit existing files, do not commit, do not run "
-            "git mutations. Write only your own new report path if one is assigned."
-        ),
+        edit_rule,
         "- Separate VERIFIED FACT, EMPIRICAL OBSERVATION, INFERENCE, HYPOTHESIS and UNKNOWN.",
         "- Stay inside the request/time budget in your task text; record requests used.",
         ("- Return a concise summary plus the durable report path; do not return a transcript."),
@@ -186,6 +192,7 @@ def build_task(
     report_path=None,
     budget=None,
     question=None,
+    write_scope=None,
 ):
     """Complete worker message: assignment, generated brief, report skeleton.
 
@@ -207,8 +214,13 @@ def build_task(
         "",
         (
             f"Required durable report: write exactly one new file at `{report_path}` and "
-            "nothing else. Do not edit any existing file, do not commit, do not run git "
-            "mutations."
+            + (
+                f"nothing else outside your declared write scope ({write_scope}). Do not "
+                "commit and do not run git mutations."
+                if write_scope
+                else "nothing else. Do not edit any existing file, do not commit, do not run "
+                "git mutations."
+            )
         ),
         f"Budget: {budget or 'no external requests; offline analysis only'}.",
         "",
@@ -221,7 +233,9 @@ def build_task(
         "Every finding must be labelled " + ", ".join(EVIDENCE_CLASSES) + ".",
         "",
     ]
-    lines.append(build_brief(rows, root=root, task=task, areas=areas).rstrip())
+    lines.append(
+        build_brief(rows, root=root, task=task, areas=areas, write_scope=write_scope).rstrip()
+    )
     lines += [
         "",
         "### Self-check before returning",
@@ -274,6 +288,14 @@ def main(argv=None):
     )
     parser.add_argument("--budget", default=None, help="request/time budget line (task mode)")
     parser.add_argument(
+        "--write-scope",
+        default=None,
+        help=(
+            "comma-separated paths an implementation worker may edit; omit for the default "
+            "read-only worker rule"
+        ),
+    )
+    parser.add_argument(
         "--check",
         default=None,
         metavar="FILE",
@@ -315,6 +337,7 @@ def main(argv=None):
             report_path=args.report_path,
             budget=args.budget,
             question=args.question,
+            write_scope=args.write_scope,
         )
         if args.out:
             archive = (
@@ -327,7 +350,10 @@ def main(argv=None):
             Path(args.out).write_text(text)
         print(text, end="")
         return 0
-    print(build_brief(rows, root=root, task=args.task, areas=args.area), end="")
+    print(
+        build_brief(rows, root=root, task=args.task, areas=args.area, write_scope=args.write_scope),
+        end="",
+    )
     return 0
 
 

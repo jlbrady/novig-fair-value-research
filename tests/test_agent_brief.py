@@ -171,3 +171,30 @@ def test_out_archives_the_task_and_names_the_authoritative_copy(tmp_path):
     assert f"Authoritative copy of this task: `{out}`" in text
     rows = select(parse_index(INDEX_TEXT), ["settlement"])
     assert verify_task_text(text, rows, root=tmp_path) == []
+
+
+def test_write_scope_replaces_the_read_only_rule_for_implementation_workers(tmp_path):
+    write(tmp_path, "settlement/a.md", REPORT)
+    write(tmp_path, "INDEX.md", INDEX_TEXT)
+    task = build_task(
+        parse_index(INDEX_TEXT),
+        root=tmp_path,
+        task="implement the slate runner",
+        areas=["settlement"],
+        write_scope="research/slate_runner.py, tests/test_slate_runner.py",
+    )
+    assert "Write scope: you may create or edit only these paths" in task
+    assert "research/slate_runner.py, tests/test_slate_runner.py" in task
+    assert "Read-only by default" not in task
+
+
+def test_default_worker_rule_stays_read_only():
+    from pathlib import Path
+
+    task = build_task(
+        parse_index(INDEX_TEXT),
+        root=Path("docs/agent_research"),
+        task="review only",
+        areas=["settlement"],
+    )
+    assert "Read-only by default" in task

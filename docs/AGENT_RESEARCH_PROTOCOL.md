@@ -79,6 +79,18 @@ authoritative brief. Paste the command's output verbatim as the worker's task me
 retype or paraphrase the report paths. Because the task is generated from
 `docs/agent_research/INDEX.md` and the reports it points at, it always carries:
 
+Implementation workers (a worker whose task is to write code) additionally need an explicit
+write scope, because the default worker rule is read-only:
+
+```bash
+... --write-scope "research/slate_runner.py, tests/test_slate_runner.py"
+```
+
+The generated task then permits edits only inside that list, still forbids commits and git
+mutations, and requires the worker's durable report as its only other output. The parent
+commits the result after review. Do not grant a write scope wider than the files the task
+actually needs.
+
 - the governing prompt path and the gate list the worker must not weaken;
 - the relevant prior report paths, each with its recorded question, result and reuse status;
 - the unresolved questions those reports left behind;

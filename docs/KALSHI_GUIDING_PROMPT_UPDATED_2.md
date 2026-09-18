@@ -14,6 +14,18 @@ Recorder status (2026-09-17 evening, LONGER_WINDOW_OBSERVATION_REPORT.md): the q
 
 Next bounded work cycle: keep observing matched pregame events with freshness-first selection and enforced budgets, now targeting source fair-value moves of at least one Kalshi tick so post-move Kalshi response and discrepancy persistence become measurable; extend the summary to report edge-bucket versus subsequent bid movement. In parallel, close the settlement/account-precision and provider-refresh-semantics gaps that still block unconditional scoring. Do not weaken the 120s reference or 60s book gates, do not convert sub-tick raw edges into candidates, and do not repeat completed discovery or paid reads.
 
+Unattended operation (2026-09-18, `docs/AUTONOMOUS_SLATE_OPERATION.md`): any scheduled or
+unattended run must follow that guidance — slate-following windows, tiered cadence keyed to
+time-to-start, a hard monthly request ceiling with per-window limits, WebSocket-first books
+with exchange-wide lifecycle frames filtered to selected markets, the escalation ladder, the
+settlement pass, the quiet-down rule after three unproductive windows, and the read-only
+dashboard contract (artifacts only, no network, no credentials or balances). The runner is a
+monitor and evidence accumulator, never a candidate factory: three independent measurements
+have rejected the taker framing on this universe (best raw edge +1.47 cents across 226 scored
+matched sides against a 5.5–6.5 cent requirement; a 1.729-cent recovered move below the
+1.750-cent taker fee alone; no forward information from the sharp reference). Flat 24/7
+polling is prohibited as it would exceed the provider allowance without adding evidence.
+
 ---
 
 Updated 2026-09-17 after migration and the first live integration audit.

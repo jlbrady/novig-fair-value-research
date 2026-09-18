@@ -120,3 +120,139 @@ product decision) or significant meaningful progress stops the run. Report Compl
 Findings, Current Hypotheses, Problems/Uncertainties, Decisions, Next Highest-Value Step,
 User Action Required and Cost/Resource Usage, then Why I Stopped, Autonomous Cycles
 Completed, Remaining Uncertainties and Recommended Resume Point.
+
+---
+
+# Cycle 12 prompt — unattended slate runner and review surface
+
+Subordinate to `docs/KALSHI_GUIDING_PROMPT_UPDATED_2.md`. Read
+`docs/AUTONOMOUS_SLATE_OPERATION.md` first: it is the operating guidance this cycle must
+implement, including the cadence tiers, budget arithmetic, escalation ladder, quiet-down
+rule and dashboard minimum. Read `docs/AGENT_RESEARCH_PROTOCOL.md` before spawning any
+worker.
+
+## Objective
+
+Turn the existing bounded recorder into an unattended, budget-guarded **slate runner** that
+watches the right markets at the right cadence, escalates only when evidence justifies it,
+runs the settlement pass, and publishes a read-only dashboard — then run one real slate
+window under it and report what the population shows.
+
+Non-negotiable framing: the runner is a monitor and evidence accumulator. The measured state
+is a best raw edge of +1.47 cents across 226 scored sides against a 5.5–6.5 cent requirement,
+and no forward information from the sharp reference. Nothing in this cycle may be described
+as producing opportunities.
+
+## Workstreams
+
+### W1 — Slate runner (primary)
+
+Deliverable: `research/slate_runner.py` plus tests.
+
+Required behaviour:
+
+1. Daily discovery pass: Kalshi events for the tracked series and one Owls board per league,
+   matched by deterministic aliases and exact start date/minute, then revalidated against
+   milestones, rules hash, terms provenance and the live fee regime.
+2. Tiered polling exactly as `docs/AUTONOMOUS_SLATE_OPERATION.md` §3, with the cadence table
+   recorded in each run artifact.
+3. One WebSocket subscription per window covering every selected ticker; sequence validation
+   per sid; re-snapshot after reconnect; exchange-wide lifecycle frames filtered to selected
+   markets before scoring.
+4. Trigger-based scoring plus a heartbeat snapshot; observation cap and heartbeat interval
+   configurable and recorded.
+5. Hard budget guard: monthly Owls ceiling, per-window request ceilings, wall-clock ceiling;
+   refuse to start rather than exceed; record ceilings and actuals.
+6. Escalation ladder §6 with a dry-run mode that logs what it would do without changing
+   cadence.
+7. Settlement pass per §7, writing `data/derived/matched_market_results.json` and invoking
+   `research/outcome_calibration.py`.
+8. Quiet-down rule §8, recorded in the artifact when triggered.
+9. Per-run artifact per §11 (git SHA, budgets, windows, selection reasons, frame counts,
+   replay mismatches, escalations).
+
+Acceptance criteria: deterministic given the same inputs; every existing gate untouched; no
+order-capable code path; tests cover budget refusal, cadence selection by time-to-start,
+lifecycle filtering, reconnect invalidation, escalation thresholds in dry-run, quiet-down
+trigger, and window-boundary recording; full suite and lint green.
+
+### W2 — Review surface (secondary, parallel)
+
+Deliverable: `research/dashboard.py` that regenerates a static page plus `latest.json` from
+persisted artifacts, and tests for its pure transforms.
+
+Acceptance criteria: reads only `data/derived/*` and `data/raw/*`; makes no network calls and
+imports no HTTP client; renders every panel in §9 with an explicit "no data yet" state;
+never renders credentials, tokens, balances or account identifiers; deterministic output for
+the same inputs; runs in under a second on current artifacts.
+
+### W3 — Independent operations review (verification)
+
+Deliverable: a durable report under `docs/agent_research/code_review/` in the protocol format.
+
+Mandate: adversarially review W1 for (a) any path that could exceed a stated budget or the
+12 requests/second aggregate ceiling, (b) any path that could score a stale-price or
+sub-tick edge, (c) reconnect/gap handling that could leave a book tradeable while
+unsynchronized, (d) duplicate or overlapping windows that double-count evidence, (e) any
+accidental order-capable surface, (f) time-source or timezone errors in the cadence and
+window logic. Report findings with file:line, severity, and a minimal resolving test.
+
+## Worker briefs
+
+Every worker task must be emitted through the brief generator so prior report paths are
+attached by construction, and the emitted text is what gets spawned:
+
+```bash
+.venv/bin/python research/agent_brief.py --emit task --area experiments \
+  --task "implement the unattended slate runner" \
+  --question "Implement research/slate_runner.py per docs/AUTONOMOUS_SLATE_OPERATION.md sections 2-8 and 11, with tests: tiered cadence, budget refusal, lifecycle filtering, reconnect invalidation, escalation dry-run, quiet-down, window recording." \
+  --budget "zero external requests in tests; one bounded live dry-run window afterwards" \
+  --write-scope "research/slate_runner.py, tests/test_slate_runner.py" \
+  --report-path docs/agent_research/experiments/2026-09-18_slate_runner.md
+
+.venv/bin/python research/agent_brief.py --emit task --area experiments \
+  --task "build the read-only review dashboard" \
+  --question "Implement research/dashboard.py per docs/AUTONOMOUS_SLATE_OPERATION.md section 9: static HTML plus latest.json from persisted artifacts only, all five panels, explicit no-data states, no network and no secrets, with tests for the pure transforms." \
+  --budget "zero external requests" \
+  --write-scope "research/dashboard.py, tests/test_dashboard.py" \
+  --report-path docs/agent_research/experiments/2026-09-18_dashboard.md
+
+.venv/bin/python research/agent_brief.py --emit task --area red_team \
+  --task "operational review of the slate runner" \
+  --question "Review research/slate_runner.py against docs/AUTONOMOUS_SLATE_OPERATION.md: budget and aggregate-rate overruns, stale or sub-tick scoring, unsynchronized book paths, duplicate windows, order-capable surfaces, and cadence timezone errors. Report file:line, severity and resolving tests." \
+  --budget "zero external requests" \
+  --report-path docs/agent_research/red_team/2026-09-18_slate_runner_review.md
+```
+
+## One live window
+
+After W1 passes review, run exactly one bounded slate window (default: the next MLB or EPL
+slate, ≤ 4 hours, ≤ 1,500 Owls requests, one WebSocket, dry-run escalation disabled) and
+publish the run artifact plus the dashboard. Report matched sides, scored sides, best raw
+edge per family, escalation events, budget actuals, and any data-quality incident.
+
+## Success, rejection and inconclusive criteria
+
+- **Success:** the runner completes a real slate window unattended within budget, artifacts
+  and dashboard reproduce deterministically, and every recorded decision replays
+  byte-for-byte.
+- **Rejection:** the runner cannot enforce a budget or a gate without manual intervention,
+  or the window cannot be completed read-only.
+- **Inconclusive:** no matched side appears in the window (record it and let the quiet-down
+  rule apply).
+- **Failure:** exceeding a ceiling, scoring a stale/sub-tick edge, opening a socket for an
+  unvalidated mapping, or adding any order-capable code.
+
+## Do not
+
+Repeat completed discovery, endpoint verification, fee derivation or captures; relax the
+120s/60s policies; shrink the allowance stack; convert fills into fill probabilities; treat
+escaped thresholds as candidates; add order, cancellation, subscription-change or paid-feed
+capability; deploy to the cloud; or run 24/7 flat cadence.
+
+## Stop conditions and reporting
+
+Same protocol as Cycle 11, plus the quiet-down rule as an explicit outcome: if three
+consecutive slate windows produce no side above 2 cents raw edge and no data-quality
+incident, record the quiet-down, drop to the >3 h tier, and report that as the cycle result
+rather than extending observation.
