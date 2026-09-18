@@ -25,8 +25,10 @@ them with the production proposal matcher and the production de-vig.
 `data/derived/board_census_rows.jsonl` (per contract side per poll), `data/derived/board_census.json`
 (summary), raw provider and venue payloads appended by the run
 (`data/raw/owls_insight.jsonl`, `data/raw/kalshi_rest.jsonl`), the verified fee-multiplier table
-(`data/derived/fee_multiplier_table.json`), and the recorded allowance stack
-(`data/derived/passive_fill_measurement.json`, 0.045).
+(`data/derived/fee_multiplier_table.json`), and the recorded allowances
+(`data/derived/passive_fill_measurement.json`: 0.040 of cost allowances - uncertainty floor
+0.02, latency 0.005, adverse selection 0.005, model risk 0.01 - plus the 0.005 required-net-edge
+threshold, so the headline requirement is 0.045).
 
 ## Findings
 
@@ -51,9 +53,10 @@ EMPIRICAL OBSERVATION (largest raw gap per scored contract side, by family):
 EMPIRICAL OBSERVATION: exactly one side's raw gap exceeded its own modeled fee -
 `KXNFLGAME-26SEP20MIASF-SF` away (Miami) at an ask of 0.11 against a de-vigged 0.12338, raw
 +0.01338 against a 0.0100 fee, with 156,252 contracts displayed at that ask. After the recorded
-0.045 allowance stack the net is **-0.03662**. No side anywhere in the census had a positive net
-edge; the best net over all 24 polls is that same -0.03662, and the best raw gap is 3.7x short of
-the fee-plus-allowance requirement at that price.
+0.040 cost allowances the net is **-0.03662** (-0.04162 including the required-edge threshold).
+No side anywhere in the census had a positive net edge; the best net over all 24 polls is that
+same -0.03662, and the best raw gap is 3.7x short of the fee-plus-allowance requirement at that
+price.
 
 VERIFIED FACT (independent recomputation): three rows, one from each family carrying the
 largest gaps, were recomputed by hand from the raw provider and venue payloads - the NFL
@@ -71,7 +74,7 @@ NO ask) and the fee arithmetic reproduced exactly in all three cases.
   listed date and must not be quoted.
 - A raw edge above the modeled fee is not a candidate: the only sides that cleared their fee did
   so at low prices where the quadratic fee is small, and every one of them was 3.7x or more
-  short once the 0.045 allowance stack was applied.
+  short once the 0.040 cost allowances were applied.
 - The provider's quiet markets dominate the matched population. Most matched sides could not be
   scored at all because their event-refresh clock was older than the 120s policy; the census
   records both the excluded and the scored rows so the policy's coverage is visible rather than
@@ -83,8 +86,8 @@ The venue side of the join is an unsequenced REST listing (top of book and sizes
 is a proposal rather than a reviewed approval, and settlement stays UNRESOLVED. The census is
 therefore diagnostic: it can find a market worth a strict capture and cannot approve one. Fees
 use the verified schedule formula with per-series multipliers from the schedule cross-check and
-a conservative default of 1 where a series is unlisted; the allowance stack is the recorded
-0.045, not a new estimate.
+a conservative default of 1 where a series is unlisted; the allowances are the recorded 0.040,
+not a new estimate.
 
 ## Unresolved Questions
 

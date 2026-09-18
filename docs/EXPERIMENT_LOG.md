@@ -236,7 +236,8 @@ venue listing reads (budget 300/300, zero errors), producing 5,872 contract-side
 `research/board_census.py` polls the whole board once per league (NFL, MLB, EPL, WTA, ATP), joins
 it to Kalshi's open listings for eight series through the production proposal matcher and the
 production de-vig, then records the executable ask, the fresh fair value, the modeled taker fee
-on the verified schedule formula and the recorded 0.045 allowance stack. Every row is labelled
+on the verified schedule formula and the recorded cost allowances (0.040; 0.045 including the
+required-net-edge threshold). Every row is labelled
 `DIAGNOSTIC_ONLY`: the venue side is an unsequenced REST listing, the mapping is a proposal
 rather than a review, and settlement is UNRESOLVED, so a row can trigger a strict capture and
 can never approve a market.
@@ -247,7 +248,7 @@ the policy. Best raw gap per scored side: WTA money +0.01473 (10 sides), NFL tot
 NFL money +0.01338 (14), NFL spread +0.01272 (88), MLB total +0.00744 (20), EPL total +0.00588
 (34), MLB money +0.00215 (6). Exactly one side's raw gap exceeded its own modeled fee
 (`KXNFLGAME-26SEP20MIASF-SF` away at a 0.11 ask, raw +0.01338 versus a 0.0100 fee) and after the
-allowance stack it nets -0.03662; no side anywhere had a positive net edge. Three rows - the
+0.040 cost allowances it nets -0.03662; no side anywhere had a positive net edge. Three rows - the
 largest in the NFL spread, NFL money and WTA money families - were recomputed by hand from the
 raw payloads and reproduced exactly, including the ask-side selection.
 
