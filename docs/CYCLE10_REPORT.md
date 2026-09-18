@@ -22,9 +22,12 @@ Maker arithmetic does not rescue the framing either: Kalshi's own API reference 
 the standard maker multiplier is **0.25** (0.5 for the combo variant) and the changelog
 records maker fees being enabled 2026-08-20, so maker fills are not free; even with a zero
 maker fee the 0.045 allowance stack exceeds the largest dislocation measured. Evidence:
-`docs/evidence/kalshi_maker_fees_evidence.md`, `data/derived/maker_break_even.json`
-(retrieved and hash-verified independently; the fee-schedule PDF itself is behind a bot
-checkpoint and remains unread).
+`docs/evidence/kalshi_maker_fees_evidence.md`, `data/derived/maker_arithmetic.json` and
+`data/derived/passive_fill_measurement.json`. The fee-schedule PDF was retrieved on a retry
+(sha256 `c326a69f596a11e8f8be2620402d39a8d4823920c21cc97c93a114d862699601`, effective
+2026-07-07) and documents the maker formula `round up(M x 0.0175 x C x P x (1-P))` with the
+maker multiplier defaulting to 0; an earlier 429 from the same URL was a transient bot
+checkpoint, not an unreadable source.
 
 ## Findings this cycle
 
@@ -52,6 +55,28 @@ the NO price flips between 0.50 and 0.51 with a median 0.4s between prints, whic
 0.50–0.51 through the window, so trade-based repricing metrics must use bands or midpoints,
 not consecutive prints.
 
+**Passive entry fills and still fails (Cycle 11 Q2-adjacent measurement).** Aggressor side is
+recorded on public prints, so the "a resting order never fills" objection is measurable. In
+the 20.6 pregame minutes after the recovered NFL move, 1,323 prints at NO 0.50 or better had
+the taker on the YES side - exactly the flow that fills a resting NO buy - for 323,404
+contracts, with zero aggressive NO buyers competing at or below that price. At a resting 0.50
+the trade nets +1.29 cents per contract at the conservative maker fee (+1.73 at zero fee), so
+the fee is not the obstacle; the 0.045 allowance stack leaves -3.21 to -2.77 cents and would
+have to fall 61.6% (zero-fee bound) to 71.3% (series-multiplier bound) to break even. Artifact:
+`data/derived/passive_fill_measurement.json`. The fill side is measured; the dislocation is
+carried forward from one alternate-line observation and is not.
+
+**No other scanned family has a structural advantage (Cycle 11 Q1).** `research/family_screen.py`
+scanned 5,000 open markets closing within seven days across 49 series (five bounded public
+GETs, raw persisted before parsing). Buying at the ask requires the venue mid to sit
+`R + spread/2` below the sharp fair, so a wide venue spread raises the bar rather than lowering
+it. Twenty-four series cannot qualify on structure at all; the 25 with spreads at or above the
+requirement are the illiquid ones - NFL receiving/rushing yards at a 13-cent median spread,
+second-half spreads at 15 cents, minor cup games at 94 cents - needing 8 to 52 cents of mid
+staleness, and none has a matched sharp source. The tightest mainline families need about
+5.4-5.9 cents, and the only family ever matched and scored measured a largest sharp move of
+1.73 cents over ~43 observed market-hours. Artifact: `data/derived/family_screen.json`.
+
 ## Running capture
 
 A 55-minute synchronized capture on `KXMLBGAME-26SEP172138MINLAA-LAA` (MLB moneyline,
@@ -66,8 +91,12 @@ once it completes.
 
 1. Outcome-based calibration: the 0.045 allowance stack is assumption, not measurement.
    Settled contracts are needed (matched games settle hours after capture).
-2. Whether another market family (props, thin series, live) carries structurally larger
-   dislocations than liquid mainlines.
+2. Whether another market family carries structurally larger dislocations than liquid
+   mainlines. Partly answered by the Cycle 11 Q1 screen: props and thin series are
+   structurally *harder* (their wide spreads raise the required mid staleness) and have no
+   matched sharp source, so the open question is now narrower - whether any wide family can
+   first be matched to a sharp provider at all. Live markets remain untested and out of the
+   current pregame scope.
 3. Settlement and account precision for unconditional scoring.
 
 ## Red-team notes
@@ -79,3 +108,39 @@ contract over about 40 minutes. The allowance stack has never been calibrated, s
 "closed" conclusion is conditional on those conservative values: a zero-fee, zero-allowance
 world would need a dislocation above ~0.9 cents (MLB) or ~1.75 cents (NFL), and the largest
 measured is 1.73 cents with no allowance reduction evidence.
+
+### Appendix — falsification attempt on `research/trade_dislocation.py` (2026-09-18)
+
+The red-team note above states that the as-of reference must be inside the freshness policy.
+Inspection of the committed tool shows that is not implemented, and the counterexample
+reverses the sign of the most informative measurement in the sample.
+
+**What the code does.** `asof_fair` accepts the latest row for the ticker/side whose
+`fair_value.valid` is true and whose `research_reasons` do not contain `STALE*`. It computes
+`reference_age_seconds = print_time − reference_receipt_time` and reports it, but never
+compares it against the 120s policy, and the artifact labels the count
+`prints_with_fresh_reference`.
+
+**Counterexample.** The `KXNFLSPREAD-26SEP17DETBUF-BUF6` rows in
+`data/derived/longer_window_opportunities.jsonl` end at 23:21:00Z with fair probability
+0.500000 — fresh at receipt, 57 minutes old at the 00:18Z prints the tool scores. The sharp
+book moved at 23:54:25Z to BUF 0.482708 / NO 0.517292 (recovered alternate line,
+`data/derived/alt_line_coverage.json`), and that observation is absent from the row stream the
+tool reads. Consequently:
+
+| Print at 00:18Z | Tool's fair (stale) | Tool's edge | Fresh fair | True edge |
+| --- | ---: | ---: | ---: | ---: |
+| YES at 0.49 | 0.500000 | **+0.0100** | 0.482708 | **−0.0073** |
+| NO at 0.50 | 0.500000 | ≈0 | 0.517292 | +0.0073 |
+| NO at 0.51 | 0.500000 | −0.0100 | 0.517292 | +0.0073 |
+
+The reported "largest positive edge" is therefore an artifact of a stale reference, and the
+reported "no NO side cleared the fee" is an artifact of the same error in the opposite
+direction.
+
+**Resolving experiment (not yet run).** Gate the as-of reference on age ≤ 120s, or state
+plainly that the analysis is age-agnostic and rename the field; feed the recovered
+alternate-line observations into the reference stream so post-move prints are scored against
+the post-move fair value; then re-run before any family-screen decision uses the artifact.
+Until then, no conclusion about "no positive-edge prints" rests on
+`data/derived/trade_dislocation.json`.
