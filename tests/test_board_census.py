@@ -1,0 +1,193 @@
+"""Board census: executable ask selection, diagnostic rows, distribution summary. Offline."""
+
+import json
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+
+from nfr.config import Risk, Strategy
+from nfr.domain import Event, Market, Quote
+from research.board_census import (
+    DECISION,
+    dislocation_rows,
+    executable_ask,
+    load_multipliers,
+    summarize,
+)
+
+MARKET = {
+    "ticker": "KXNFLSPREAD-26SEP20BUF-3",
+    "yes_ask_dollars": "0.5300",
+    "no_ask_dollars": "0.4800",
+    "yes_ask_size_fp": "120.00",
+    "yes_bid_size_fp": "75.00",
+}
+
+
+def test_executable_ask_uses_the_recorded_side_and_its_size():
+    assert executable_ask(MARKET, "HOME", "HOME") == (Decimal("0.53"), Decimal("120.00"))
+    assert executable_ask(MARKET, "AWAY", "HOME") == (Decimal("0.48"), Decimal("75.00"))
+
+
+def test_executable_ask_refuses_a_missing_or_valueless_quote():
+    assert executable_ask({"no_ask_dollars": "0.0000"}, "AWAY", "HOME") is None
+    assert executable_ask({"yes_ask_dollars": "1.0000"}, "HOME", "HOME") is None
+    assert executable_ask({}, "HOME", "HOME") is None
+
+
+def test_multipliers_come_from_the_verified_cross_check(tmp_path):
+    path = tmp_path / "table.json"
+    path.write_text(
+        json.dumps({"cross_check": {"KXMLBGAME": {"api_taker_multiplier": 0.5}, "KXSKIP": {}}})
+    )
+    assert load_multipliers(path) == {"KXMLBGAME": Decimal("0.5")}
+    assert load_multipliers(tmp_path / "missing.json") == {}
+
+
+def quote(market, side, american, now):
+    decimal = (
+        Decimal(1) + Decimal(100) / Decimal(american)
+        if american > 0
+        else Decimal(1) - Decimal(100) / Decimal(american)
+    )
+    return Quote(
+        market=market,
+        source="pinnacle",
+        provider_event_id="ev-1",
+        side=side,
+        odds_decimal=decimal,
+        source_timestamp=now,
+        received_timestamp=now,
+        processed_timestamp=now,
+        raw_payload_id="raw-1",
+        provider_metadata={"freshness": {"stale": False}},
+    )
+
+
+def test_rows_carry_ask_fair_fee_allowance_and_stay_diagnostic():
+    now = datetime.now(UTC)
+    event = Event(
+        league="NFL",
+        scheduled_start=now + timedelta(hours=2),
+        home_team="Buffalo Bills",
+        away_team="Detroit Lions",
+    )
+    market = Market(event=event, market_type="SPREAD", strike=Decimal(-3))
+    pairs = {
+        market.key: [
+            quote(market, "HOME", -120, now),
+            quote(market, "AWAY", 110, now),
+        ]
+    }
+    kalshi = [
+        {
+            "ticker": "KXNFLSPREAD-26SEP20BUFDET-BUF3",
+            "event_ticker": "KXNFLSPREAD-26SEP20BUFDET",
+            "yes_sub_title": "Buffalo wins by over 3 points",
+            "floor_strike": "3",
+            "strike_type": "greater",
+            "rules_primary": "If Buffalo wins the Detroit vs Buffalo professional football game",
+            **MARKET,
+        },
+        {
+            "ticker": "KXNFLSPREAD-26SEP20BUFDET-DET3",
+            "event_ticker": "KXNFLSPREAD-26SEP20BUFDET",
+            "yes_sub_title": "Detroit wins by over 3 points",
+            "floor_strike": "3",
+            "strike_type": "greater",
+            "rules_primary": "If Detroit wins the Buffalo vs Detroit professional football game",
+        },
+    ]
+    risk = Risk(reference_max_age_seconds=120)
+    rows = dislocation_rows(pairs, kalshi, now, risk, Strategy(), {"KXNFLSPREAD": Decimal(1)})
+
+    assert len(rows) == 2
+    for row in rows:
+        assert row["decision"] == DECISION
+        assert row["fair_valid"] is True
+        assert Decimal(row["ask"]) in {Decimal("0.53"), Decimal("0.48")}
+        assert row["fee_per_contract"] is not None
+        assert row["net_edge"] == str(
+            Decimal(row["raw_edge"]) - Decimal(row["fee_per_contract"]) - Decimal(row["allowance"])
+        )
+    assert {row["side"] for row in rows} == {"HOME", "AWAY"}
+
+
+def test_scoring_instant_must_follow_receipt_or_the_board_reads_as_stale():
+    """Regression: scoring with the poll-start time marks every fresh quote as future data."""
+    now = datetime.now(UTC)
+    event = Event(
+        league="NFL",
+        scheduled_start=now + timedelta(hours=2),
+        home_team="Buffalo Bills",
+        away_team="Detroit Lions",
+    )
+    market = Market(event=event, market_type="SPREAD", strike=Decimal("-3"))
+    pairs = {market.key: [quote(market, "HOME", -120, now), quote(market, "AWAY", 110, now)]}
+    kalshi = [
+        {
+            "ticker": "KXNFLSPREAD-26SEP20BUFDET-BUF3",
+            "event_ticker": "KXNFLSPREAD-26SEP20BUFDET",
+            "yes_sub_title": "Buffalo wins by over 3 points",
+            "floor_strike": "3",
+            "strike_type": "greater",
+            "rules_primary": "If Buffalo wins the Detroit vs Buffalo professional football game",
+            **MARKET,
+        }
+    ]
+    risk = Risk(reference_max_age_seconds=120)
+    scored_late = dislocation_rows(pairs, kalshi, now + timedelta(seconds=5), risk, Strategy(), {})
+    scored_early = dislocation_rows(pairs, kalshi, now - timedelta(seconds=5), risk, Strategy(), {})
+
+    assert all(row["fair_valid"] for row in scored_late)
+    assert not any(row["fair_valid"] for row in scored_early)
+    assert {row["fair_reason"] for row in scored_early} == {"stale/future external data"}
+
+
+def test_summary_counts_only_valid_references_and_keeps_invalid_reasons():
+    rows = [
+        {
+            "league": "NFL",
+            "market_type": "SPREAD",
+            "raw_edge": "0.02",
+            "net_edge": "-0.03",
+            "fee_per_contract": "0.0175",
+            "fair_valid": True,
+            "fair_reason": "fresh two-sided source",
+        },
+        {
+            "league": "NFL",
+            "market_type": "SPREAD",
+            "raw_edge": "0.06",
+            "net_edge": "0.01",
+            "fee_per_contract": "0.0175",
+            "fair_valid": True,
+            "fair_reason": "fresh two-sided source",
+        },
+        {
+            "league": "NFL",
+            "market_type": "SPREAD",
+            "raw_edge": "0.5",
+            "net_edge": "0.45",
+            "fee_per_contract": "0.0175",
+            "fair_valid": False,
+            "fair_reason": "provider freshness exceeds limit",
+        },
+        {
+            "league": "MLB",
+            "market_type": "MONEY",
+            "raw_edge": None,
+            "net_edge": None,
+            "fee_per_contract": None,
+            "fair_valid": True,
+            "fair_reason": "fresh two-sided source",
+        },
+    ]
+    summary = summarize(rows)
+    assert summary["overall"]["observations"] == 4
+    assert summary["overall"]["with_ask"] == 3
+    assert summary["overall"]["valid_references"] == 2
+    assert summary["overall"]["max_raw_edge"] == "0.06"
+    assert summary["overall"]["raw_edge_above_fee"] == 2
+    assert summary["overall"]["net_positive"] == 1
+    assert summary["overall"]["invalid_reasons"] == ["provider freshness exceeds limit"]
+    assert summary["by_family"]["MLB:MONEY"]["valid_references"] == 0
