@@ -119,3 +119,14 @@
   the binary formula, team-sport bounds stay small-sample rather than zero, and settlement
   dispositions remain UNRESOLVED with no market approved. Evidence:
   `docs/evidence/kalshi_vs_pinnacle_settlement.md`.
+
+- 2026-09-18 (discovery matching, correctness): a discovery proposal must be temporally
+  consistent as well as semantically exact. `proposals()` was matching the same teams on
+  different dates because it never compared the provider's scheduled start with the venue's
+  occurrence time, and that produced a 3.7-cent "edge" out of two unrelated games - the largest
+  apparent dislocation the project had ever recorded. Venue `occurrence_datetime` is the
+  expected end of an event, not its start, so the rule is a bounded window (six hours, covering
+  every observed start-to-occurrence offset) and an undated market fails closed. Review,
+  approval, freshness, sequencing and settlement gates are unchanged; the correction makes
+  discovery more conservative, and every board-census artifact written before commit `380e439`
+  is invalid for families with more than one listed date.

@@ -181,6 +181,38 @@ series are unbalanced, and a venue/provider disagreement on the same game is sti
 from Kalshi data alone, so this bounds the venue's payout behaviour rather than closing the
 provider-comparison gap. Artifact: `data/derived/settlement_history.json`.
 
+## E017 — Cycle 12a: a 55-minute MLB moneyline window, and a cross-date defect in discovery proposals
+
+Hypothesis: the near-kickoff MLB moneyline (taker multiplier 0.5, so the fee hurdle is halved)
+is a better taker venue than NFL spreads, and a longer policy-correct capture will show
+whether the sharp price moves while the reference is inside the 120s window.
+
+Dataset: `KXMLBGAME-26SEP172138MINLAA-LAA`, 2026-09-18T00:32:37Z-01:27:37Z (3300s, 30s
+polling, one WebSocket, <=130 Owls and <=30 Kalshi REST attempts), selected by the corrected
+policy (exact pair present, inside the three-hour pregame window). 5,288 decision rows, zero
+errors, `data/derived/latest_longer_window.json`.
+
+Results: 464 valid reference marks and 880 fresh-reference rows; the provider price changed
+three times but **no in-policy reference movement** (max_abs_reference_movement 0), because
+every change landed while the event-refresh clock was beyond the 120s policy. The Kalshi book
+moved 419 times across 3,551 valid bid marks. Largest raw conditional edge +0.00293, largest
+conditional net edge -0.0471, zero candidate episodes. Interpretation: on this contract the
+venue is not slow relative to the sharp price; the sharp price simply did not move while its
+reference was fresh enough to score. Red team: one contract, one hour, and a fresh-reference
+mark is not an executable fill; the three out-of-policy source changes are recorded but cannot
+be scored.
+
+Found while validating the board census (see E018): the discovery matcher compared aliases,
+participant sets, strikes and rule text but **never the date**, so the provider event for the
+2026-09-18T01:38Z Minnesota-Los Angeles game was matched to the 2026-09-20 Kalshi market for
+the same teams. That false pair produced a 3.7-cent raw edge, the largest the project had ever
+recorded, and it was an artifact of two unrelated games. Venue `occurrence_datetime` is the
+expected *end* of an event (03:15Z for a 00:15Z kickoff, 04:38Z for a 01:38Z first pitch), so
+`proposals()` now drops any candidate whose occurrence time is missing or more than six hours
+from the provider's scheduled start, and fails closed on an undated market. Board-census
+artifacts written before commit `380e439` are invalid for any family with more than one listed
+date and must not be quoted. 215 tests pass; lint and format clean.
+
 ## E013 — Cycle 10 (recorded after the Cycle 11 entry): fee regime, primary-source fee verification, and the two escapes
 
 Hypothesis: one of Cycle 10's two escapes from the taker rejection survives - outcome data can shrink the 0.045 allowance stack, or passive/maker entry changes the fee basis enough to make the measured dislocation viable. Dataset: public Kalshi series/event/fee-change reads for six matched events; the official fee schedule PDF; saved captures and 4,000 public prints. Method: `research/event_fee_regimes.py` (16 requests), `research/outcome_calibration.py` (6 requests, saved-capture join), `research/passive_fill_measurement.py` (zero requests), plus a retrying fetch of the fee schedule. Findings: (1) the MLB discount multiplier ends at scheduled start - two matched events carry `fee_multiplier_override: 1` with `last_updated_ts` equal to kickoff, and a third has a scheduled change at its 01:38Z kickoff, so the recorded 0.5 pregame multiplier is only valid before the boundary; `src/nfr/fees.py` now resolves and re-resolves the regime on every scoring pass. (2) The fee schedule PDF is retrievable (retained, sha256 `c326a69f596a11e8f8be2620402d39a8d4823920c21cc97c93a114d862699601`, effective 2026-07-07) and states the maker formula `round up(M x 0.0175 x C x P x (1-P))` with maker `M` defaulting to 0; the modeled taker fee reproduces all 21 published rows at 1 and 100 contracts (42 checks, 0 mismatches). (3) Outcome calibration is reproducible but unusable here: 0 matched contracts settled, and 475 settled contract sides would be needed to detect a 0.045 error at 95% (2,401 for 0.02, 9,604 for 0.01). (4) Passive entry clears the fee and fills (1,323 taker-YES fills for 323,404 contracts in the 20.6 pregame minutes at a resting 0.50 NO bid, with zero below-0.50 taker-NO buys) and still fails: +0.0129 net before allowances, -0.0321 after, 2.86x short of the required raw edge, with a 71.3% allowance reduction needed (61.6% even with no maker fee). Red team: one alternate-line observation with a market-level clock and a carried book bounds the best case; the fill window is one live-traded event and does not price selection cost; the power model is optimistic about independence; maker multipliers on 0.5-multiplier series are reported under both readings. 164 tests pass. Detail: docs/CYCLE10_REPORT.md.
