@@ -225,9 +225,7 @@ def summarize(rows):
             "distinct_contract_sides": len(
                 {(row["kalshi_ticker"], row["side"]) for row in selected}
             ),
-            "valid_contract_sides": len(
-                {(row["kalshi_ticker"], row["side"]) for row in valid}
-            ),
+            "valid_contract_sides": len({(row["kalshi_ticker"], row["side"]) for row in valid}),
             "with_ask": len(with_ask),
             "valid_references": len(valid),
             "max_raw_edge": str(max(raw)) if raw else None,
