@@ -47,3 +47,45 @@ Hypothesis: with fresh references, Kalshi mainlines might show executable disloc
 ## E010 — Near-kickoff window, alternate-line coverage, and post-move response
 
 Hypothesis: a bounded window across an NFL kickoff would finally sample a sharp source move of at least one Kalshi tick and make Kalshi's response measurable. Dataset: 20-minute window 2026-09-17T23:54:25-2026-09-18T00:14:25Z (30 Owls, 5 Kalshi REST, 590 rows, 1 snapshot + 58 deltas, 7,675 exchange-wide lifecycle frames, 0 book errors, 0 replay mismatches); every saved Owls payload replayed with zero requests; 4,000 public Kalshi prints. Method: freshness-first selection with `--prefer-fresh --max-markets=1`; production normalizer replayed over saved payloads (`research/alt_line_coverage.py`); public `GET /markets/trades` for the matched ticker (`research/post_move_response.py`). Findings: (1) selection watched a 2-day-out EPL total with an 8,764s refresh age and produced **0 valid reference marks of 588 rows**, because the NFL candidate's exact source pair was reported absent - a selection defect, not provider staleness. (2) That absence was our own parsing gap: at 23:54:25 Pinnacle's main DET@BUF spread was BUF -5 / DET +5 (-104/-106) and the -5.5 strike existed only in `alternateLines` (BUF -5.5 +102, DET +5.5 -113, de-vig 0.4827), with the event only 30.6s old by its refresh clock. Coverage replay: 32 NFL-strike snapshots, 31 via main line, **1 alternate-only**; 39 EPL snapshots, all main, 0 moves. (3) The alternate-only snapshot carried the project's **first measured >=1-tick source move: -0.01729** (BUF 0.5000 -> 0.4827, NO 0.5000 -> 0.5173) between 23:20:03 and 23:54:25, so the earlier claim that no >=1-tick move had ever been observed is falsified and was instrumentation-caused. (4) Kalshi printed NO at 0.5000-0.5100 in every one-minute bucket 23:41-00:17 and did not follow; with the last synchronized book (NO ask 0.51) the raw edge is +0.0073 to +0.0173 against the 0.065 required NFL raw edge (3.8x-8.9x short) with conditional net edge about -0.055. Red team: prints are not book state and the 0.51 ask is carried from 23:20:59; one observed move is one sample; alternate lines carry only the market-level clock, so per-line staleness is unmeasured; posted ladder depth remains unreconciled with realised prints. 130 tests pass. Detail: docs/CYCLE9_FEASIBILITY_REPORT.md.
+
+## E011 — Cycle 10: outcome power, maker fee basis, and measured passive fills
+
+Hypothesis: one of the two escapes from the Cycle 9 rejection — outcome calibration of the
+0.045 allowance stack, or passive/maker entry changing the fee arithmetic — can restore a
+viable framing on this universe. Dataset: all saved captures, prints and derived artifacts;
+six unauthenticated public `GET /markets/{ticker}` reads; the retained primary fee schedule
+(`data/reference/kalshi_fee_schedule.pdf`, effective 2026-07-07, sha256
+c326a69f596a11e8f8be2620402d39a8d4823920c21cc97c93a114d862699601) and the public
+`GET /series/{ticker}` metadata. Zero paid usage.
+
+Method: `research/outcome_calibration.py` joins the last valid pregame fair probability per
+matched contract side to authoritative settlement state; `research/maker_arithmetic.py` and
+`research/passive_fill_measurement.py` bound the maker fee and compute the required raw edge
+under maker multipliers 0, 0.5 and the series value; the passive fill question is answered
+from public prints by taker side rather than a model.
+
+Results: (1) No mapped contract has settled. Twelve contract sides carry a valid pregame
+reference; detecting a systematic error of 0.02 needs about 2,401 settled sides, 0.01 about
+9,604 and 0.005 about 38,416, so outcome calibration cannot revise the allowance stack on any
+practical horizon. (2) The scoreable fee schedule documents
+`fees = round up(M x 0.0175 x C x P x (1-P))` for makers with `M` defaulting to 0, i.e. a
+quarter of the taker fee at equal multiplier; maker fees were enabled 2026-08-20 and all
+mapped sports series report `quadratic_with_maker_fees`. (3) For the recovered 1.729-cent NFL
+dislocation, passive NO at 0.50 nets +1.29 cents per contract at the conservative maker fee
+and +1.73 at zero fee — the fee is not the obstacle — but the 0.045 allowance stack leaves
+-3.21 to -2.77 cents and would have to fall 61.6% (zero-fee bound) to 71.3%
+(series-multiplier bound) to break even. (4) The fill objection is refuted for this case:
+1,323 pregame prints (323,404 contracts) at NO 0.50 or better had the taker on the YES side,
+which is exactly what fills a resting NO buy, and zero prints had an aggressive NO buyer at
+that price. (5) `research/refresh_price_coupling.py` shows price changes and provider refresh
+advances are coupled (0 of 6,237 consecutive poll pairs had a price change with a frozen
+refresh clock), so selection now watches near-term markets while scoring freshness stays at
+120s. 164 tests pass. Red team: the dislocation rests on one alternate-line observation
+carried forward across the fill window; per-series maker multipliers could not be read from
+the fee schedule's two-column table so the fee is bounded, not known; settlement,
+account precision and `refreshedAt` semantics remain unresolved. Interpretation and the
+next-phase requirement: docs/CYCLE10_REPORT.md.
+
+## E012 — Cycle 10: fee regime, primary-source fee verification, and the two escapes
+
+Hypothesis: one of Cycle 10's two escapes from the taker rejection survives - outcome data can shrink the 0.045 allowance stack, or passive/maker entry changes the fee basis enough to make the measured dislocation viable. Dataset: public Kalshi series/event/fee-change reads for six matched events; the official fee schedule PDF; saved captures and 4,000 public prints. Method: `research/event_fee_regimes.py` (16 requests), `research/outcome_calibration.py` (6 requests, saved-capture join), `research/passive_fill_measurement.py` (zero requests), plus a retrying fetch of the fee schedule. Findings: (1) the MLB discount multiplier ends at scheduled start - two matched events carry `fee_multiplier_override: 1` with `last_updated_ts` equal to kickoff, and a third has a scheduled change at its 01:38Z kickoff, so the recorded 0.5 pregame multiplier is only valid before the boundary; `src/nfr/fees.py` now resolves and re-resolves the regime on every scoring pass. (2) The fee schedule PDF is retrievable (retained, sha256 `c326a69f596a11e8f8be2620402d39a8d4823920c21cc97c93a114d862699601`, effective 2026-07-07) and states the maker formula `round up(M x 0.0175 x C x P x (1-P))` with maker `M` defaulting to 0; the modeled taker fee reproduces all 21 published rows at 1 and 100 contracts (42 checks, 0 mismatches). (3) Outcome calibration is reproducible but unusable here: 0 matched contracts settled, and 475 settled contract sides would be needed to detect a 0.045 error at 95% (2,401 for 0.02, 9,604 for 0.01). (4) Passive entry clears the fee and fills (1,323 taker-YES fills for 323,404 contracts in the 20.6 pregame minutes at a resting 0.50 NO bid, with zero below-0.50 taker-NO buys) and still fails: +0.0129 net before allowances, -0.0321 after, 2.86x short of the required raw edge, with a 71.3% allowance reduction needed (61.6% even with no maker fee). Red team: one alternate-line observation with a market-level clock and a carried book bounds the best case; the fill window is one live-traded event and does not price selection cost; the power model is optimistic about independence; maker multipliers on 0.5-multiplier series are reported under both readings. 164 tests pass. Detail: docs/CYCLE10_REPORT.md.
