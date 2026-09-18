@@ -12,6 +12,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from nfr.api.monitoring import MonitoringDTO, monitoring_state
 from nfr.api.schemas import (
     EventSummary,
     HealthDTO,
@@ -449,3 +450,14 @@ def performance_series(
             session=session,
         )
     ]
+
+
+@router.get("/monitoring", response_model=MonitoringDTO)
+def get_monitoring() -> MonitoringDTO:
+    """Health and budget of the continuous runner plus the prospective paper record.
+
+    Read-only and side-effect free: it never creates runner state, so polling it cannot
+    disturb a cycle in flight.
+    """
+
+    return monitoring_state()

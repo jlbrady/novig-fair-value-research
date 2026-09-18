@@ -141,7 +141,9 @@ def synthetic_row(
         "raw_edge": raw_edge,
         "net_edge": str(Decimal(raw_edge) - Decimal("0.0100") - Decimal("0.02")),
         "decision": "DIAGNOSTIC_ONLY",
-        "research_decision": "SYNTHETIC",
+        # Synthetic provenance belongs in data_environment; research_decision remains the
+        # same backend enum a real synthetic-scored row would carry.
+        "research_decision": "NO_RESEARCH_CANDIDATE",
         "ask_size_contracts": "100",
         "latest_quote_received_at": f"2026-09-18T0{index}:00:00+00:00",
         "scored_after_receipt": True,

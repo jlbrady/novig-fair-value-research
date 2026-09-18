@@ -40,16 +40,25 @@ def response_set() -> dict[str, object]:
         opportunities = client.get(
             "/api/v1/opportunities", params={"environment": "all", "limit": 50}
         ).json()
-        multi = next(
+        detail_target = next(
             item
             for item in opportunities["items"]
             if item["best_probability_edge"] is not None and item["status"] == "active"
         )
         detail = client.get(
-            f"/api/v1/opportunities/{multi['opportunity_id']}",
+            f"/api/v1/opportunities/{detail_target['opportunity_id']}",
             params={"observation_limit": 50},
         ).json()
-        market_id = multi["market"]["market_id"]
+        observation_target = next(
+            item
+            for item in opportunities["items"]
+            if item["status"] == "active" and item["observation_count"] > 1
+        )
+        opportunity_observations = client.get(
+            f"/api/v1/opportunities/{observation_target['opportunity_id']}/observations",
+            params={"limit": 50},
+        ).json()
+        market_id = detail_target["market"]["market_id"]
         observations = client.get(
             f"/api/v1/markets/{market_id}/observations", params={"limit": 50}
         ).json()
@@ -61,6 +70,7 @@ def response_set() -> dict[str, object]:
             "health.json": health,
             "opportunities.json": opportunities,
             "opportunity_detail.json": detail,
+            "opportunity_observations.json": opportunity_observations,
             "market_observations.json": observations,
             "trades.json": trades,
             "trade_detail.json": client.get(

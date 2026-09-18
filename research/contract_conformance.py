@@ -65,6 +65,11 @@ INTERFACE_TO_SCHEMA: dict[str, str] = {
     "PerformanceSummaryDto": "PerformanceSummaryDTO",
     "PerformancePointDto": "PerformancePointDTO",
     "HealthDto": "HealthDTO",
+    # Operational monitoring surface (additive to v1): runner health, budget and paper record.
+    "MonitoringDto": "MonitoringDTO",
+    "RunnerHealthDto": "RunnerHealth",
+    "ProspectiveSummaryDto": "ProspectiveSummary",
+    "BudgetStatusDto": "BudgetStatus",
 }
 
 # The generic list envelope is satisfied by every page schema (same four fields).
@@ -80,6 +85,8 @@ NON_CONTRACT_INTERFACES = {
     "PerformanceView": "frontend view model, rendered by components",
     "HealthView": "frontend view model, rendered by components",
     "OpportunityFilters": "frontend-only filter state",
+    "MonitoringView": "frontend view model, rendered by components",
+    "BudgetRowView": "frontend view model, rendered by components",
 }
 
 # Local type aliases (string unions etc.) that may appear as field types.

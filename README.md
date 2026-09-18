@@ -15,7 +15,8 @@ trades are explicit paper decisions — never auto-created and never executed ag
 .venv/bin/python scripts/init_db.py                       # create the schema
 .venv/bin/python scripts/seed_demo_data.py                # optional labelled synthetic data
 .venv/bin/python scripts/import_existing_results.py --limit 200   # backfill an artifact
-.venv/bin/python -m nfr.api.app                           # serve on 127.0.0.1:8000
+# the seeded rows are synthetic and the API defaults to live, so select them explicitly
+API_DEFAULT_ENVIRONMENT=all .venv/bin/python -m nfr.api.app   # serve on 127.0.0.1:8000
 curl -s "http://127.0.0.1:8000/api/v1/opportunities?status=active"
 .venv/bin/python research/verify_store_api.py              # end-to-end milestone check
 ```

@@ -24,6 +24,7 @@ cp .env.example .env
 | `API_ALLOWED_ORIGINS` | `http://localhost:3000` | comma-separated browser origins; never `*` |
 | `API_HOST` | `127.0.0.1` | bind address for `python -m nfr.api.app` |
 | `API_PORT` | `8000` | bind port |
+| `API_DEFAULT_ENVIRONMENT` | `live` | data environment list endpoints default to; `all` exposes the seeded synthetic rows |
 
 No secret is required for the read API. Provider keys are only for research runs and are
 never returned by any endpoint.
@@ -45,9 +46,10 @@ schema change means a new migration row plus a deploy-time `create_all`.
 .venv/bin/python scripts/seed_demo_data.py --database-url sqlite:///data/demo.db
 ```
 
-Writes five labelled `synthetic` observations, four opportunities and five demo trades
+Writes nine labelled `synthetic` observations, five opportunities and five demo trades
 (one open, one won, one lost, one push, one void). Synthetic rows never appear in a default
-(`environment=live`) query.
+(`environment=live`) query — serve with `API_DEFAULT_ENVIRONMENT=all`, or pass
+`?environment=all`, to see them.
 
 ## 5. Import existing research artifacts
 
@@ -131,3 +133,87 @@ one line per check and writes `data/derived/store_api_verification.json`.
 | Empty `opportunities` | no scan has been imported yet, or the scan found no positive raw edge: run `scripts/import_existing_results.py` |
 | `422` on a filter | check the enum values in `docs/API_CONTRACT.md`; `limit` must be ≤ 200 |
 | Rows appear under `synthetic` but not `live` | correct: seed data is separated by design |
+| Runner exits at once with `budget_exhausted` | this window's attempt budget is spent: read `remaining` in `runner-status`, wait for the window to roll, or lower cadence |
+| Runner refuses to start with `another runner is active` | a live process holds the single-instance lock; stop it or wait. A lock left by a dead pid is recovered automatically |
+
+## 11. Continuous research runner (bounded, restartable cycles)
+
+`kalshi-research runner-start` runs bounded research cycles on an interval. It is an
+ordinary restartable application, not a resident agent: it exits when the plan, the budget
+or the stop flag ends the run. There is no live order path.
+
+```bash
+# what is it doing right now?
+.venv/bin/kalshi-research runner-status
+
+# eight bounded cycles, five minutes apart, one recorder window per cycle
+.venv/bin/kalshi-research runner-start --cycles 8 --interval 300 \
+    --worker ".venv/bin/python research/longer_window.py --rest-limit 40 --owls-limit 30"
+
+# stop cleanly after the current cycle (honoured during backoff too)
+.venv/bin/kalshi-research runner-stop
+```
+
+State lives under `data/runner/live/`: `budget.json` (attempts reserved per provider),
+`state.json` and `heartbeat.json` (the current view), and the `stop` flag. The ledger is
+written **before** each external attempt, so a crash can over-count but never under-count,
+and a restart resumes the same window instead of starting a fresh one.
+
+Authorized limits come from the governing prompt — ≤30 Owls requests, ≤40 Kalshi REST GETs
+and one WebSocket per window. `config/runner.yaml` may lower them; a higher number is
+refused at load time rather than silently clamped. Two runners cannot share a ledger:
+`runner-start` refuses while a live pid holds the lock and recovers a lock whose process
+died.
+
+`--dry-run` exercises the same scheduling, persistence, exhaustion, backoff and stop paths
+against `data/runner/dryrun/` with no provider call at all. Its records are mechanics only
+and are never strategy evidence.
+
+## 12. Prospective paper ledger
+
+The prospective record is deliberately separate from the research store and from synthetic
+or replayed results: `data/prospective/` holds append-only `decisions.jsonl`, `fills.jsonl`
+and `settlements.jsonl`. A decision is written **before** its outcome exists, carrying the
+source observation ids, fair value, executable price, modelled fee, latency and uncertainty
+allowances, expected EV, strategy version, execution assumption and size.
+
+The ledger refuses anything that would contaminate the record: non-prospective provenance, a
+qualified decision without positive size and positive expected value, a fill on a rejected
+decision, a fill larger than the authorised size, a maker fill without explicit evidence,
+settlement of an unfilled position, and settlement before the decision. A touched price is
+never treated as a fill.
+
+```bash
+.venv/bin/kalshi-research prospective-status    # decisions, rejections, open, realized P/L, drawdown
+```
+
+## 13. Monitoring endpoint
+
+`GET /api/v1/monitoring` answers the operational questions a dashboard needs, without
+reading JSON on disk and without touching the research tables:
+
+```json
+{
+  "runner": {"status": "running", "stale": false, "last_success_at": "...",
+             "heartbeat_age_seconds": 12.5, "cycles_completed": 34, "cycles_failed": 2,
+             "budget": {"limits": {...}, "spent": {...}, "remaining": {...}}},
+  "prospective": {"decisions": 0, "rejected": 0, "open": 0, "settled": 0,
+                  "realized_net_pnl": "0", "max_drawdown": "0"},
+  "generated_at": "..."
+}
+```
+
+It is read-only and side-effect free — polling it cannot create runner state or disturb a
+cycle in flight — and it reports `"status": "never_started"` with zeroed budgets when
+nothing has run, rather than implying activity. `stale` becomes true when a run claims to be
+`running` but its heartbeat is older than `stale_after_seconds`, which is how a dead or
+wedged process is distinguished from a quiet one. Adding this endpoint does not change any
+existing v1 payload: it is additive, and `research/contract_conformance.py` remains
+CONFORMANT with 0 drift and 0 unmapped interfaces.
+
+SillySportsDash consumes it from the research-lab page (`components/research/monitoring-panel.tsx`):
+system status, stale heartbeat, budget spent/remaining per provider, and the prospective paper
+record (decisions, rejections, open, settled, uncertain fills, realized P&L, drawdown). The
+frontend has no fixture for this surface, so in fixtures mode the panel states that operational
+monitoring needs the API rather than inventing a healthy system. `scripts/verify-integration.sh`
+asserts the panel renders from the live API.

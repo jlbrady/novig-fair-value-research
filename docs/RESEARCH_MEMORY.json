@@ -1,0 +1,147 @@
+{
+  "experiments": [
+    {
+      "id": "E001",
+      "title": "Pregame census raw edge after fees and allowances",
+      "hypothesis": "Exact matched pregame main-line propositions show positive raw edge that survives Kalshi fees and the allowance stack.",
+      "status": "rejected",
+      "scope": {
+        "sport": "NFL, MLB, EPL, WTA, ATP as captured",
+        "market_family": "pregame main lines and totals",
+        "venue": "kalshi",
+        "provider": "owls_insight + pinnacle reference",
+        "period": "2026-09-17T22:21Z to 2026-09-18T01:27Z",
+        "execution_assumption": "taker",
+        "price_regime": "near-threshold, sub-fee raw edges"
+      },
+      "evidence_for": [],
+      "evidence_against": [
+        "max_raw_edge 0.0029268637713962370915263827 per $1 payout",
+        "max_conditional_net_edge -0.0470731362286037629084736173",
+        "303 positive raw-edge rows out of 5284 raw-edge rows; candidate_episodes 0",
+        "880 fresh reference rows but nonzero_reference_marks 0 and max_abs_reference_movement 0E-28"
+      ],
+      "artifacts": [
+        "data/derived/longer_window_analysis.json",
+        "data/derived/longer_window_opportunities.jsonl",
+        "data/derived/board_census.json"
+      ],
+      "source": "artifact diagnostics read directly from data/derived/longer_window_analysis.json",
+      "strategy_id": "nfr-pipeline",
+      "strategy_version": "kalshi-baseline-v2",
+      "costs": {
+        "external_spend": "0",
+        "note": "recorded captures only; no new provider calls"
+      },
+      "attempted_at": "2026-09-17T22:21:06Z",
+      "concluded_at": "2026-09-18T02:00:00Z",
+      "next_experiment": "E002",
+      "superseded_by": null,
+      "retests": null,
+      "justification": null,
+      "notes": "Scoped to the captured leagues, window, price regime and taker execution. It does not show that no edge can exist."
+    },
+    {
+      "id": "E002",
+      "title": "Source fair-value moves of at least one Kalshi tick",
+      "hypothesis": "A sharp-reference move of at least one Kalshi tick produces a measurable discrepancy that persists long enough to be executable.",
+      "status": "planned",
+      "scope": {
+        "market_family": "pregame main lines",
+        "venue": "kalshi",
+        "provider": "owls_insight + pinnacle reference",
+        "execution_assumption": "taker",
+        "price_regime": "immediately after a source move"
+      },
+      "evidence_for": [],
+      "evidence_against": [],
+      "artifacts": [
+        "data/derived/forward_information.json",
+        "research/forward_information.py"
+      ],
+      "source": "next bounded cycle defined in docs/KALSHI_GUIDING_PROMPT_UPDATED_2.md",
+      "strategy_id": "nfr-pipeline",
+      "strategy_version": "kalshi-baseline-v2",
+      "costs": {
+        "budget_required": "at most 30 Owls requests and 40 Kalshi REST GETs per window",
+        "spend_authorized": "no"
+      },
+      "attempted_at": null,
+      "concluded_at": null,
+      "next_experiment": "E003",
+      "superseded_by": null,
+      "retests": "E001",
+      "justification": "Different methodology and population: the trigger is a source-move event rather than the census of near-threshold quotes, and the measurement is post-move venue response rather than raw edge at rest.",
+      "notes": "Blocked on human authorization for a live bounded capture cycle. Do not weaken the 120s reference or 60s book gates to make it measurable."
+    },
+    {
+      "id": "E003",
+      "title": "Prospective paper record of any surviving candidate",
+      "hypothesis": "A candidate that clears costs in-sample is repeatable prospectively, judged by realized paper P&L on decisions recorded before outcomes.",
+      "status": "planned",
+      "scope": {
+        "market_family": "pregame main lines",
+        "venue": "kalshi",
+        "execution_assumption": "taker and maker recorded separately",
+        "price_regime": "as observed at decision time"
+      },
+      "evidence_for": [],
+      "evidence_against": [],
+      "artifacts": [
+        "src/nfr/prospective.py",
+        "src/nfr/prospective_feed.py",
+        "data/prospective"
+      ],
+      "source": "capability built in this repository; ledger currently empty",
+      "strategy_id": "nfr-pipeline",
+      "strategy_version": "kalshi-baseline-v2",
+      "costs": {
+        "external_spend": "0",
+        "note": "mechanics verified with synthetic fixtures only"
+      },
+      "attempted_at": null,
+      "concluded_at": null,
+      "next_experiment": null,
+      "superseded_by": null,
+      "retests": null,
+      "justification": null,
+      "notes": "Machinery exists (ledger, feed, monitoring endpoint). The ledger can only be filled by newly observed data: the preserved 21,802-row corpus predates any prospective epoch and the feed refuses it by design."
+    },
+    {
+      "id": "E004",
+      "title": "Fee test on scored matched sides",
+      "hypothesis": "Any scored matched side clears its own Kalshi fee.",
+      "status": "rejected",
+      "scope": {
+        "sport": "NFL and MLB matched sides",
+        "market_family": "pregame main lines",
+        "venue": "kalshi",
+        "provider": "owls_insight + pinnacle reference",
+        "execution_assumption": "taker",
+        "price_regime": "scored matched sides"
+      },
+      "evidence_for": [],
+      "evidence_against": [
+        "1 of 226 scored matched sides cleared its own fee; none cleared fee + 0.005 or fee + 0.045",
+        "best raw edge measured +1.47 cents across 226 scored matched sides against a 5.5-6.5 cent requirement"
+      ],
+      "artifacts": [
+        "docs/AUTONOMOUS_SLATE_OPERATION.md",
+        "docs/agent_research/experiments"
+      ],
+      "source": "quoted from docs/AUTONOMOUS_SLATE_OPERATION.md section 1 and the governing prompt summary; not re-derived in this cycle",
+      "strategy_id": "nfr-pipeline",
+      "strategy_version": "kalshi-baseline-v2",
+      "costs": {
+        "external_spend": "0"
+      },
+      "attempted_at": null,
+      "concluded_at": "2026-09-18T00:00:00Z",
+      "next_experiment": "E002",
+      "superseded_by": null,
+      "retests": null,
+      "justification": null,
+      "notes": "Recorded from the repository's own stated measurement, with the source named, because the underlying census artifacts were not re-derived in this cycle."
+    }
+  ]
+}

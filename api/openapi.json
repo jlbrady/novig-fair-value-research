@@ -1,6 +1,38 @@
 {
   "components": {
     "schemas": {
+      "BudgetStatus": {
+        "properties": {
+          "limits": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Limits",
+            "type": "object"
+          },
+          "remaining": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Remaining",
+            "type": "object"
+          },
+          "spent": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Spent",
+            "type": "object"
+          }
+        },
+        "required": [
+          "limits",
+          "spent",
+          "remaining"
+        ],
+        "title": "BudgetStatus",
+        "type": "object"
+      },
       "EventSummary": {
         "additionalProperties": false,
         "properties": {
@@ -248,6 +280,27 @@
           "observation_count"
         ],
         "title": "MarketViewDTO",
+        "type": "object"
+      },
+      "MonitoringDTO": {
+        "properties": {
+          "generated_at": {
+            "title": "Generated At",
+            "type": "string"
+          },
+          "prospective": {
+            "$ref": "#/components/schemas/ProspectiveSummary"
+          },
+          "runner": {
+            "$ref": "#/components/schemas/RunnerHealth"
+          }
+        },
+        "required": [
+          "runner",
+          "prospective",
+          "generated_at"
+        ],
+        "title": "MonitoringDTO",
         "type": "object"
       },
       "ObservationDTO": {
@@ -933,6 +986,147 @@
         "title": "PerformanceSummaryDTO",
         "type": "object"
       },
+      "ProspectiveSummary": {
+        "properties": {
+          "decisions": {
+            "title": "Decisions",
+            "type": "integer"
+          },
+          "max_drawdown": {
+            "title": "Max Drawdown",
+            "type": "string"
+          },
+          "open": {
+            "title": "Open",
+            "type": "integer"
+          },
+          "realized_by_strategy_version": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Realized By Strategy Version",
+            "type": "object"
+          },
+          "realized_net_pnl": {
+            "title": "Realized Net Pnl",
+            "type": "string"
+          },
+          "rejected": {
+            "title": "Rejected",
+            "type": "integer"
+          },
+          "settled": {
+            "title": "Settled",
+            "type": "integer"
+          },
+          "uncertain_fills": {
+            "title": "Uncertain Fills",
+            "type": "integer"
+          },
+          "unfilled": {
+            "title": "Unfilled",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "decisions",
+          "rejected",
+          "open",
+          "settled",
+          "unfilled",
+          "uncertain_fills",
+          "realized_net_pnl",
+          "max_drawdown",
+          "realized_by_strategy_version"
+        ],
+        "title": "ProspectiveSummary",
+        "type": "object"
+      },
+      "RunnerHealth": {
+        "properties": {
+          "budget": {
+            "$ref": "#/components/schemas/BudgetStatus"
+          },
+          "consecutive_failures": {
+            "default": 0,
+            "title": "Consecutive Failures",
+            "type": "integer"
+          },
+          "cycles_completed": {
+            "default": 0,
+            "title": "Cycles Completed",
+            "type": "integer"
+          },
+          "cycles_failed": {
+            "default": 0,
+            "title": "Cycles Failed",
+            "type": "integer"
+          },
+          "heartbeat_age_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heartbeat Age Seconds"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "stale_after_seconds": {
+            "title": "Stale After Seconds",
+            "type": "number"
+          },
+          "state_dir": {
+            "title": "State Dir",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "stop_requested": {
+            "default": false,
+            "title": "Stop Requested",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "status",
+          "stale",
+          "stale_after_seconds",
+          "budget",
+          "state_dir"
+        ],
+        "title": "RunnerHealth",
+        "type": "object"
+      },
       "TradeDTO": {
         "additionalProperties": false,
         "properties": {
@@ -1402,6 +1596,25 @@
           }
         },
         "summary": "List Market Observations"
+      }
+    },
+    "/api/v1/monitoring": {
+      "get": {
+        "description": "Health and budget of the continuous runner plus the prospective paper record.\n\nRead-only and side-effect free: it never creates runner state, so polling it cannot\ndisturb a cycle in flight.",
+        "operationId": "get_monitoring_api_v1_monitoring_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MonitoringDTO"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Monitoring"
       }
     },
     "/api/v1/opportunities": {
