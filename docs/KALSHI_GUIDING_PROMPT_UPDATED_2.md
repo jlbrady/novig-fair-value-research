@@ -291,7 +291,7 @@ Do not manufacture a reason to hand control back to the user.
 - Protocol-validation contract `KXNFLSPREAD-26SEP21NYGLAR-NYG8` asks whether New York G wins by more than 7.5 points. It had no overlap with the eight-event Owls snapshot; it is not an approved main-line match.
 - A signed 20-second one-market WebSocket capture received two subscription acknowledgments, one valid snapshot, 34 lifecycle messages and zero book deltas, with zero book errors. This verifies authentication/snapshot parsing, not real delta continuity, reconnect correctness or sustained feed latency.
 - That market exposed 99 interior penny ticks and fractional contract quantities. Do not generalize its tick grid to every market.
-- Tests last passed: 107. Offline replays are synthetic engineering evidence, not opportunity frequency, calibration, execution or profitability evidence. A local Docker build/help smoke succeeded; no cloud deployment exists.
+- Tests last passed: 215 (2026-09-18). Offline replays are synthetic engineering evidence, not opportunity frequency, calibration, execution or profitability evidence. A local Docker build/help smoke succeeded; no cloud deployment exists.
 - Four receipt-timed observation windows exist (22:21, 23:02, 23:04, 23:11 UTC 2026-09-17). The 23:04 and 23:11 freshness-first windows produced 2,329 valid reference marks and zero candidate episodes; maximum raw conditional edge was +0.00232 per $1 payout against 0.01–0.02/contract fees. Kalshi bid prices moved only on the MLB market (69 one-cent moves); the NFL market's only source move was ±0.00232, below one tick.
 - `rules_confirmed: false`, `fee_verified: false` and live trading disabled remain intentional. Do not flip gates merely because credentials or a snapshot work.
 
@@ -391,6 +391,28 @@ freshness or sequence integrity. The remaining levers are (a) a market family wh
 *executable* dislocations exceed roughly 4.9 cents (maker) to 6.3 cents (taker), or (b)
 settlement evidence at the sample sizes above. Until one exists, no candidate can be scored
 and no market is approved.
+
+## Cycle 12 evidence — 2026-09-18 (discovery matching defect, MLAA capture, first cross-market census)
+
+**A discovery proposal must be temporally consistent, not only semantically exact.** The board
+census's largest row - a 3.7-cent raw edge, the biggest the project had ever recorded - was an
+artifact: `proposals()` compared aliases, participant sets, strikes and rule text but never the
+date, so the provider event for the 2026-09-18T01:38Z Minnesota-Los Angeles game was matched to
+the 2026-09-20 Kalshi market for the same teams. Venue `occurrence_datetime` is the expected
+*end* of an event (03:15Z for a 00:15Z kickoff, 04:38Z for a 01:38Z first pitch), so the
+corrected rule is a six-hour window around the provider's scheduled start, and an undated
+market fails closed (commit `380e439`). Board-census artifacts written before that commit are
+invalid for any family with more than one listed date and must not be quoted. No gate changed;
+the correction makes discovery strictly more conservative.
+
+**The 55-minute MLB moneyline window is negative.** `KXMLBGAME-26SEP172138MINLAA-LAA`,
+00:32:37-01:27:37Z, 5,288 decision rows and zero errors under the corrected selection: 464 valid
+reference marks, the provider price changed three times but with **zero in-policy reference
+movement** (each change landed while the event-refresh clock was outside the 120s policy), the
+Kalshi book moved 419 times, the largest raw conditional edge was +0.00293 and the largest
+conditional net edge -0.0471, with zero candidate episodes. On this contract the venue is not
+slow relative to the sharp price; the sharp price did not move while its reference was
+scoreable.
 
 ## Current continuation state
 
