@@ -156,7 +156,9 @@ def test_scoring_instant_must_follow_receipt_or_the_board_reads_as_stale():
     scored_early = dislocation_rows(pairs, kalshi, now - timedelta(seconds=5), risk, Strategy(), {})
 
     assert all(row["fair_valid"] for row in scored_late)
+    assert all(row["scored_after_receipt"] for row in scored_late)
     assert not any(row["fair_valid"] for row in scored_early)
+    assert not any(row["scored_after_receipt"] for row in scored_early)
     assert {row["fair_reason"] for row in scored_early} == {"stale/future external data"}
 
 

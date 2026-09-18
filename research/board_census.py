@@ -142,6 +142,10 @@ def dislocation_rows(pairs, markets, now, risk, strategy, multipliers):
         for side in contract_sides(market.market_type):
             fair = estimate(quotes, side, now, risk)
             ask = executable_ask(kalshi, side, proposal["yes_side"])
+            # The shared fair-value path reports one reason string for both "the reference is
+            # older than the policy" and "the reference arrived after the scoring instant".
+            # Record the discriminating facts here so a reader cannot misread which happened.
+            latest_receipt = max((q.received_timestamp for q in quotes), default=None)
             series = series_of(kalshi["ticker"])
             multiplier = multipliers.get(series, Decimal(1))
             priced = strategy.model_copy(update={"fee_multiplier": multiplier})
@@ -178,6 +182,12 @@ def dislocation_rows(pairs, markets, now, risk, strategy, multipliers):
                     "fair_reason": fair.reason,
                     "uncertainty": str(fair.uncertainty),
                     "source_age_seconds": str(max(fair.source_ages.values(), default=Decimal(0))),
+                    "latest_quote_received_at": (
+                        latest_receipt.isoformat() if latest_receipt else None
+                    ),
+                    "scored_after_receipt": (
+                        bool(latest_receipt <= now) if latest_receipt else None
+                    ),
                     "fee_per_contract": str(fee) if fee is not None else None,
                     "fee_multiplier": str(multiplier),
                     "allowance": str(allowance) if ask else None,
