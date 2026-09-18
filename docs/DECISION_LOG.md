@@ -171,3 +171,15 @@
   on model risk, since source bias is unmeasured without outcome evidence. Evidence:
   `research/devig_sensitivity.py`, `data/derived/devig_sensitivity.json`,
   `docs/agent_research/economics/2026-09-18_devig_method_sensitivity.md`.
+
+- 2026-09-18 (fee rounding, primary source): account fee precision is closed as an open
+  uncertainty and the cent-level fee model is kept as the conservative bound. The venue's
+  fee-rounding documentation (retained `data/reference/kalshi_fee_rounding.md`, sha256
+  `7591cf0fb277eaf8fac8aedaf1645e58b61dacb22b5fed20ba7d8ea9f76ffa22`, identical to the hash
+  already recorded in `docs/evidence/kalshi_maker_fees_evidence.md`) documents trade fees rounded
+  up to six decimals, balances aligned to $0.0001 for direct members and $0.01 for non-direct
+  members, and a per-order fee accumulator whose rebate is capped so the net fee cannot go
+  negative. Every path through that document leaves the modelled fee at or above the true one for
+  the research quantity, so the rounding assumption can only be conservative; the account's
+  membership class remains unknown and is handled by the conservative branch. Evidence:
+  `docs/agent_research/economics/2026-09-18_account_fee_precision.md`.

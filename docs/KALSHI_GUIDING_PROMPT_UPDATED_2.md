@@ -478,12 +478,13 @@ measurable forward information (mean drift toward the reference ≤0.024 cents a
 requirement, largest convergent movement one tick, zero qualifying pairs in 42,726), while the
 one allowance component that could be re-measured offline is conservative at the prices scored.
 Signal validity, fee arithmetic, the population census and the model-risk component therefore all
-point the same way. Settlement, account fee precision and the `refreshedAt` basis remain
-unresolved, and no market is approved.
+point the same way. Settlement and the `refreshedAt` basis remain unresolved (account fee
+precision is closed: the cent-level model is a documented upper bound), and no market is
+approved.
 Next focus: (a) keep the outcome-calibration path warm as matched contracts settle, reporting
-Brier/log loss only when the sample can support it; (b) close the remaining cheap evidence gaps
-(account fee precision, an authoritative exceptional-settlement bound) with bounded public reads;
-and (c) treat a structurally wide family as a scope/cost decision - it needs a licensed sharp
+Brier/log loss only when the sample can support it; (b) close the remaining cheap evidence gap
+(an authoritative exceptional-settlement bound) with a bounded public read; and (c) treat a
+structurally wide family as a scope/cost decision - it needs a licensed sharp
 source this provider does not offer, so it is not a capture-budget question. Do not repeat
 completed work, do not spend quota on liquid pregame mainlines, and do not weaken any gate. Demo
 API order integration and demo trades remain much later, after evidence and risk/replay readiness.
