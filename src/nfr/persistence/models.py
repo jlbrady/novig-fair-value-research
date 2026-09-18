@@ -149,9 +149,14 @@ class ObservationRow(Base):
 
     observation_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     identity_key: Mapped[str] = mapped_column(String(80), unique=True, index=True)
-    opportunity_id: Mapped[str] = mapped_column(
-        ForeignKey("opportunities.opportunity_id"), index=True
+    # Nullable so the store can hold a census: a row the system saw for a market/selection
+    # that never had a positive edge still persists its observation, unattached to any
+    # opportunity (docs/PERSISTENCE_AND_API_SPEC.md §4a).
+    opportunity_id: Mapped[str | None] = mapped_column(
+        ForeignKey("opportunities.opportunity_id"), nullable=True, index=True
     )
+    market_id: Mapped[str] = mapped_column(ForeignKey("markets.market_id"), index=True)
+    selection: Mapped[str] = mapped_column(String(16))
     observed_at: Mapped[datetime] = mapped_column(UtcDateTime)
     ingested_at: Mapped[datetime] = mapped_column(UtcDateTime)
     source: Mapped[str] = mapped_column(String(32))

@@ -26,6 +26,24 @@ matched sides against a 5.5–6.5 cent requirement; a 1.729-cent recovered move 
 1.750-cent taker fee alone; no forward information from the sharp reference). Flat 24/7
 polling is prohibited as it would exceed the provider allowance without adding evidence.
 
+Cross-repository convergence (2026-09-18, permanent success criterion): the backend must
+progressively converge with the independently running SillySportsDash frontend into one
+working product while the quantitative research loop continues in parallel. This repository
+is authoritative for quantitative semantics and for the frontend-facing contract: events,
+markets, observations, fair probability, market implied probability,
+`probability_edge = fair_probability − market_implied_probability`, expected return (net of
+fees, rounding and allowances per $1 payout), opportunity lifecycle, demo/paper trades,
+settlement, P&L, performance metrics and API enums. The frontend consumes these; it does not
+redefine them. Maintain `api/openapi.json` generated from the live FastAPI app (never
+hand-maintained), `docs/API_CONTRACT.md` for human-readable semantics and units,
+`docs/INTEGRATION_STATUS.md` for the rolling convergence state, and a deterministic
+integration dataset covering active/historical/multi-observation opportunities and
+open/won/lost/push demo trades with performance summary and series. Frontend requests found
+in its `docs/API_CONTRACT_REQUESTS.md` are product requirements to be classified ACCEPT /
+CLIENT-DERIVED / REPLACE / DEFER — never automatic schema changes. Do not contort the domain
+model for UI convenience, and do not stop the research loop merely because the frontend is
+not ready.
+
 ---
 
 Updated 2026-09-17 after migration and the first live integration audit.
@@ -532,7 +550,49 @@ triggers one strict capture, and a slate finding nothing closes the window quest
 completed work, do not spend quota on far-from-start windows, and do not weaken any gate. Demo
 API order integration and demo trades remain much later, after evidence and risk/replay readiness.
 
-## CURRENT WORK CYCLE (CYCLE 11) — CONTINUATION CHECKLIST
+## CURRENT WORK CYCLE (CYCLE 13) — durable research store and externally available read API
+
+A second, parallel workstream was opened on 2026-09-18 and is the active cycle: make the
+research results durable and externally queryable without touching any quantitative semantics
+or gate. Full prompt: `docs/NEXT_CYCLE_PROMPT.md` § "Cycle 13"; frozen interface:
+`docs/PERSISTENCE_AND_API_SPEC.md` (v1). Operating guidance: `docs/AUTONOMOUS_SLATE_OPERATION.md`
+§9 and §13.
+
+1. **Durable store.** Canonical `events`, `markets`, `opportunities`, `observations`,
+   `demo_trades` tables (`src/nfr/persistence/`), SQLAlchemy 2.0, exact decimal storage,
+   timezone-aware UTC timestamps, deterministic identity keys and idempotent upserts.
+   `scripts/init_db.py` creates the schema; `DATABASE_URL` selects SQLite (default) or
+   PostgreSQL. **Implemented and committed (`669c7a1`).**
+2. **Domain services.** `record_scan`, `open_demo_trade`, `settle_demo_trade`,
+   `close_demo_trade`, performance `summary`/`series`, plus seed and backfill scripts. The
+   quant layer stays independently testable; no SQL outside the repository layer and no
+   automatic demo trade from an opportunity.
+3. **Read API v1.** FastAPI, read-only, DTOs separate from ORM rows, pagination and documented
+   filters, CORS from `API_ALLOWED_ORIGINS`, no secrets or provider payloads, `/openapi.json`
+   and `/docs` enabled. No write endpoint and no order-capable surface may exist.
+4. **Documentation that displays all relevant information.** `docs/API_CONTRACT.md`
+   (endpoints, params, response shapes, units, enums, timestamp format, worked examples, exact
+   `probability_edge` and `expected_return` definitions, DTO→TypeScript mapping) and
+   `docs/OPERATIONS_RUNBOOK.md` (clean-checkout to served API, seeding, backfill, backup,
+   security posture). Every documented command must have been executed as written.
+5. **Integration and verification.** Persist one real scan through the service layer at the
+   existing recorder/census handoff; run the spec's 14 invariants and the 13 acceptance checks;
+   independent adversarial review for idempotency, observation overwrite, naive timestamps,
+   float money, ORM leakage, secrets, write surfaces, CORS wildcard and misleading performance
+   metrics.
+
+This cycle changes no formula, threshold, gate or allowance. The frontend repository is
+read-only. The EV contract described in the task brief is **not** present on this machine: what
+is mounted at `silly-sports-dash/Sports-app-dash` is `ny-sports-webapp-dash`, a Next.js
+scores/schedule dashboard whose `lib/sports/types.ts` (81 lines) has teams, games and standings
+but no odds, probability, edge or trade concept, and which contains no API-contract document
+(verified 2026-09-18 by repository-wide search for `opportunit`, `probability_edge`,
+`expected_return`, `fair_probability`). This project's domain model therefore remains
+authoritative and the contract is drafted from it; the field-by-field reconciliation stays an
+explicit open item rather than a silent assumption, and the frontend is never modified. The
+prior cycle checklist below is retained for provenance.
+
+## RETAINED CHECKLIST — Cycle 11 (completed; retained for provenance)
 
 The taker and passive framings are rejected on the scanned universe. Cycle 11 asks the only
 question that can change that: does any *other* market family host executable dislocations

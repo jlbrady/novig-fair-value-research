@@ -24,6 +24,16 @@ Event ─┬─ Market ─┬─ Opportunity ─┬─ Observation (many, time s
   because this project's quotes carry the side. The brief places `selection` on Market; we
   keep it on Opportunity/Observation/Trade because that matches the engine.
 - **Opportunity** = logical condition `(market, selection, model)`; mutable lifecycle only.
+
+  Creation rule (clarified 2026-09-18 after review): an opportunity is created/upserted for
+  any row whose **raw** `probability_edge > 0` — a logical positive-edge condition, before
+  costs. Cost detail (`net_edge`, `expected_return`, `decision`, `research_decision`) stays on
+  the observation, and `current_status` is `active` while the latest observation's raw edge is
+  positive and the event has not started, otherwise `expired` / `event_started`. Candidate
+  status is therefore a property of observations, not the precondition for an opportunity to
+  exist; a market can be a tracked, active, *unprofitable* opportunity, and the dashboard must
+  show that honestly.
+
 - **Observation** = immutable snapshot of what the system saw; append-only.
 - **DemoTrade** = explicit paper decision, never auto-created from an opportunity.
 
@@ -70,7 +80,10 @@ and `event_id = "evt_" + identity_key[4:36]`.
 `identity_key = "opp:" + sha256(f"{market_id}|{selection}|{model_id}")[:32]`
 
 ### observations
-`observation_id PK`, `identity_key UNIQUE`, `opportunity_id FK`, `observed_at`
+`observation_id PK`, `identity_key UNIQUE`, `market_id FK` (required),
+`selection` (required), `opportunity_id FK` (**nullable**: a census observation for a row
+that never had a positive edge is still persisted, unattached to any opportunity — see §4a),
+`observed_at`
 (source time), `ingested_at`, `source` (`owls_insight`|`kalshi`|…), `source_market_id`,
 `market_price` Numeric(12,8), `market_odds_decimal` Numeric(18,8) nullable,
 `market_implied_probability` Numeric(12,8), `fair_price` Numeric(12,8) nullable,
@@ -80,9 +93,12 @@ and `event_id = "evt_" + identity_key[4:36]`.
 Numeric(18,4) nullable, `decision`, `research_decision`, `settlement_basis`,
 `loss_model_confidence` nullable, `quote_age_seconds` Numeric(12,3) nullable,
 `book_state`, `raw_record_id` (nullable hash), `data_environment`, ts. Indexes:
-`(opportunity_id, observed_at)`, `observed_at`.
+`(opportunity_id, observed_at)`, `(market_id, selection, observed_at)`, `observed_at`.
 
-`identity_key = "obs:" + sha256(f"{opportunity_id}|{observed_at.isoformat()}|{source}|{raw_record_id or ''}")[:32]`
+```text
+owner = opportunity_id or f"{market_id}|{selection.upper()}"     # census rows have no opportunity
+identity_key = "obs:" + sha256(f"{owner}|{observed_at.isoformat()}|{source}|{raw_record_id or ''}")[:32]
+```
 
 ### demo_trades
 `demo_trade_id PK`, `identity_key UNIQUE`, `opportunity_id FK`, `event_id FK`,
@@ -121,6 +137,40 @@ Indexes: `status`, `opened_at`, `(opportunity_id)`.
   never re-derives them.
 - All timestamps are timezone-aware UTC, serialised ISO-8601 with `Z`.
 
+## 4a. Accepted scan-row contract (added 2026-09-18 by the parent)
+
+`record_scan(rows)` consumes the dicts the census/recorder already produce
+(`data/derived/board_census_rows.jsonl` is the reference shape) plus four additive keys the
+producer must emit. All numeric values arrive as `str` or `Decimal` (never float) and all
+timestamps as ISO-8601 with an offset. Missing keys are treated as `None`.
+
+| Group | Keys | Notes |
+| --- | --- | --- |
+| Event | `sport`, `league`, `scheduled_start`, `home_team`, `away_team`, `period` | `sport`/`period` default to `americanfootball` / `FULL_GAME`; participants are **required** (see fail-closed rule) |
+| Market | `kalshi_ticker`, `series_ticker`, `market_type`, `strike`, `is_live` | `venue` is `kalshi`; `market_type` ∈ `MONEY`/`SPREAD`/`TOTAL` |
+| Selection | `side`, `yes_side` | `side` ∈ `HOME`/`AWAY`/`OVER`/`UNDER`/`YES`/`NO` |
+| Observation | `received_at`, `ask`, `venue_yes_bid`, `venue_yes_ask`, `venue_no_bid`, `venue_no_ask`, `fair_probability`, `fair_valid`, `fair_reason`, `uncertainty`, `source_age_seconds`, `fee_per_contract`, `fee_multiplier`, `allowance`, `raw_edge`, `net_edge`, `decision`, `ask_size_contracts`, `latest_quote_received_at`, `scored_after_receipt` | `observed_at = received_at`; `market_price = market_implied_probability = ask`; `quote_age_seconds = source_age_seconds`; `available_liquidity = ask_size_contracts`; `raw_record_id` = sha256 of the row's canonical JSON |
+
+Rules:
+
+- **Fail closed on identity.** A row without usable `home_team`/`away_team`/`scheduled_start`
+  (or without `kalshi_ticker`) is counted as rejected with a reason; nothing is persisted for
+  it and no placeholder participant is invented. Deriving a participant from a venue ticker
+  abbreviation is not an accepted substitute.
+- **Every non-rejected row persists its event, market and observation**, whether or not the
+  fair value is valid and whether or not any edge exists. `fair_probability`, `fair_price`,
+  `raw_edge`, `net_edge`, `fee_per_contract` stay nullable. This keeps the store a census.
+- **An opportunity is upserted only when `raw_edge > 0`** (the logical positive-edge
+  condition, before costs). Its `current_status` is `active` while the latest observation has
+  a positive raw edge and the event has not started; otherwise `expired`, `event_started`,
+  `settled` or `invalidated`. Candidate status is an observation property, never a
+  precondition for existence.
+- **`decision`/`research_decision` are copied verbatim** from the row; the service must never
+  upgrade a `DIAGNOSTIC_ONLY` row into a candidate, and `expected_return` is `net_edge` for
+  conditional research rows (see §4).
+- **`market_odds_decimal` is only set when a bookmaker quote is the origin.** For a Kalshi
+  contract observation there is no decimal-odds field.
+
 ## 5. Frozen module interfaces
 
 ```python
@@ -148,6 +198,8 @@ class ObservationRepository:
     insert(ObservationRecord) -> tuple[ObservationRow, bool]
     latest(opportunity_id) -> ObservationRow | None
     list_for_opportunity(opportunity_id, limit, offset) -> tuple[list[ObservationRow], int]
+    list_for_market(market_id, selection | None, limit, offset) -> tuple[list[ObservationRow], int]
+        # census view: observations for a market/selection with or without an opportunity
 class TradeRepository:
     upsert(DemoTradeRecord) -> tuple[DemoTradeRow, bool]
     get(demo_trade_id) -> DemoTradeRow | None

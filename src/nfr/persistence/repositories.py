@@ -257,7 +257,12 @@ class ObservationRepository:
 
     def insert(self, record: ObservationRecord) -> tuple[ObservationRow, bool]:
         key = identity.observation_identity_key(
-            record.opportunity_id, record.observed_at, record.source, record.raw_record_id
+            record.opportunity_id,
+            record.observed_at,
+            record.source,
+            record.raw_record_id,
+            record.market_id,
+            record.selection,
         )
         row = _get_by_identity(self.session, ObservationRow, key)
         if row is not None:
@@ -265,6 +270,8 @@ class ObservationRepository:
         row = ObservationRow(
             observation_id=identity.public_id(key),
             identity_key=key,
+            market_id=record.market_id,
+            selection=record.selection.upper(),
             opportunity_id=record.opportunity_id,
             observed_at=record.observed_at,
             ingested_at=record.ingested_at,
@@ -310,6 +317,22 @@ class ObservationRepository:
                 select(ObservationRow.observation_id)
                 .where(ObservationRow.opportunity_id == opportunity_id)
                 .subquery()
+            )
+        )
+        rows = self.session.scalars(
+            base.order_by(ObservationRow.observed_at.desc()).limit(limit).offset(offset)
+        ).all()
+        return list(rows), int(total or 0)
+
+    def list_for_market(self, market_id: str, selection: str | None, limit: int, offset: int):
+        """Census view: every observation for a market/selection, with or without an edge."""
+        filters = [ObservationRow.market_id == market_id]
+        if selection:
+            filters.append(ObservationRow.selection == selection.upper())
+        base = select(ObservationRow).where(*filters)
+        total = self.session.scalar(
+            select(func.count()).select_from(
+                select(ObservationRow.observation_id).where(*filters).subquery()
             )
         )
         rows = self.session.scalars(

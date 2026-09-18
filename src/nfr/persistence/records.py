@@ -60,7 +60,9 @@ class OpportunityRecord(Model):
 
 
 class ObservationRecord(Model):
-    opportunity_id: str
+    market_id: str
+    selection: str
+    opportunity_id: str | None = None
     observed_at: datetime
     ingested_at: datetime
     source: str

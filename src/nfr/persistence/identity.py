@@ -48,9 +48,12 @@ def opportunity_identity_key(market_id, selection, model_id) -> str:
     return "opp:" + _digest(str(market_id), str(selection).upper(), str(model_id))
 
 
-def observation_identity_key(opportunity_id, observed_at, source, raw_record_id) -> str:
+def observation_identity_key(
+    opportunity_id, observed_at, source, raw_record_id, market_id=None, selection=None
+) -> str:
+    owner = str(opportunity_id) if opportunity_id else f"{market_id}|{str(selection).upper()}"
     return "obs:" + _digest(
-        str(opportunity_id),
+        owner,
         _minute(observed_at)
         if observed_at.second == 0
         else observed_at.astimezone(UTC).isoformat(),
