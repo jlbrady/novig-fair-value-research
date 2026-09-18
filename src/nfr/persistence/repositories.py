@@ -1,0 +1,401 @@
+"""Repositories: the only place that talks SQLAlchemy. Services and API stay storage-free."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from decimal import Decimal
+
+from sqlalchemy import Numeric, and_, func, select
+from sqlalchemy.orm import Session
+
+from nfr.persistence import identity
+from nfr.persistence.models import (
+    DemoTradeRow,
+    EventRow,
+    MarketRow,
+    ObservationRow,
+    OpportunityRow,
+)
+from nfr.persistence.records import (
+    DemoTradeRecord,
+    EventRecord,
+    MarketRecord,
+    ObservationRecord,
+    OpportunityFilters,
+    OpportunityRecord,
+    TradeFilters,
+    TradeSettlement,
+)
+
+
+def _get_by_identity(session: Session, row_class, identity_key: str):
+    return session.scalar(select(row_class).where(row_class.identity_key == identity_key))
+
+
+class EventRepository:
+    def __init__(self, session: Session):
+        self.session = session
+
+    def upsert(self, record: EventRecord) -> EventRow:
+        key = identity.event_identity_key(
+            record.sport,
+            record.league,
+            record.scheduled_start,
+            record.home_participant,
+            record.away_participant,
+        )
+        row = _get_by_identity(self.session, EventRow, key)
+        if row is None:
+            row = EventRow(
+                event_id=identity.public_id(key),
+                identity_key=key,
+                sport=record.sport,
+                league=record.league,
+                home_participant=record.home_participant,
+                away_participant=record.away_participant,
+                display_name=record.display_name
+                or f"{record.away_participant} @ {record.home_participant}",
+                scheduled_start=record.scheduled_start,
+                state=record.state,
+                result=record.result,
+                provider_refs=dict(record.provider_refs),
+                data_environment=record.data_environment,
+            )
+            self.session.add(row)
+        else:
+            row.display_name = record.display_name or row.display_name
+            row.state = record.state
+            row.result = record.result if record.result is not None else row.result
+            row.provider_refs = {**(row.provider_refs or {}), **record.provider_refs}
+        self.session.flush()
+        return row
+
+    def get(self, event_id: str) -> EventRow | None:
+        return self.session.get(EventRow, event_id)
+
+
+class MarketRepository:
+    def __init__(self, session: Session):
+        self.session = session
+
+    def upsert(self, record: MarketRecord) -> MarketRow:
+        key = identity.market_identity_key(
+            record.event_id, record.market_type, record.period, record.strike, record.venue
+        )
+        row = _get_by_identity(self.session, MarketRow, key)
+        if row is None:
+            row = MarketRow(
+                market_id=identity.public_id(key),
+                identity_key=key,
+                event_id=record.event_id,
+                market_type=record.market_type.upper(),
+                period=record.period,
+                strike=record.strike,
+                is_live=record.is_live,
+                venue=record.venue,
+                venue_ticker=record.venue_ticker,
+                venue_event_ticker=record.venue_event_ticker,
+                yes_side=record.yes_side,
+                data_environment=record.data_environment,
+            )
+            self.session.add(row)
+        else:
+            row.is_live = record.is_live
+            row.venue_ticker = record.venue_ticker or row.venue_ticker
+            row.venue_event_ticker = record.venue_event_ticker or row.venue_event_ticker
+            row.yes_side = record.yes_side or row.yes_side
+        self.session.flush()
+        return row
+
+    def get(self, market_id: str) -> MarketRow | None:
+        return self.session.get(MarketRow, market_id)
+
+
+class OpportunityRepository:
+    def __init__(self, session: Session):
+        self.session = session
+
+    def upsert(self, record: OpportunityRecord) -> tuple[OpportunityRow, bool]:
+        key = identity.opportunity_identity_key(record.market_id, record.selection, record.model_id)
+        row = _get_by_identity(self.session, OpportunityRow, key)
+        if row is None:
+            row = OpportunityRow(
+                opportunity_id=identity.public_id(key),
+                identity_key=key,
+                event_id=record.event_id,
+                market_id=record.market_id,
+                selection=record.selection.upper(),
+                model_id=record.model_id,
+                model_version=record.model_version,
+                first_detected_at=record.first_detected_at,
+                last_detected_at=record.last_detected_at,
+                last_qualifying_at=record.last_qualifying_at,
+                current_status=record.current_status,
+                data_environment=record.data_environment,
+            )
+            self.session.add(row)
+            self.session.flush()
+            return row, True
+        row.model_version = record.model_version
+        row.last_detected_at = max(row.last_detected_at, record.last_detected_at)
+        if record.last_qualifying_at is not None:
+            candidates = [c for c in (row.last_qualifying_at, record.last_qualifying_at) if c]
+            row.last_qualifying_at = max(candidates)
+        row.current_status = record.current_status
+        self.session.flush()
+        return row, False
+
+    def get(self, opportunity_id: str) -> OpportunityRow | None:
+        return self.session.get(OpportunityRow, opportunity_id)
+
+    def set_status(self, opportunity_id, status: str, at: datetime) -> OpportunityRow | None:
+        row = self.get(opportunity_id)
+        if row is None:
+            return None
+        row.current_status = status
+        row.last_detected_at = max(row.last_detected_at, at)
+        self.session.flush()
+        return row
+
+    @staticmethod
+    def _latest_observation_subquery():
+        """One row per opportunity: its most recent observation (window function)."""
+        return select(
+            ObservationRow.observation_id.label("observation_id"),
+            func.row_number()
+            .over(
+                partition_by=ObservationRow.opportunity_id,
+                order_by=ObservationRow.observed_at.desc(),
+            )
+            .label("rank"),
+        ).subquery()
+
+    def list(self, filters: OpportunityFilters, limit: int, offset: int):
+        latest = self._latest_observation_subquery()
+        statement = (
+            select(OpportunityRow, ObservationRow)
+            .join(ObservationRow, ObservationRow.opportunity_id == OpportunityRow.opportunity_id)
+            .join(latest, and_(latest.c.observation_id == ObservationRow.observation_id))
+            .where(latest.c.rank == 1)
+            .join(MarketRow, MarketRow.market_id == OpportunityRow.market_id)
+            .join(EventRow, EventRow.event_id == OpportunityRow.event_id)
+        )
+        if filters.environment != "all":
+            statement = statement.where(OpportunityRow.data_environment == filters.environment)
+        if filters.status:
+            statement = statement.where(OpportunityRow.current_status.in_(filters.status))
+        if filters.sport:
+            statement = statement.where(EventRow.sport == filters.sport)
+        if filters.league:
+            statement = statement.where(EventRow.league == filters.league)
+        if filters.market_type:
+            statement = statement.where(MarketRow.market_type == filters.market_type.upper())
+        if filters.is_live is not None:
+            statement = statement.where(MarketRow.is_live == filters.is_live)
+        if filters.min_expected_value is not None:
+            statement = statement.where(
+                func.cast(ObservationRow.expected_return, Numeric(18, 8))
+                >= Decimal(filters.min_expected_value)
+            )
+        if filters.detected_after:
+            statement = statement.where(OpportunityRow.first_detected_at >= filters.detected_after)
+        if filters.detected_before:
+            statement = statement.where(OpportunityRow.first_detected_at <= filters.detected_before)
+        total = self.session.scalar(select(func.count()).select_from(statement.subquery()))
+        rows = self.session.execute(
+            statement.order_by(OpportunityRow.last_detected_at.desc()).limit(limit).offset(offset)
+        ).all()
+        return [(opportunity, observation) for opportunity, observation in rows], int(total or 0)
+
+    def metrics(self, opportunity_ids: list[str]) -> dict[str, dict]:
+        if not opportunity_ids:
+            return {}
+        result: dict[str, dict] = {
+            opportunity_id: {
+                "observation_count": 0,
+                "trade_count": 0,
+                "best_probability_edge": None,
+                "best_expected_return": None,
+                "latest_observation_at": None,
+            }
+            for opportunity_id in opportunity_ids
+        }
+        for opportunity_id, observations, latest in self.session.execute(
+            select(
+                ObservationRow.opportunity_id,
+                func.count(),
+                func.max(ObservationRow.observed_at),
+            )
+            .where(ObservationRow.opportunity_id.in_(opportunity_ids))
+            .group_by(ObservationRow.opportunity_id)
+        ):
+            result[opportunity_id]["observation_count"] = int(observations)
+            result[opportunity_id]["latest_observation_at"] = latest
+        for opportunity_id, best_edge, best_return in self.session.execute(
+            select(
+                ObservationRow.opportunity_id,
+                func.max(func.cast(ObservationRow.probability_edge, Numeric(18, 8))),
+                func.max(func.cast(ObservationRow.expected_return, Numeric(18, 8))),
+            )
+            .where(ObservationRow.opportunity_id.in_(opportunity_ids))
+            .group_by(ObservationRow.opportunity_id)
+        ):
+            result[opportunity_id]["best_probability_edge"] = best_edge
+            result[opportunity_id]["best_expected_return"] = best_return
+        for opportunity_id, trades in self.session.execute(
+            select(DemoTradeRow.opportunity_id, func.count())
+            .where(DemoTradeRow.opportunity_id.in_(opportunity_ids))
+            .group_by(DemoTradeRow.opportunity_id)
+        ):
+            result[opportunity_id]["trade_count"] = int(trades)
+        return result
+
+
+class ObservationRepository:
+    def __init__(self, session: Session):
+        self.session = session
+
+    def insert(self, record: ObservationRecord) -> tuple[ObservationRow, bool]:
+        key = identity.observation_identity_key(
+            record.opportunity_id, record.observed_at, record.source, record.raw_record_id
+        )
+        row = _get_by_identity(self.session, ObservationRow, key)
+        if row is not None:
+            return row, False
+        row = ObservationRow(
+            observation_id=identity.public_id(key),
+            identity_key=key,
+            opportunity_id=record.opportunity_id,
+            observed_at=record.observed_at,
+            ingested_at=record.ingested_at,
+            source=record.source,
+            source_market_id=record.source_market_id,
+            market_price=Decimal(record.market_price),
+            market_odds_decimal=record.market_odds_decimal,
+            market_implied_probability=Decimal(record.market_implied_probability),
+            fair_price=record.fair_price,
+            fair_probability=record.fair_probability,
+            probability_edge=record.probability_edge,
+            expected_return=record.expected_return,
+            raw_edge=record.raw_edge,
+            net_edge=record.net_edge,
+            fee_per_contract=record.fee_per_contract,
+            allowances=dict(record.allowances),
+            available_liquidity=record.available_liquidity,
+            evaluated_quantity=record.evaluated_quantity,
+            decision=record.decision,
+            research_decision=record.research_decision,
+            settlement_basis=record.settlement_basis,
+            quote_age_seconds=record.quote_age_seconds,
+            book_state=record.book_state,
+            raw_record_id=record.raw_record_id,
+            data_environment=record.data_environment,
+        )
+        self.session.add(row)
+        self.session.flush()
+        return row, True
+
+    def latest(self, opportunity_id: str) -> ObservationRow | None:
+        return self.session.scalars(
+            select(ObservationRow)
+            .where(ObservationRow.opportunity_id == opportunity_id)
+            .order_by(ObservationRow.observed_at.desc())
+            .limit(1)
+        ).first()
+
+    def list_for_opportunity(self, opportunity_id: str, limit: int, offset: int):
+        base = select(ObservationRow).where(ObservationRow.opportunity_id == opportunity_id)
+        total = self.session.scalar(
+            select(func.count()).select_from(
+                select(ObservationRow.observation_id)
+                .where(ObservationRow.opportunity_id == opportunity_id)
+                .subquery()
+            )
+        )
+        rows = self.session.scalars(
+            base.order_by(ObservationRow.observed_at.desc()).limit(limit).offset(offset)
+        ).all()
+        return list(rows), int(total or 0)
+
+
+class TradeRepository:
+    def __init__(self, session: Session):
+        self.session = session
+
+    def upsert(self, record: DemoTradeRecord) -> tuple[DemoTradeRow, bool]:
+        key = identity.trade_identity_key(
+            record.opportunity_id, record.opened_at, record.strategy_id
+        )
+        row = _get_by_identity(self.session, DemoTradeRow, key)
+        if row is not None:
+            return row, False
+        row = DemoTradeRow(
+            demo_trade_id=identity.public_id(key),
+            identity_key=key,
+            opportunity_id=record.opportunity_id,
+            event_id=record.event_id,
+            market_id=record.market_id,
+            selection=record.selection.upper(),
+            strategy_id=record.strategy_id,
+            strategy_version=record.strategy_version,
+            status=record.status,
+            opened_at=record.opened_at,
+            closed_at=record.closed_at,
+            stake=Decimal(record.stake),
+            quantity=Decimal(record.quantity),
+            entry_price=Decimal(record.entry_price),
+            entry_fair_probability=record.entry_fair_probability,
+            entry_probability_edge=record.entry_probability_edge,
+            entry_expected_return=record.entry_expected_return,
+            entry_fee_per_contract=record.entry_fee_per_contract,
+            is_simulated=True,
+            data_environment=record.data_environment,
+        )
+        self.session.add(row)
+        self.session.flush()
+        return row, True
+
+    def get(self, demo_trade_id: str) -> DemoTradeRow | None:
+        return self.session.get(DemoTradeRow, demo_trade_id)
+
+    def list(self, filters: TradeFilters, limit: int, offset: int):
+        statement = (
+            select(DemoTradeRow)
+            .join(EventRow, EventRow.event_id == DemoTradeRow.event_id)
+            .join(MarketRow, MarketRow.market_id == DemoTradeRow.market_id)
+        )
+        if filters.environment != "all":
+            statement = statement.where(DemoTradeRow.data_environment == filters.environment)
+        if filters.status:
+            statement = statement.where(DemoTradeRow.status.in_(filters.status))
+        if filters.sport:
+            statement = statement.where(EventRow.sport == filters.sport)
+        if filters.event_id:
+            statement = statement.where(DemoTradeRow.event_id == filters.event_id)
+        if filters.strategy_id:
+            statement = statement.where(DemoTradeRow.strategy_id == filters.strategy_id)
+        if filters.opened_after:
+            statement = statement.where(DemoTradeRow.opened_at >= filters.opened_after)
+        if filters.opened_before:
+            statement = statement.where(DemoTradeRow.opened_at <= filters.opened_before)
+        total = self.session.scalar(
+            select(func.count()).select_from(statement.order_by(None).subquery())
+        )
+        rows = self.session.scalars(
+            statement.order_by(DemoTradeRow.opened_at.desc()).limit(limit).offset(offset)
+        ).all()
+        return list(rows), int(total or 0)
+
+    def apply_settlement(self, demo_trade_id: str, settlement: TradeSettlement) -> DemoTradeRow:
+        row = self.get(demo_trade_id)
+        if row is None:
+            raise KeyError(demo_trade_id)
+        row.status = settlement.result
+        row.settlement_price = settlement.settlement_price
+        row.payout = settlement.payout
+        row.gross_pnl = settlement.gross_pnl
+        row.net_pnl = settlement.net_pnl
+        row.return_fraction = settlement.return_fraction
+        row.closed_at = settlement.closed_at
+        self.session.flush()
+        return row

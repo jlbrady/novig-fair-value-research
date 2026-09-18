@@ -1,0 +1,214 @@
+"""SQLAlchemy 2.0 models. Decimals are stored as text to stay exact on SQLite and portable.
+
+See docs/PERSISTENCE_AND_API_SPEC.md §3 for the column contract.
+"""
+
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import (
+    Boolean,
+    ForeignKey,
+    Index,
+    String,
+    Text,
+    TypeDecorator,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+class DecimalText(TypeDecorator):
+    """Exact decimal storage as text; no float round-trip on SQLite."""
+
+    impl = Text
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        return str(Decimal(str(value)))
+
+    def process_result_value(self, value, dialect):
+        return None if value is None else Decimal(str(value))
+
+
+class JSONText(TypeDecorator):
+    """Small JSON payloads without a dialect-specific JSON type."""
+
+    impl = Text
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        import json
+
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
+
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return None
+        import json
+
+        return json.loads(value)
+
+
+class UtcDateTime(TypeDecorator):
+    """Timezone-aware UTC storage as ISO text, so reads stay aware on SQLite too."""
+
+    impl = Text
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            raise ValueError("naive datetime refused")
+        return value.astimezone(UTC).isoformat()
+
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return None
+        parsed = datetime.fromisoformat(value)
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class TimestampMixin:
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utc_now, onupdate=utc_now)
+
+
+class EventRow(TimestampMixin, Base):
+    __tablename__ = "events"
+
+    event_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    identity_key: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    sport: Mapped[str] = mapped_column(String(48))
+    league: Mapped[str] = mapped_column(String(48))
+    home_participant: Mapped[str] = mapped_column(String(120))
+    away_participant: Mapped[str] = mapped_column(String(120))
+    display_name: Mapped[str] = mapped_column(String(240), default="")
+    scheduled_start: Mapped[datetime] = mapped_column(UtcDateTime, index=True)
+    state: Mapped[str] = mapped_column(String(24), default="scheduled")
+    result: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    provider_refs: Mapped[dict[str, Any]] = mapped_column(JSONText, default=dict)
+    data_environment: Mapped[str] = mapped_column(String(16), default="live", index=True)
+
+    __table_args__ = (Index("ix_events_sport_league", "sport", "league"),)
+
+
+class MarketRow(TimestampMixin, Base):
+    __tablename__ = "markets"
+
+    market_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    identity_key: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    event_id: Mapped[str] = mapped_column(ForeignKey("events.event_id"), index=True)
+    market_type: Mapped[str] = mapped_column(String(24))
+    period: Mapped[str] = mapped_column(String(32), default="FULL_GAME")
+    strike: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    is_live: Mapped[bool] = mapped_column(Boolean, default=False)
+    venue: Mapped[str] = mapped_column(String(24), default="kalshi")
+    venue_ticker: Mapped[str | None] = mapped_column(String(96), nullable=True, index=True)
+    venue_event_ticker: Mapped[str | None] = mapped_column(String(96), nullable=True)
+    yes_side: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    data_environment: Mapped[str] = mapped_column(String(16), default="live", index=True)
+
+    __table_args__ = (Index("ix_markets_type_period", "market_type", "period"),)
+
+
+class OpportunityRow(TimestampMixin, Base):
+    __tablename__ = "opportunities"
+
+    opportunity_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    identity_key: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    event_id: Mapped[str] = mapped_column(ForeignKey("events.event_id"), index=True)
+    market_id: Mapped[str] = mapped_column(ForeignKey("markets.market_id"), index=True)
+    selection: Mapped[str] = mapped_column(String(16))
+    model_id: Mapped[str] = mapped_column(String(64))
+    model_version: Mapped[str] = mapped_column(String(64))
+    first_detected_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    last_detected_at: Mapped[datetime] = mapped_column(UtcDateTime, index=True)
+    last_qualifying_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    current_status: Mapped[str] = mapped_column(String(24), default="active", index=True)
+    data_environment: Mapped[str] = mapped_column(String(16), default="live", index=True)
+
+    __table_args__ = (Index("ix_opportunities_market_selection", "market_id", "selection"),)
+
+
+class ObservationRow(Base):
+    __tablename__ = "observations"
+
+    observation_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    identity_key: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    opportunity_id: Mapped[str] = mapped_column(
+        ForeignKey("opportunities.opportunity_id"), index=True
+    )
+    observed_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    ingested_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    source: Mapped[str] = mapped_column(String(32))
+    source_market_id: Mapped[str | None] = mapped_column(String(96), nullable=True)
+    market_price: Mapped[Decimal] = mapped_column(DecimalText)
+    market_odds_decimal: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    market_implied_probability: Mapped[Decimal] = mapped_column(DecimalText)
+    fair_price: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    fair_probability: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    probability_edge: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    expected_return: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    raw_edge: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    net_edge: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    fee_per_contract: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    allowances: Mapped[dict[str, Any]] = mapped_column(JSONText, default=dict)
+    available_liquidity: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    evaluated_quantity: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    decision: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    research_decision: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    settlement_basis: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    quote_age_seconds: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    book_state: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    raw_record_id: Mapped[str | None] = mapped_column(String(96), nullable=True)
+    data_environment: Mapped[str] = mapped_column(String(16), default="live", index=True)
+
+    __table_args__ = (
+        Index("ix_observations_opportunity_observed", "opportunity_id", "observed_at"),
+    )
+
+
+class DemoTradeRow(TimestampMixin, Base):
+    __tablename__ = "demo_trades"
+
+    demo_trade_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    identity_key: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    opportunity_id: Mapped[str] = mapped_column(
+        ForeignKey("opportunities.opportunity_id"), index=True
+    )
+    event_id: Mapped[str] = mapped_column(ForeignKey("events.event_id"), index=True)
+    market_id: Mapped[str] = mapped_column(ForeignKey("markets.market_id"), index=True)
+    selection: Mapped[str] = mapped_column(String(16))
+    strategy_id: Mapped[str] = mapped_column(String(64))
+    strategy_version: Mapped[str] = mapped_column(String(64), default="unversioned")
+    status: Mapped[str] = mapped_column(String(16), default="open", index=True)
+    opened_at: Mapped[datetime] = mapped_column(UtcDateTime, index=True)
+    closed_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    stake: Mapped[Decimal] = mapped_column(DecimalText)
+    quantity: Mapped[Decimal] = mapped_column(DecimalText)
+    entry_price: Mapped[Decimal] = mapped_column(DecimalText)
+    entry_fair_probability: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    entry_probability_edge: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    entry_expected_return: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    entry_fee_per_contract: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    settlement_price: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    payout: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    gross_pnl: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    net_pnl: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    return_fraction: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
+    data_environment: Mapped[str] = mapped_column(String(16), default="live", index=True)

@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     kalshi_api_base: str = "https://external-api.kalshi.com/trade-api/v2"
     kalshi_ws_url: str = "wss://external-api-ws.kalshi.com/trade-api/ws/v2"
     data_dir: Path = Path("data")
+    database_url: str = "sqlite:///data/research.db"
+    api_allowed_origins: str = "http://localhost:3000"
 
 
 class Providers(Model):
