@@ -18,8 +18,11 @@ prices are worth. Last-trade calibration is useless (nearly every market trades 
 `data/raw/kalshi_historical_markets.jsonl` (public `GET /historical/markets`, five series),
 `data/raw/kalshi_horizon_trades.jsonl` (public `GET /markets/trades` with `max_ts = close −
 3600`), `data/derived/kalshi_calibration_horizon.json`,
-`research/kalshi_calibration_horizon.py`. 60 paced requests; 52 of 60 markets had a trade at
-least one hour before close.
+`research/kalshi_calibration_horizon.py`. Prices are the average of up to five most recent
+prints at or before the horizon (a single print alternates across the spread). Two runs:
+60 candidates (52 scored) and 200 candidates (52 scored) — **148 of 200 settled markets had
+no trade at all more than an hour before close**, so the horizon sample is limited by
+pre-horizon liquidity, not by requests.
 
 ## Findings
 - EMPIRICAL OBSERVATION (T−60min, YES side, 52 settled markets across KXMLBGAME,
@@ -49,6 +52,12 @@ horizon; series are pooled only in the summary.
 ## Unresolved Questions
 Whether a larger sample would resolve a real favourite–longshot tilt; and whether the
 venue's calibration differs by liquidity or by time-to-close.
+
+Note added after the larger sample: 148 of 200 settled markets never traded in the window
+ending an hour before close, so a materially larger horizon sample would have to reach much
+deeper into the settled history (or use a nearer horizon). The current point estimate has
+therefore not changed between samples, and the pre-horizon thinness is itself a reusable
+observation about these series.
 
 ## Risks / Failure Modes
 Print prices alternate across the spread, so a single print is a noisy proxy for the mid;

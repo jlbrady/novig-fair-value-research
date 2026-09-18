@@ -26,7 +26,8 @@ API = "https://external-api.kalshi.com/trade-api/v2"
 HISTORICAL = Path("data/raw/kalshi_historical_markets.jsonl")
 OUT = Path("data/derived/kalshi_calibration_horizon.json")
 HORIZON_SECONDS = 3600
-REQUEST_BUDGET = 80
+REQUEST_BUDGET = 260
+RECENT_PRINTS = 5
 BUCKETS = ("0.00-0.10", "0.10-0.25", "0.25-0.50", "0.50-0.75", "0.75-0.90", "0.90-1.00")
 
 
@@ -92,9 +93,12 @@ def horizon_price(http, market, store):
     trades = payload.get("trades") or []
     if not trades:
         return None, "no trade before horizon"
-    latest = max(trades, key=lambda trade: trade["created_time"])
+    # A single print is noisy because prints alternate across the spread, so average the
+    # most recent prints at or before the horizon.
+    latest = sorted(trades, key=lambda trade: trade["created_time"], reverse=True)[:RECENT_PRINTS]
     try:
-        return Decimal(str(latest["no_price_dollars"])), latest["created_time"]
+        prices = [Decimal(str(trade["no_price_dollars"])) for trade in latest]
+        return sum(prices) / len(prices), latest[0]["created_time"]
     except (KeyError, InvalidOperation):
         return None, "unreadable price"
 

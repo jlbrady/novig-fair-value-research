@@ -63,7 +63,8 @@ def test_horizon_price_takes_the_latest_trade_before_the_horizon():
     )
     market = {"ticker": "T", "close_time": "2026-09-18T00:00:00Z"}
     price, stamp = horizon_price(client, market, store)
-    assert price == Decimal("0.60")
+    # Average of the most recent prints at or before the horizon: (0.40 + 0.60) / 2.
+    assert price == Decimal("0.50")
     assert stamp == "2026-09-17T23:00:00Z"
     assert client.requests[0]["max_ts"] == int(
         __import__("datetime")
