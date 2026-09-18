@@ -85,3 +85,14 @@
   price, and do not read that closure as evidence that the family is mispriced. The matched
   period families are the tight ones (first-half spread needs 7.2 cents of mid staleness,
   first-half total 5.9), so no capture is justified by structure alone.
+- 2026-09-18 (fee multipliers, primary source): read the maker multiplier from the published
+  fee table instead of inferring it, after validating the table's column alignment against live
+  public series metadata (`KXBTCY` 0/0 and three sports series agree; `KXMLBGAME` differs only
+  because the series' taker multiplier was lowered to 0.5 after the schedule's 2026-07-07
+  effective date, with the event override still at 1). Consequences: `KXMLBGAME`'s maker
+  multiplier is 1, so at the pregame 0.5 taker multiplier the maker fee is half the taker fee,
+  not a quarter - the "maker is always 25% of taker" shortcut does not hold when the series'
+  taker multiplier has been discounted. A series absent from the table keeps the published
+  defaults and a *bounded* maker multiplier (taker 1; maker 0 unless the fee type indicates a
+  maker leg), so `KXNFLSPREAD`'s maker fee stays a range and the conservative end is used. No
+  gate, threshold or approval changes.

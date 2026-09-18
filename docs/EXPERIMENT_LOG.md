@@ -138,6 +138,25 @@ one poll per sport is a coverage snapshot, not a licence catalogue, and the fami
 mapping is inferred from key naming; both limitations are recorded in the artifact rather than
 converted into a positive claim. Artifact: `data/derived/provider_market_coverage.json`.
 
+## E015 — Per-series fee multipliers read from the published schedule
+
+Hypothesis: the maker multiplier for a matched series can be read from the venue's own fee
+table rather than bounded by inference. Dataset: the retained fee schedule PDF (effective
+2026-07-07, sha256 `c326a69f...`), plus seven bounded public `GET /series/{ticker}` reads.
+Method: `research/fee_multiplier_table.py` extracts the `Non-Standard Fees` table (79 series
+rows, including rows whose description wraps onto preceding lines) and cross-checks its taker
+column against live public metadata. Results: the schedule's taker column agrees with the live
+API on four of five listed series checked, including the discriminating `KXBTCY` row (0/0 in
+both), so the same row's maker column is read rather than inferred. `KXMLBGAME` is the single
+disagreement and it is a schedule-age artefact, not a parsing error: the table publishes 1/1
+while the series now reports a 0.5 taker multiplier with an event override of 1 effective at
+start. `KXNFLSPREAD` and `KXEPLTOTAL` are absent from the table, so they keep the published
+defaults (taker 1; maker 0 unless the fee type indicates a maker leg) and are reported as a
+bound, not a value. Red team: the table's columns come from a layout-preserving text
+extraction, so column alignment is validated by the independent API cross-check rather than
+assumed, and an unlisted series stays unresolved between the two defensible readings instead of
+being quoted as free. Artifact: `data/derived/fee_multiplier_table.json`.
+
 ## E013 — Cycle 10 (recorded after the Cycle 11 entry): fee regime, primary-source fee verification, and the two escapes
 
 Hypothesis: one of Cycle 10's two escapes from the taker rejection survives - outcome data can shrink the 0.045 allowance stack, or passive/maker entry changes the fee basis enough to make the measured dislocation viable. Dataset: public Kalshi series/event/fee-change reads for six matched events; the official fee schedule PDF; saved captures and 4,000 public prints. Method: `research/event_fee_regimes.py` (16 requests), `research/outcome_calibration.py` (6 requests, saved-capture join), `research/passive_fill_measurement.py` (zero requests), plus a retrying fetch of the fee schedule. Findings: (1) the MLB discount multiplier ends at scheduled start - two matched events carry `fee_multiplier_override: 1` with `last_updated_ts` equal to kickoff, and a third has a scheduled change at its 01:38Z kickoff, so the recorded 0.5 pregame multiplier is only valid before the boundary; `src/nfr/fees.py` now resolves and re-resolves the regime on every scoring pass. (2) The fee schedule PDF is retrievable (retained, sha256 `c326a69f596a11e8f8be2620402d39a8d4823920c21cc97c93a114d862699601`, effective 2026-07-07) and states the maker formula `round up(M x 0.0175 x C x P x (1-P))` with maker `M` defaulting to 0; the modeled taker fee reproduces all 21 published rows at 1 and 100 contracts (42 checks, 0 mismatches). (3) Outcome calibration is reproducible but unusable here: 0 matched contracts settled, and 475 settled contract sides would be needed to detect a 0.045 error at 95% (2,401 for 0.02, 9,604 for 0.01). (4) Passive entry clears the fee and fills (1,323 taker-YES fills for 323,404 contracts in the 20.6 pregame minutes at a resting 0.50 NO bid, with zero below-0.50 taker-NO buys) and still fails: +0.0129 net before allowances, -0.0321 after, 2.86x short of the required raw edge, with a 71.3% allowance reduction needed (61.6% even with no maker fee). Red team: one alternate-line observation with a market-level clock and a carried book bounds the best case; the fill window is one live-traded event and does not price selection cost; the power model is optimistic about independence; maker multipliers on 0.5-multiplier series are reported under both readings. 164 tests pass. Detail: docs/CYCLE10_REPORT.md.

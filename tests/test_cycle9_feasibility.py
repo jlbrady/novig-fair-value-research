@@ -106,8 +106,8 @@ def test_fee_only_bound_separates_refresh_gate_from_price_clock():
 
 
 def test_fee_only_bound_reports_no_ratio_when_best_edge_is_negative():
-    entry = fee_only_bound([bound_row("MLB", "-0.0028078", "0.01")])["subsets"][
-        "refresh_gate"
-    ]["MLB"]
+    entry = fee_only_bound([bound_row("MLB", "-0.0028078", "0.01")])["subsets"]["refresh_gate"][
+        "MLB"
+    ]
     assert entry["best_raw_edge"] == "-0.0028078"
     assert entry["fee_only_ratio"] is None

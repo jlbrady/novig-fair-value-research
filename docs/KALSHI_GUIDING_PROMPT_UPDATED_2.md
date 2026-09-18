@@ -428,6 +428,18 @@ family is simultaneously wide and source-matched, so a bounded capture (step 2) 
 justified by structure**: the remaining path is a different sharp source for a wide family, or
 settlement evidence at the sample sizes above, not another window on this provider's universe.
 
+**Step 4 result, per-series multipliers (2026-09-18, `research/fee_multiplier_table.py`, seven
+bounded public GETs).** The retained schedule's `Non-Standard Fees` table (79 series rows) is
+now parsed rather than bounded by inference, and its taker column is validated against live
+public series metadata: `KXBTCY` (0/0), `KXNFLGAME`, `KXATPMATCH` and `KXWTAMATCH` agree
+exactly, and the single `KXMLBGAME` disagreement is a schedule-age artefact (the table publishes
+1/1 while the series now reports a 0.5 taker multiplier with an event override of 1 effective at
+start). Two consequences are recorded in the decision log: `KXMLBGAME`'s maker multiplier is 1,
+so at the pregame discounted taker multiplier the maker fee is *half* the taker fee rather than a
+quarter; and a series absent from the table (`KXNFLSPREAD`, `KXEPLTOTAL`) keeps the published
+defaults and a bounded, not quoted, maker multiplier. The authoritative settlement-bound and
+account-precision gaps remain open; no gate, threshold or approval changed.
+
 ## RETAINED CHECKLIST — Cycle 9/10 (completed; retained for provenance)
 
 Proceed in order where possible; preserve completed integration evidence.

@@ -24,3 +24,6 @@ asyncio_mode = "auto"
 
 [tool.ruff]
 line-length = 100
+# Archived Novig memos are superseded provenance, not live code; a formatter must not
+# rewrite their embedded examples.
+exclude = ["docs/archive"]
