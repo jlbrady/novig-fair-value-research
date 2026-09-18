@@ -1,0 +1,41 @@
+{
+  "items": [
+    {
+      "allowances": {
+        "allowance": "0.045",
+        "fair_reason": "synthetic seed row",
+        "fair_valid": true,
+        "fee_multiplier": "1",
+        "uncertainty": "0.02"
+      },
+      "available_liquidity": 500.0,
+      "book_state": "READY",
+      "data_environment": "synthetic",
+      "decision": "DIAGNOSTIC_ONLY",
+      "evaluated_quantity": null,
+      "expected_return": -0.035,
+      "fair_price": 0.45,
+      "fair_probability": 0.45,
+      "fee_per_contract": 0.02,
+      "ingested_at": "2026-09-18T06:00:00Z",
+      "market_id": "mkt_fc841ab28d2132f0054bc85faed79dda",
+      "market_implied_probability": 0.42,
+      "market_odds_decimal": null,
+      "market_price": 0.42,
+      "net_edge": -0.035,
+      "observation_id": "obs_ef8fda9d2b04972fb9f563ed81b50708",
+      "observed_at": "2026-09-18T06:00:00Z",
+      "opportunity_id": "opp_c0f4b6a811f873782c8bc9cc535f12f8",
+      "probability_edge": 0.03,
+      "quote_age_seconds": 12.0,
+      "raw_edge": 0.03,
+      "research_decision": "SYNTHETIC_DEMO",
+      "selection": "HOME",
+      "settlement_basis": null,
+      "source": "owls_insight"
+    }
+  ],
+  "limit": 50,
+  "offset": 0,
+  "total": 1
+}

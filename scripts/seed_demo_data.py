@@ -50,6 +50,7 @@ def row(index: int, *, ask: str, fair: str, edge: str, minute: int = 0) -> dict:
         "yes_side": "HOME",
         "side": "HOME",
         "received_at": observed,
+        "ingested_at": observed,
         "latest_quote_received_at": observed,
         "ask": ask,
         "fair_probability": fair,

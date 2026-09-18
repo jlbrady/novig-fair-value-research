@@ -161,7 +161,15 @@ def record_row(
         observed_at = _aware(raw_received_at)
         if observed_at is None:
             return reject("MISSING_OR_NAIVE_RECEIVED_AT")
-    ingested_at = datetime.now(UTC)
+    # An explicit ingestion time is honoured so a deterministic dataset (the integration
+    # fixtures) can be byte-stable; a present-but-naive value still fails closed.
+    raw_ingested_at = row.get("ingested_at")
+    if raw_ingested_at in (None, ""):
+        ingested_at = datetime.now(UTC)
+    else:
+        ingested_at = _aware(raw_ingested_at)
+        if ingested_at is None:
+            return reject("MISSING_OR_NAIVE_INGESTED_AT")
     environment = str(row.get("data_environment") or environment)
     raw_edge = _decimal(row, "raw_edge")
     net_edge = _decimal(row, "net_edge")
