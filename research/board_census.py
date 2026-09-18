@@ -392,7 +392,17 @@ def main(argv=None):
             database_url=args.database_url,
         )
     )
-    print(json.dumps(summary["overall"], indent=2, default=str))
+    print(
+        json.dumps(
+            {
+                **summary["overall"],
+                "requests_used": summary["requests_used"],
+                "request_limits": summary["request_limits"],
+            },
+            indent=2,
+            default=str,
+        )
+    )
     return 0
 
 

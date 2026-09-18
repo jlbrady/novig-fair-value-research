@@ -47,7 +47,6 @@ __all__ = [
     "PersistentBudget",
     "Runner",
     "load_limits",
-    "subprocess_cycle",
 ]
 
 
@@ -162,15 +161,41 @@ class PersistentBudget:
     def reserve(self, provider: str) -> int:
         """Consume one attempt. Raises before returning if the budget is exhausted."""
 
+        self.reserve_amount(provider, 1)
+        return self.spent[provider]
+
+    def reserve_amount(self, provider: str, amount: int) -> int:
+        """Reserve a bounded block of attempts before a worker starts.
+
+        A crash leaves the whole block consumed. The runner refunds the unused portion only
+        after the worker reports what it actually attempted, so the ledger can over-count
+        but never under-count.
+        """
+
         if provider not in self.limits:
             raise KeyError(f"unknown budget line {provider!r}")
+        amount = int(amount)
+        if amount < 0:
+            raise ValueError("reservation must not be negative")
         self.roll()
-        if self.spent[provider] >= self.limits[provider]:
+        if self.spent[provider] + amount > self.limits[provider]:
             raise BudgetExceeded(f"{provider} attempt budget exhausted for this window")
-        self.spent[provider] += 1
-        self._total_reserved[provider] += 1
+        self.spent[provider] += amount
+        self._total_reserved[provider] += amount
         self._persist()
         return self.spent[provider]
+
+    def refund(self, provider: str, amount: int) -> None:
+        """Return a reservation that the worker provably did not use."""
+
+        if provider not in self.limits:
+            raise KeyError(f"unknown budget line {provider!r}")
+        amount = int(amount)
+        if amount < 0 or amount > self.spent[provider]:
+            raise ValueError("refund must be between zero and the current spend")
+        if amount:
+            self.spent[provider] -= amount
+            self._persist()
 
     def remaining(self) -> dict[str, int]:
         return {key: self.limits[key] - self.spent[key] for key in self.limits}
@@ -214,38 +239,6 @@ class CycleOutcome:
         if self.skipped:
             record["skipped"] = self.skipped
         return record
-
-
-def subprocess_cycle(
-    argv: Sequence[str], *, cwd: Path | None = None, timeout: float | None = None
-) -> Callable[[str, dict[str, int]], dict[str, Any]]:
-    """Build a cycle that runs one bounded worker command and reports its result.
-
-    The runner owns scheduling and budget accounting; the worker owns the provider calls.
-    A non-zero exit is a failed cycle, which triggers backoff.
-    """
-
-    def cycle(window_key: str, residual: dict[str, int]) -> dict[str, Any]:
-        completed = subprocess.run(
-            list(argv),
-            cwd=str(cwd) if cwd else None,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
-        if completed.returncode != 0:
-            raise RuntimeError(
-                f"worker exited {completed.returncode}: {completed.stderr.strip()[:400]}"
-            )
-        return {
-            "command": list(argv),
-            "window_key": window_key,
-            "residual_budget": dict(residual),
-            "stdout": completed.stdout.strip()[:4000],
-        }
-
-    return cycle
 
 
 class Runner:
@@ -455,6 +448,131 @@ class Runner:
             self.sleeper(slice_seconds)
             remaining -= slice_seconds
         return True
+
+    # -- worker integration ----------------------------------------------------
+
+    @staticmethod
+    def _worker_reservations(argv: Sequence[str], residual: Mapping[str, int]) -> dict[str, int]:
+        """Read the worker's declared limits and reserve a bounded block for one cycle.
+
+        Recognised worker flags are ``--owls-limit`` and ``--rest-limit``. If a worker does
+        not declare HTTP limits, the HTTP residual is reserved for the cycle: that may stop
+        later cycles after a crash, but it can never under-count an external attempt.
+        WebSocket usage is one connection per worker invocation by construction and is not a
+        cumulative request counter, so it stays outside this block reservation.
+        """
+
+        declared: dict[str, int] = {}
+        for provider, flag in (
+            ("owls", "--owls-limit"),
+            ("kalshi_rest", "--rest-limit"),
+        ):
+            for index, value in enumerate(argv):
+                if value == flag and index + 1 < len(argv):
+                    declared[provider] = max(0, int(argv[index + 1]))
+                elif value.startswith(f"{flag}="):
+                    declared[provider] = max(0, int(value.split("=", 1)[1]))
+
+        if declared:
+            return declared
+        return {
+            key: max(0, int(value))
+            for key, value in residual.items()
+            if key in {"owls", "kalshi_rest"}
+        }
+
+    @staticmethod
+    def _worker_attempts(stdout: str) -> dict[str, int] | None:
+        """Parse the worker's JSON usage report, if it emitted one."""
+
+        payload: Any = None
+        try:
+            payload = json.loads(stdout)
+        except ValueError:
+            for line in reversed(stdout.splitlines()):
+                try:
+                    payload = json.loads(line)
+                    break
+                except ValueError:
+                    continue
+        if not isinstance(payload, dict):
+            return None
+
+        attempts: dict[str, int] = {}
+        for key in ("request_attempts", "requests_used"):
+            counts = payload.get(key)
+            if isinstance(counts, dict):
+                for provider, value in counts.items():
+                    if provider in AUTHORIZED_LIMITS:
+                        attempts[provider] = int(value)
+        return attempts or None
+
+    def worker_cycle(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: Path | None = None,
+        timeout: float | None = None,
+    ) -> Callable[[str, dict[str, int]], dict[str, Any]]:
+        """Run one bounded worker while enforcing this runner's persistent budget.
+
+        The worker's declared limits are reserved before launch. A successful worker must
+        report its actual attempts as ``request_attempts`` or ``requests_used`` JSON; the
+        unused reservation is then refunded. A missing report leaves the full reservation
+        consumed, which is conservative by design.
+        """
+
+        command = list(argv)
+        if not command:
+            raise ValueError("worker command must not be empty")
+
+        def cycle(window_key: str, residual: dict[str, int]) -> dict[str, Any]:
+            reservations = self._worker_reservations(command, residual)
+            available = self.budget.remaining()
+            for provider, amount in reservations.items():
+                if amount > available.get(provider, 0):
+                    raise BudgetExceeded(
+                        f"{provider} has {available.get(provider, 0)} remaining but the "
+                        f"worker requested {amount}"
+                    )
+            for provider, amount in reservations.items():
+                self.budget.reserve_amount(provider, amount)
+
+            completed = subprocess.run(
+                command,
+                cwd=str(cwd) if cwd else None,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+            if completed.returncode != 0:
+                # The reservation intentionally remains spent: the worker may have made
+                # requests before failing, and under-counting is the unsafe direction.
+                raise RuntimeError(
+                    f"worker exited {completed.returncode}: {completed.stderr.strip()[:400]}"
+                )
+
+            actual = self._worker_attempts(completed.stdout)
+            if actual is not None:
+                for provider, reserved in reservations.items():
+                    used = actual.get(provider, reserved)
+                    if used > reserved:
+                        raise RuntimeError(
+                            f"worker used {used} {provider} attempts but only reserved {reserved}"
+                        )
+                    self.budget.refund(provider, reserved - used)
+
+            return {
+                "command": command,
+                "window_key": window_key,
+                "reserved_budget": reservations,
+                "actual_attempts": actual,
+                "residual_budget": self.budget.remaining(),
+                "stdout": completed.stdout.strip()[:4000],
+            }
+
+        return cycle
 
     # -- main loop -------------------------------------------------------------
 

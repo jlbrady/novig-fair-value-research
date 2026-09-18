@@ -14,7 +14,7 @@ from nfr.prospective import ProspectiveLedger, summarise
 from nfr.providers import OddsAPI
 from nfr.replay import replay
 from nfr.research_memory import Experiment, ResearchMemory
-from nfr.runner import Runner, load_limits, subprocess_cycle
+from nfr.runner import Runner, load_limits
 from nfr.sports import PROFILES, profile
 from nfr.storage import Store, dumps
 
@@ -111,15 +111,15 @@ def main():
                 parser.error("--worker is required unless --dry-run is set")
             runner = Runner(
                 settings.data_dir,
-                cycle=subprocess_cycle(
-                    shlex.split(args.worker),
-                    cwd=Path.cwd(),
-                    timeout=args.cycle_timeout,
-                ),
                 limits=limits,
                 interval_seconds=args.interval,
                 window_seconds=args.window_seconds,
                 max_cycles=args.cycles,
+            )
+            runner.cycle = runner.worker_cycle(
+                shlex.split(args.worker),
+                cwd=Path.cwd(),
+                timeout=args.cycle_timeout,
             )
         print(dumps(runner.run()))
         return

@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 from datetime import UTC, datetime
 
 import pytest
@@ -68,6 +69,20 @@ def test_budget_ledger_refuses_a_different_limit_set(tmp_path):
     PersistentBudget(tmp_path / "b.json", {"owls": 2}, 3600, clock=clock)
     with pytest.raises(ValueError, match="refusing to reinterpret"):
         PersistentBudget(tmp_path / "b.json", {"owls": 3}, 3600, clock=clock)
+
+
+def test_budget_can_reserve_a_worker_block_and_refund_the_unused_part(tmp_path):
+    clock = FakeClock()
+    budget = PersistentBudget(tmp_path / "b.json", {"owls": 5, "kalshi_rest": 5}, 3600, clock=clock)
+
+    budget.reserve_amount("owls", 4)
+    budget.reserve_amount("kalshi_rest", 3)
+    budget.refund("owls", 2)
+    budget.refund("kalshi_rest", 1)
+
+    assert budget.spent == {"owls": 2, "kalshi_rest": 2}
+    assert budget.remaining() == {"owls": 3, "kalshi_rest": 3}
+    assert budget.snapshot()["total_reserved"] == {"owls": 4, "kalshi_rest": 3}
 
 
 def test_authorized_limits_may_be_lowered_but_not_raised(tmp_path):
@@ -177,6 +192,46 @@ def test_consecutive_failures_back_off_and_stay_bounded(tmp_path):
     assert status["cycles_completed"] == 0
     assert clock.now - started == 15  # 5s then 10s, no sleep after the final attempt
     assert status["recent_cycles"][-1]["error"].startswith("RuntimeError: provider down")
+
+
+def test_worker_cycle_reconciles_reported_attempts_into_the_persistent_budget(tmp_path):
+    clock = FakeClock()
+    runner = make_runner(
+        tmp_path,
+        clock,
+        None,
+        limits={"owls": 5, "kalshi_rest": 5, "websocket": 1},
+        max_cycles=1,
+    )
+    runner.cycle = runner.worker_cycle(
+        [
+            sys.executable,
+            "-c",
+            ("import json; print(json.dumps({'request_attempts': {'owls': 2, 'kalshi_rest': 1}}))"),
+        ]
+    )
+
+    status = runner.run()
+
+    assert status["cycles_completed"] == 1
+    assert status["budget"]["spent"] == {"owls": 2, "kalshi_rest": 1, "websocket": 0}
+
+
+def test_worker_failure_keeps_the_reservation_instead_of_undercounting(tmp_path):
+    clock = FakeClock()
+    runner = make_runner(
+        tmp_path,
+        clock,
+        None,
+        limits={"owls": 5, "kalshi_rest": 5, "websocket": 1},
+        max_cycles=1,
+    )
+    runner.cycle = runner.worker_cycle([sys.executable, "-c", "raise SystemExit(3)"])
+
+    status = runner.run()
+
+    assert status["cycles_failed"] == 1
+    assert status["budget"]["spent"] == {"owls": 5, "kalshi_rest": 5, "websocket": 0}
 
 
 def test_second_runner_is_refused_while_another_process_is_active(tmp_path):

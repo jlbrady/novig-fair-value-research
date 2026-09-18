@@ -148,7 +148,8 @@ or the stop flag ends the run. There is no live order path.
 
 # eight bounded cycles, five minutes apart, one recorder window per cycle
 .venv/bin/kalshi-research runner-start --cycles 8 --interval 300 \
-    --worker ".venv/bin/python research/longer_window.py --rest-limit 40 --owls-limit 30"
+    --worker ".venv/bin/python research/longer_window.py \
+        --rest-limit 5 --owls-limit 3"
 
 # stop cleanly after the current cycle (honoured during backoff too)
 .venv/bin/kalshi-research runner-stop
@@ -156,8 +157,13 @@ or the stop flag ends the run. There is no live order path.
 
 State lives under `data/runner/live/`: `budget.json` (attempts reserved per provider),
 `state.json` and `heartbeat.json` (the current view), and the `stop` flag. The ledger is
-written **before** each external attempt, so a crash can over-count but never under-count,
-and a restart resumes the same window instead of starting a fresh one.
+written **before** a worker starts and reconciled afterward, so a crash can over-count but
+never under-count, and a restart resumes the same window instead of starting a fresh one.
+The runner reserves the worker's declared `--owls-limit` and `--rest-limit` flags, then
+refunds unused attempts only when the worker reports `request_attempts` or `requests_used`
+in its JSON output. A failed worker or a missing usage report keeps the full reservation;
+that is conservative and visible in `runner-status`. WebSocket usage is one connection per
+worker invocation by construction; it is not treated as a cumulative request counter.
 
 Authorized limits come from the governing prompt — ≤30 Owls requests, ≤40 Kalshi REST GETs
 and one WebSocket per window. `config/runner.yaml` may lower them; a higher number is
