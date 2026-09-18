@@ -126,3 +126,17 @@ prior evidence, or a specific red-team challenge — and label it `INDEPENDENT R
 
 The durable record must be readable by any model or human and must not depend on hidden
 conversation state. The repository carries the project's memory; agents are replaceable.
+
+## 10. Shared-worktree hazards (learned 2026-09-18)
+
+Sibling agents share one filesystem and commit anything they find in the working tree. Two
+consequences, both observed:
+
+- Do not leave placeholder text in a tracked file while a long run finishes. A concurrent commit
+  captured the board-census report with `PLACEHOLDER_RESULTS` markers in it before the run
+  completed; the fill-in commit had to follow. Write placeholders to untracked scratch paths, or
+  write tracked prose only when the numbers exist.
+- Treat a file you are editing as shared. Re-read it before committing, stage explicit paths
+  rather than `-A`, and re-check that your own edits survived after another agent's commit
+  (one concurrent commit picked up an uncommitted edit of the parent's, which is fine, but the
+  parent cannot then rewrite history as if it were the sole author).
