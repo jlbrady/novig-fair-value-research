@@ -220,3 +220,10 @@
   separately, because silently mislabelling a finished contract as unresolved would hide the
   project's only measured exceptional-settlement evidence. Tennis stays unscorable under the
   binary formula.
+- 2026-09-18 (population tier decomposition, independently reproduced): the claim that the fee
+  alone carries the rejection was re-derived directly from `data/derived/board_census_rows.jsonl`
+  by taking each distinct contract side's best raw edge against its own modeled fee. 256 sides:
+  **1 cleared its fee, 0 cleared fee + 0.005, 0 cleared fee + 0.045**. The single clearing side
+  nets -0.0053 against its fee before any allowance, so the rejection does not depend on the
+  contested allowance stack. Do not restate the rejection as "the allowance stack is binding" at
+  population scale; the fee is.
