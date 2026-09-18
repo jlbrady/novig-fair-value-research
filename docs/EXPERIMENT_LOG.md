@@ -338,6 +338,31 @@ Interpretation: the project's gaps are not information the venue is missing, whi
 rejection path independent of fees and allowances. 230 tests pass. Detail:
 docs/agent_research/experiments/2026-09-18_forward_information.md.
 
+## E022 — The first settled matched contract: the calibration path turns on
+
+Hypothesis: once a matched contract settles, the calibration join can report a real Brier score
+and log loss against our last valid pregame fair probability. Dataset:
+`data/derived/longer_window_opportunities.jsonl` (21,802 receipt-timed rows) joined to the
+venue's settlement state for six matched tickers; six bounded public reads, raw persisted before
+parsing. Method: `research/outcome_calibration.py`; artifact
+`data/derived/settlement_calibration.json`. Findings: (1)
+`KXMLBGAME-26SEP171915PHINYM-NYM` settled `no` at 02:16Z, the project's first settled matched
+contract, scoring two complementary sides from one reference taken **304 seconds before the
+scheduled start** - a genuinely near-start horizon, not a carried early price. (2) Our fair for
+NYM was 0.5372 against a venue bid/ask of 0.53/0.54, so the reference and the venue agreed to
+about two tenths of a cent before a coin-flip outcome. (3) The resulting Brier 0.2886 and log
+loss 0.7704 are indistinguishable from climatology (0.25 / 0.693) at n=1 contract; the recorded
+power statement applies unchanged (about 2,401 settled *sides* to detect a 0.02 error, against
+12 referenced sides). (4) A defect found on the way: the join tested only `result in
+{"yes","no"}`, so a fair-price (`scalar`) settlement - 4% of settled WTA events - would have
+been reported as PENDING_SETTLEMENT forever. `settlement_state` now returns
+BINARY/EXCEPTIONAL/PENDING, an exceptional settlement is recorded with its payout instead of
+being scored by a formula that does not apply, and the artifact counts it separately. Red team:
+one settled contract is not calibration evidence and must not be read as directional; the
+venue's own T-60min prices are near-unbiased too, so outcome agreement would not by itself show
+our fair value is sharp; the reference horizon varies by contract and is recorded per row. 241
+tests pass. Detail: docs/CYCLE12_REPORT.md.
+
 ## E013 — Cycle 10 (recorded after the Cycle 11 entry): fee regime, primary-source fee verification, and the two escapes
 
 Hypothesis: one of Cycle 10's two escapes from the taker rejection survives - outcome data can shrink the 0.045 allowance stack, or passive/maker entry changes the fee basis enough to make the measured dislocation viable. Dataset: public Kalshi series/event/fee-change reads for six matched events; the official fee schedule PDF; saved captures and 4,000 public prints. Method: `research/event_fee_regimes.py` (16 requests), `research/outcome_calibration.py` (6 requests, saved-capture join), `research/passive_fill_measurement.py` (zero requests), plus a retrying fetch of the fee schedule. Findings: (1) the MLB discount multiplier ends at scheduled start - two matched events carry `fee_multiplier_override: 1` with `last_updated_ts` equal to kickoff, and a third has a scheduled change at its 01:38Z kickoff, so the recorded 0.5 pregame multiplier is only valid before the boundary; `src/nfr/fees.py` now resolves and re-resolves the regime on every scoring pass. (2) The fee schedule PDF is retrievable (retained, sha256 `c326a69f596a11e8f8be2620402d39a8d4823920c21cc97c93a114d862699601`, effective 2026-07-07) and states the maker formula `round up(M x 0.0175 x C x P x (1-P))` with maker `M` defaulting to 0; the modeled taker fee reproduces all 21 published rows at 1 and 100 contracts (42 checks, 0 mismatches). (3) Outcome calibration is reproducible but unusable here: 0 matched contracts settled, and 475 settled contract sides would be needed to detect a 0.045 error at 95% (2,401 for 0.02, 9,604 for 0.01). (4) Passive entry clears the fee and fills (1,323 taker-YES fills for 323,404 contracts in the 20.6 pregame minutes at a resting 0.50 NO bid, with zero below-0.50 taker-NO buys) and still fails: +0.0129 net before allowances, -0.0321 after, 2.86x short of the required raw edge, with a 71.3% allowance reduction needed (61.6% even with no maker fee). Red team: one alternate-line observation with a market-level clock and a carried book bounds the best case; the fill window is one live-traded event and does not price selection cost; the power model is optimistic about independence; maker multipliers on 0.5-multiplier series are reported under both readings. 164 tests pass. Detail: docs/CYCLE10_REPORT.md.

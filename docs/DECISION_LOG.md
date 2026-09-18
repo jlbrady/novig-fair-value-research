@@ -207,3 +207,16 @@
   hours of start) census, where rows were 69% scoreable versus 12% beyond six hours. No gate,
   threshold or allowance changed. Evidence:
   `docs/agent_research/red_team/2026-09-18_population_negative_challenge.md`.
+- 2026-09-18 (first settlement): the calibration path is live and must stay descriptive. The
+  first settled matched contract (`KXMLBGAME-26SEP171915PHINYM-NYM`, result `no`) scored two
+  complementary sides from one reference 304 seconds before start, where our fair 0.5372 sat
+  against a venue 0.53/0.54. Brier 0.2886 and log loss 0.7704 at n=1 contract are reported as a
+  measurement, never as directional evidence: the power floor (about 2,401 settled sides for a
+  0.02 error) is unchanged, no allowance moves, and no market is approved.
+- 2026-09-18 (settlement state): a market that settles at an exchange-determined fair price has
+  finished; only the binary formula cannot score it. `research/outcome_calibration.py` now
+  distinguishes BINARY / EXCEPTIONAL / PENDING instead of reporting a `scalar` settlement as
+  PENDING_SETTLEMENT forever. Exceptional settlements are recorded with their payout and counted
+  separately, because silently mislabelling a finished contract as unresolved would hide the
+  project's only measured exceptional-settlement evidence. Tennis stays unscorable under the
+  binary formula.
