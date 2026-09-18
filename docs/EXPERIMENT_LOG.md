@@ -290,6 +290,31 @@ allowance is too small rather than too large, and the only census row that clear
 gate or estimator changed; the price band is recorded as a diagnostic. 238 tests pass. Detail:
 docs/agent_research/economics/2026-09-18_devig_method_sensitivity.md.
 
+## E021 — Cycle 12e: adversarial challenge to the population negative (delegated red team)
+
+Hypothesis: the population-level negative is an artifact of the 120s reference policy, the fee
+model, the allowance stack, or the analysis method, and a saved-artifact attack can find a
+net-positive matched side. Dataset: `data/derived/board_census_rows.jsonl` (5,872 rows, 226 scored
+sides), `data/derived/longer_window_opportunities.jsonl` (21,802 rows, 12 sides) and the recorded
+fee/allowance artifacts; zero requests. Method: a delegated red-team worker recomputed every
+identity, fee and tier directly from the artifacts, then the parent independently reproduced the
+headline numbers. Findings: no falsification surface holds. Internal identities hold 5,872/5,872;
+the tier decomposition shows **1 of 226 scored sides ever cleared its own fee, 0 cleared
+fee + 0.005 and 0 cleared fee + 0.045**, so the negative does not rest on the 0.040 allowance stack
+and the fee alone rejects ~99.6% of matched sides; the censoring attack fails (excluded rows carry
+the same small gaps, max +0.01473, none above fee + 0.005, and the 30 never-scored sides are frozen
+EPL totals with the smallest edges in the record); passive entry fails at population scale (best
+fair-vs-bid +0.02473, 0 of 226 sides reach +0.045, still 2.03 cents short at a zero maker fee); and
+the single fee-clearing side is the least trustworthy row, sitting at a ~0.877 favourite where the
+de-vig method spread (1.85-2.61 cents) exceeds its whole 1.338-cent edge. Two scoping corrections
+are now canonical: the negative is established for quiet windows (~100 matched side-hours, zero
+qualifying dislocations) but **not inside six hours of start** (110 rows, 10 sides, 2.14
+side-hours, max raw +0.00744), and the capture stream cannot score hold-to-settlement because
+`raw_edge` is null in 21,802/21,802 rows by design. Interpretation: the negative is stronger than
+recorded and narrower than it read; the next observation budget belongs to an in-slate census
+(69% scoreable inside six hours versus 12% beyond). 239 tests pass. Detail:
+docs/agent_research/red_team/2026-09-18_population_negative_challenge.md.
+
 ## E019 — Cycle 12c: forward information - does the reference lead the venue, or describe it?
 
 Hypothesis: the fresh sharp reference leads the venue, so a simultaneous gap should be followed by

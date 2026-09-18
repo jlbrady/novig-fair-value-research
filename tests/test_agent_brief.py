@@ -5,6 +5,7 @@ from research.agent_brief import (
     REPORT_SECTIONS,
     build_brief,
     build_task,
+    main,
     parse_index,
     select,
     verify_task_text,
@@ -140,3 +141,33 @@ def test_worker_task_builder_covers_the_real_index(tmp_path):
     for area, area_rows in by_area.items():
         task = build_task(area_rows, root=Path(ROOT), task=f"any {area} task", areas=[area])
         assert verify_task_text(task, area_rows, root=Path(ROOT)) == []
+
+
+def test_out_archives_the_task_and_names_the_authoritative_copy(tmp_path):
+    """A spawn payload can arrive empty (observed 2026-09-18); the archived copy recovers it."""
+    write(tmp_path, "settlement/a.md", REPORT)
+    index = write(tmp_path, "INDEX.md", INDEX_TEXT)
+    out = tmp_path / "briefs" / "2026-09-18_task.md"
+
+    code = main(
+        [
+            "--index",
+            str(index),
+            "--root",
+            str(tmp_path),
+            "--area",
+            "settlement",
+            "--task",
+            "red-team the settlement evidence",
+            "--emit",
+            "task",
+            "--out",
+            str(out),
+        ]
+    )
+
+    assert code == 0
+    text = out.read_text()
+    assert f"Authoritative copy of this task: `{out}`" in text
+    rows = select(parse_index(INDEX_TEXT), ["settlement"])
+    assert verify_task_text(text, rows, root=tmp_path) == []

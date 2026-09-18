@@ -213,13 +213,17 @@ worker task must be the text produced by
 ```bash
 .venv/bin/python research/agent_brief.py --area <area> --task "<task>" --emit task \
     --report-path docs/agent_research/<area>/<YYYY-MM-DD>_<slug>.md \
-    --budget "<requests/time>" --question "<bounded question>"
+    --budget "<requests/time>" --question "<bounded question>" \
+    --out docs/agent_research/briefs/<YYYY-MM-DD>_<slug>.md
 ```
 
 so the worker receives the governing prompt path, the relevant prior report paths from
 `docs/agent_research/INDEX.md`, the unresolved questions those reports left behind, and the
-standing constraints plus its own required report path and sections. Paste the tool output
-verbatim; never paraphrase prior report paths from memory. A hand-assembled task must pass
+standing constraints plus its own required report path and sections. `--out` archives the exact
+task text at a durable path named at the top of the message; on 2026-09-18 a worker's spawn payload
+arrived empty and it recovered only because that copy existed, so every spawn uses `--out`. Paste
+the tool output verbatim; never paraphrase prior report paths from memory. A hand-assembled task
+must pass
 `research/agent_brief.py --area <area> --check <file>` before the worker is spawned, and that
 check fails closed on any missing index path.
 
@@ -296,7 +300,7 @@ Do not manufacture a reason to hand control back to the user.
 - Protocol-validation contract `KXNFLSPREAD-26SEP21NYGLAR-NYG8` asks whether New York G wins by more than 7.5 points. It had no overlap with the eight-event Owls snapshot; it is not an approved main-line match.
 - A signed 20-second one-market WebSocket capture received two subscription acknowledgments, one valid snapshot, 34 lifecycle messages and zero book deltas, with zero book errors. This verifies authentication/snapshot parsing, not real delta continuity, reconnect correctness or sustained feed latency.
 - That market exposed 99 interior penny ticks and fractional contract quantities. Do not generalize its tick grid to every market.
-- Tests last passed: 238 (2026-09-18). Offline replays are synthetic engineering evidence, not opportunity frequency, calibration, execution or profitability evidence. A local Docker build/help smoke succeeded; no cloud deployment exists.
+- Tests last passed: 239 (2026-09-18). Offline replays are synthetic engineering evidence, not opportunity frequency, calibration, execution or profitability evidence. A local Docker build/help smoke succeeded; no cloud deployment exists.
 - Four receipt-timed observation windows exist (22:21, 23:02, 23:04, 23:11 UTC 2026-09-17). The 23:04 and 23:11 freshness-first windows produced 2,329 valid reference marks and zero candidate episodes; maximum raw conditional edge was +0.00232 per $1 payout against 0.01–0.02/contract fees. Kalshi bid prices moved only on the MLB market (69 one-cent moves); the NFL market's only source move was ±0.00232, below one tick.
 - `rules_confirmed: false`, `fee_verified: false` and live trading disabled remain intentional. Do not flip gates merely because credentials or a snapshot work.
 
@@ -465,11 +469,31 @@ as a diagnostic (a >0.7-favorite candidate must exceed that band's method spread
 estimator is excluded). Detail:
 `docs/agent_research/economics/2026-09-18_devig_method_sensitivity.md`.
 
+## Cycle 12e evidence — 2026-09-18 (adversarial challenge to the population negative)
+
+A delegated red team attacked the population negative from saved artifacts and could not falsify
+it, but sharpened both its strength and its scope (`docs/agent_research/red_team/2026-09-18_population_negative_challenge.md`;
+headline numbers independently reproduced by the parent). Stronger: of 226 scored contract sides
+**one ever cleared its own fee, zero cleared fee + 0.005 and zero cleared fee + 0.045**, so the
+negative does not rest on the 0.040 allowance stack — the fee alone rejects ~99.6% of matched
+sides, and the stack binds only the single fee-clearing side and the carried NFL case. The
+censoring attack fails (the 3,138 policy-excluded rows carry the same small gaps; the 30
+never-scored sides are frozen EPL totals with the smallest edges) and passive entry fails at
+population scale (best fair-vs-bid +0.02473, 0 of 226 sides at +0.045). The one fee-clearing side
+is the *least* trustworthy row — a ~0.877 favourite whose 1.338-cent edge is inside the 1.85-2.61
+cent de-vig method spread. Narrower: the negative is established for quiet windows (~100 matched
+side-hours, zero qualifying dislocations) but **not inside six hours of start**, where only 110
+scored rows, 10 sides and 2.14 side-hours were observed (all MLB, best raw +0.00744); and the
+capture stream cannot score hold-to-settlement at all (`raw_edge` null in 21,802/21,802 rows), so
+that negative is conditional on normal binary settlement *and* the cost model. Forward-information
+results are evidence about a convergence strategy, not independent corroboration of
+hold-to-settlement.
+
 ## Current continuation state
 
 The discovery, longer-window, Cycle 9/10, Cycle 12a/b (MLB capture and whole-board census),
-Cycle 12c (forward-information/signal-validity) and Cycle 12d (allowance-component audit) cycles
-are complete. Supporting reports:
+Cycle 12c (forward-information/signal-validity), Cycle 12d (allowance-component audit) and
+Cycle 12e (adversarial challenge) cycles are complete. Supporting reports:
 CURRENT_CYCLE_REPORT.md, LONGER_WINDOW_OBSERVATION_REPORT.md, CYCLE9_FEASIBILITY_REPORT.md,
 CYCLE10_REPORT.md and docs/agent_research/. The pipeline is end-to-end and replayable for the
 bounded universe; the taker framing and the passive/maker framing are rejected there on
@@ -477,16 +501,23 @@ quantified economics; and the simultaneous reference-venue gap has now been show
 measurable forward information (mean drift toward the reference ≤0.024 cents against a ~5-cent
 requirement, largest convergent movement one tick, zero qualifying pairs in 42,726), while the
 one allowance component that could be re-measured offline is conservative at the prices scored.
-Signal validity, fee arithmetic, the population census and the model-risk component therefore all
-point the same way. Settlement and the `refreshedAt` basis remain unresolved (account fee
-precision is closed: the cent-level model is a documented upper bound), and no market is
-approved.
+Signal validity, fee arithmetic, the population census, the model-risk component and an
+adversarial red team therefore all point the same way: at this venue and access level the taker
+and passive framings are rejected on the *fee* (not merely the allowance stack) for the
+quiet-window population observed. Two things remain open. First, the **pre-kickoff window is
+under-sampled** — only 2.14 matched side-hours inside six hours of start — so the negative is not
+established there and that is where the next observation budget belongs. Second, settlement and
+the `refreshedAt` basis remain unresolved (account fee precision is closed: the cent-level model
+is a documented upper bound), and no market is approved.
 Next focus: (a) keep the outcome-calibration path warm as matched contracts settle, reporting
 Brier/log loss only when the sample can support it; (b) close the remaining cheap evidence gap
 (an authoritative exceptional-settlement bound) with a bounded public read; and (c) treat a
 structurally wide family as a scope/cost decision - it needs a licensed sharp
-source this provider does not offer, so it is not a capture-budget question. Do not repeat
-completed work, do not spend quota on liquid pregame mainlines, and do not weaken any gate. Demo
+source this provider does not offer, so it is not a capture-budget question. The one remaining
+in-authority observation is an **in-slate census** (within six hours of start, where rows were 69%
+scoreable versus 12% beyond) on the next MLB/EPL slate; a side clearing fee plus allowance
+triggers one strict capture, and a slate finding nothing closes the window question. Do not repeat
+completed work, do not spend quota on far-from-start windows, and do not weaken any gate. Demo
 API order integration and demo trades remain much later, after evidence and risk/replay readiness.
 
 ## CURRENT WORK CYCLE (CYCLE 11) — CONTINUATION CHECKLIST

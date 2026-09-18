@@ -279,6 +279,15 @@ def main(argv=None):
         metavar="FILE",
         help="verify a worker task text carries every relevant report path",
     )
+    parser.add_argument(
+        "--out",
+        default=None,
+        metavar="FILE",
+        help=(
+            "also write the emitted text to a durable path and name that path in the task, so "
+            "a worker whose spawn payload arrives empty or truncated can recover the brief"
+        ),
+    )
     parser.add_argument("--json", action="store_true", help="emit the selected rows as JSON")
     args = parser.parse_args(argv)
 
@@ -298,17 +307,25 @@ def main(argv=None):
         print(json.dumps({"task": args.task, "rows": rows}, indent=2))
         return 0
     if args.emit == "task":
-        print(
-            build_task(
-                rows,
-                root=root,
-                task=args.task,
-                areas=args.area,
-                report_path=args.report_path,
-                budget=args.budget,
-                question=args.question,
-            )
+        text = build_task(
+            rows,
+            root=root,
+            task=args.task,
+            areas=args.area,
+            report_path=args.report_path,
+            budget=args.budget,
+            question=args.question,
         )
+        if args.out:
+            archive = (
+                "Authoritative copy of this task: "
+                f"`{args.out}`. If the worker message is empty, truncated or paraphrased, read "
+                "that file before acting; it is the same text as this message.\n\n"
+            )
+            text = archive + text
+            Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.out).write_text(text)
+        print(text, end="")
         return 0
     print(build_brief(rows, root=root, task=args.task, areas=args.area), end="")
     return 0

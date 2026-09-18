@@ -183,3 +183,27 @@
   the research quantity, so the rounding assumption can only be conservative; the account's
   membership class remains unknown and is handled by the conservative branch. Evidence:
   `docs/agent_research/economics/2026-09-18_account_fee_precision.md`.
+
+- 2026-09-18 (red team, population negative): the negative is restated in its strongest and
+  narrowest form, and the canonical emphasis is split. Independently recomputed from
+  `data/derived/board_census_rows.jsonl`: of 226 scored contract sides exactly **one ever cleared
+  its own fee**, **zero** cleared fee + 0.005 and **zero** cleared fee + 0.045, so the population
+  negative does not depend on the contested 0.040 allowance stack - the fee alone rejects ~99.6%
+  of matched sides, and the stack binds only the single fee-clearing side and the carried NFL
+  alternate-line case. The censoring attack fails (the 3,138 policy-excluded rows carry the same
+  small gaps, max +0.01473, none above fee + 0.005; the 30 never-scored sides are frozen EPL
+  totals with the smallest edges in the record). Passive entry is now a population statement:
+  the best fair-vs-bid gap is +0.02473 and zero of 226 sides reach +0.045, so a zero maker fee
+  still leaves the best case 2.03 cents short. The one fee-clearing side is the *least*
+  trustworthy row, not a lead: it sits at a ~0.877 favorite where the de-vig method spread is
+  1.85-2.61 cents, larger than its entire 1.338-cent edge. Two scoping corrections are recorded:
+  the negative is established for quiet, far-from-start windows (~100 matched side-hours, zero
+  qualifying dislocations) and is **unestablished inside the pre-kickoff window**, where only
+  2.14 side-hours and 10 sides (all MLB) were observed; and the decision stream carries no
+  economic edge by construction (`raw_edge` is null in 21,802/21,802 capture rows), so the
+  hold-to-settlement negative is conditional on normal binary settlement *and* the cost model.
+  The forward-information result is evidence about a convergence strategy, not independent
+  corroboration of hold-to-settlement. Next observation budget goes to an in-slate (within six
+  hours of start) census, where rows were 69% scoreable versus 12% beyond six hours. No gate,
+  threshold or allowance changed. Evidence:
+  `docs/agent_research/red_team/2026-09-18_population_negative_challenge.md`.

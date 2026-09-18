@@ -68,12 +68,16 @@ Before spawning any worker, generate the whole task text:
 ```bash
 .venv/bin/python research/agent_brief.py --area <area> --task "<one-line task>" \
     --emit task --report-path docs/agent_research/<area>/<YYYY-MM-DD>_<slug>.md \
-    --budget "<requests/time>" --question "<bounded question>" > /tmp/worker_task.md
+    --budget "<requests/time>" --question "<bounded question>" \
+    --out docs/agent_research/briefs/<YYYY-MM-DD>_<slug>.md
 ```
 
-Paste that output verbatim as the worker's task message; do not retype or paraphrase the report
-paths. Because the task is generated from `docs/agent_research/INDEX.md` and the reports it
-points at, it always carries:
+`--out` writes the same text to a durable path and names that path at the top of the message, so a
+worker whose spawn payload arrives empty or truncated - observed on 2026-09-18, when a red-team
+worker received an empty `NEW_TASK` and recovered from the archived copy - can still read the
+authoritative brief. Paste the command's output verbatim as the worker's task message; do not
+retype or paraphrase the report paths. Because the task is generated from
+`docs/agent_research/INDEX.md` and the reports it points at, it always carries:
 
 - the governing prompt path and the gate list the worker must not weaken;
 - the relevant prior report paths, each with its recorded question, result and reuse status;
