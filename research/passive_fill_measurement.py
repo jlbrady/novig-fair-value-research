@@ -222,7 +222,11 @@ def main(out=OUT):
                 "0.0175 = 0.07 x 0.25, so a maker multiplier of 1 is a quarter of the taker "
                 "fee at the same price. Per-series maker multipliers could not be read "
                 "reliably from the PDF's two-column table, so both a series-multiplier bound "
-                "and the M = 0 bound are reported."
+                "and the M = 0 bound are reported. Checked across all 12 pages: KXNFLSPREAD "
+                "and KXEPLTOTAL appear nowhere in the schedule text, while KXMLBGAME and "
+                "KXWTAMATCH appear next to '1 1' values whose row association the two-column "
+                "extraction does not establish. Under the schedule's 'M defaults to 0', an "
+                "absent series would pay no maker fee, which is why the zero bound is kept."
             ),
         },
         "allowance_components": {key: str(value) for key, value in allowance_components().items()},

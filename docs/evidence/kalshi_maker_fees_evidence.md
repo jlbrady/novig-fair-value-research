@@ -102,11 +102,14 @@ remains unverified.
 ## 4. What is still unverified
 
 * The fee schedule's Non-Standard Fees table lists per-series Maker and Taker multipliers in
-  a two-column layout that did not extract cleanly; per-series maker multipliers could not
-  be read reliably. `KXNFLSPREAD` and `KXEPLTOTAL` did not appear in the extracted table at
-  all, while `KXMLBGAME` and `KXWTAMATCH` did. Both the `M = 0` and the series-multiplier
-  bounds are therefore reported in `data/derived/passive_fill_measurement.json` rather than
-  assuming either.
+  a two-column layout that did not extract cleanly. Page-by-page checks of all 12 pages show
+  `KXNFLSPREAD` and `KXEPLTOTAL` appear nowhere in the schedule text, while `KXMLBGAME` and
+  `KXWTAMATCH` appear adjacent to `1 1` values whose row association the extraction does not
+  establish (the plain and `-layout` extractions interleave the two columns differently).
+  Under the schedule's "`M` defaults to 0", an absent series would pay no maker fee - which is
+  why both the `M = 0` and the series-multiplier bounds are reported in
+  `data/derived/passive_fill_measurement.json` rather than assuming either. The recovered
+  dislocation fails under both, so the ambiguity does not change the conclusion.
 * Whether a `quadratic_with_maker_fees` series absent from that table has `M = 0` or inherits
   its taker multiplier is exactly the unresolved question; the recovered one-cent dislocation
   fails under both.
