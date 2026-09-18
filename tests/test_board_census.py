@@ -100,6 +100,7 @@ def test_rows_carry_ask_fair_fee_allowance_and_stay_diagnostic():
             "floor_strike": "3",
             "strike_type": "greater",
             "rules_primary": "If Buffalo wins the Detroit vs Buffalo professional football game",
+            "occurrence_datetime": (now + timedelta(hours=5)).isoformat(),
             **MARKET,
         },
         {
@@ -109,6 +110,7 @@ def test_rows_carry_ask_fair_fee_allowance_and_stay_diagnostic():
             "floor_strike": "3",
             "strike_type": "greater",
             "rules_primary": "If Detroit wins the Buffalo vs Detroit professional football game",
+            "occurrence_datetime": (now + timedelta(hours=5)).isoformat(),
         },
     ]
     risk = Risk(reference_max_age_seconds=120)
@@ -148,6 +150,7 @@ def test_scoring_instant_must_follow_receipt_or_the_board_reads_as_stale():
             "floor_strike": "3",
             "strike_type": "greater",
             "rules_primary": "If Buffalo wins the Detroit vs Buffalo professional football game",
+            "occurrence_datetime": (now + timedelta(hours=5)).isoformat(),
             **MARKET,
         }
     ]

@@ -135,8 +135,38 @@ def profile(league):
     )
 
 
+# Venue ``occurrence_datetime`` is the expected end of the event, not its start: for the
+# 2026-09-18T00:15Z NFL kickoff it reads 03:15Z, and for a 2026-09-18T01:38Z MLB first pitch it
+# reads 04:38Z. A discovery proposal therefore needs a window, not an equality test. Six hours
+# admits every observed start/occurrence offset and still rejects the failure this exists to
+# catch: the same teams playing on a different date were being matched to each other, which
+# manufactures a cross-date "edge" out of two unrelated games.
+START_WINDOW_SECONDS = 6 * 3600
+
+
+def occurrence_offset_seconds(scheduled_start, market):
+    """Seconds between a provider start time and the venue's recorded occurrence, or ``None``.
+
+    ``None`` means the market cannot be temporally identified, so it never matches.
+    """
+    raw = market.get("occurrence_datetime")
+    if not raw:
+        return None
+    return abs((utc(raw) - scheduled_start).total_seconds())
+
+
+def start_matches(scheduled_start, market, window_seconds=START_WINDOW_SECONDS):
+    offset = occurrence_offset_seconds(scheduled_start, market)
+    return offset is not None and offset <= window_seconds
+
+
 def proposals(quotes, markets):
-    """Only exact aliases/participant sets and main lines; no fuzzy matching or approval."""
+    """Only exact aliases/participant sets, main lines and a temporally consistent event.
+
+    No fuzzy matching and no approval. A candidate whose venue occurrence time is missing or
+    further than ``START_WINDOW_SECONDS`` from the provider's scheduled start is dropped: a
+    missed opportunity is preferable to a false semantic match.
+    """
     groups = defaultdict(list)
     for m in markets:
         groups[m["event_ticker"]].append(m)
@@ -151,6 +181,9 @@ def proposals(quotes, markets):
         home = aliases.get(event.home_team, event.home_team)
         away = aliases.get(event.away_team, event.away_team)
         for ticker, candidates in groups.items():
+            candidates = [m for m in candidates if start_matches(event.scheduled_start, m)]
+            if not candidates:
+                continue
             if market.market_type == "MONEY":
                 if {m.get("yes_sub_title") for m in candidates} != {home, away}:
                     continue
