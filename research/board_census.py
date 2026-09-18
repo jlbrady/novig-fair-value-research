@@ -19,6 +19,11 @@ a proposal rather than a reviewed approval, and settlement stays UNRESOLVED. Not
 produce a candidate, approve a market, or be used for execution: the review, sequencing,
 settlement and fee-regime gates are untouched. A row that looks large is a reason to run a
 strict capture on that market, never evidence of profit.
+
+Every finished row is also handed to the durable store through the service layer
+(``nfr.pipeline.persist_scan_rows``, the parent-owned handoff required by Cycle 13 W4), where
+it lands as a census observation with ``decision="DIAGNOSTIC_ONLY"`` preserved verbatim. The
+store records what was observed; it is not a claim that anything was profitable.
 """
 
 import argparse
@@ -36,6 +41,7 @@ from nfr.config import Risk, Settings, Strategy
 from nfr.fair_value import estimate
 from nfr.kalshi import KalshiClient, fee_per_contract
 from nfr.owls import OwlsInsight
+from nfr.pipeline import persist_scan_rows
 from nfr.sports import profile, proposals
 from nfr.storage import Store, dumps
 
@@ -161,7 +167,14 @@ def dislocation_rows(pairs, markets, now, risk, strategy, multipliers):
                 {
                     "received_at": now.isoformat(),
                     "decision": DECISION,
+                    # Identity keys for the durable store (docs/PERSISTENCE_AND_API_SPEC.md
+                    # section 4a). Without participants and start time a row cannot be
+                    # recorded: the store fails closed rather than inventing a placeholder.
+                    "sport": market.event.sport,
                     "league": market.event.league,
+                    "home_team": market.event.home_team,
+                    "away_team": market.event.away_team,
+                    "period": market.event.period,
                     "market_type": market.market_type,
                     "strike": str(market.strike) if market.strike is not None else None,
                     "scheduled_start": market.event.scheduled_start.isoformat(),
@@ -265,8 +278,15 @@ async def run(
     owls_limit=12,
     rest_limit=24,
     max_minutes=None,
+    persist=True,
+    database_url=None,
 ):
-    """Poll the board ``polls`` times; every request is reserved before it is made."""
+    """Poll the board ``polls`` times; every request is reserved before it is made.
+
+    Finished rows are appended to the JSONL provenance artifact *and* handed to the durable
+    store through the service layer (``nfr.pipeline.persist_scan_rows``); the quant functions
+    themselves never touch the database. ``persist=False`` keeps a run artifact-only.
+    """
     settings = Settings()
     store = Store(settings.data_dir)
     risk = Risk(reference_max_age_seconds=RESEARCH_POLICY_SECONDS, book_max_age_seconds=60)
@@ -275,7 +295,7 @@ async def run(
     series = census_series(leagues)
     seconds = max_minutes * 60 if max_minutes else polls * interval + 120
     budget = RequestBudget({"owls": owls_limit, "kalshi_rest": rest_limit}, seconds)
-    all_rows, errors = [], []
+    all_rows, errors, stored = [], [], []
     async with httpx.AsyncClient(timeout=15) as http:
         client = KalshiClient(http, settings, store)
         for index in range(polls):
@@ -309,6 +329,16 @@ async def run(
                 row["poll_started_at"] = started.isoformat()
             all_rows += rows
             await asyncio.to_thread(append_rows, rows)
+            if persist:
+                try:
+                    stored.append(
+                        await asyncio.to_thread(persist_scan_rows, rows, database_url=database_url)
+                    )
+                # The store is a second output, not the measurement: any failure at that
+                # boundary is recorded in the run artifact so a broken store is visible,
+                # and the already-verified census rows are never lost.
+                except Exception as error:  # noqa: BLE001
+                    stored.append({"error": f"{type(error).__name__}: {str(error)[:160]}"})
             if index + 1 < polls:
                 await asyncio.sleep(interval)
     summary = {
@@ -318,6 +348,7 @@ async def run(
         "interval_seconds": interval,
         "leagues": list(leagues),
         "series": series,
+        "persisted": stored,
         "requests_used": budget.counts,
         "request_limits": budget.limits,
         "reference_policy_seconds": str(RESEARCH_POLICY_SECONDS),
@@ -337,6 +368,16 @@ def main(argv=None):
     parser.add_argument("--owls-limit", type=int, default=12)
     parser.add_argument("--rest-limit", type=int, default=24)
     parser.add_argument("--max-minutes", type=float, default=None)
+    parser.add_argument(
+        "--no-persist",
+        action="store_true",
+        help="artifact-only run: do not hand the finished rows to the durable store",
+    )
+    parser.add_argument(
+        "--database-url",
+        default=None,
+        help="override DATABASE_URL for this run (scratch store during verification)",
+    )
     args = parser.parse_args(argv)
     leagues = tuple(args.league) or DEFAULT_LEAGUES
     summary = asyncio.run(
@@ -347,6 +388,8 @@ def main(argv=None):
             owls_limit=args.owls_limit,
             rest_limit=args.rest_limit,
             max_minutes=args.max_minutes,
+            persist=not args.no_persist,
+            database_url=args.database_url,
         )
     )
     print(json.dumps(summary["overall"], indent=2, default=str))

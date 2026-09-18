@@ -1,5 +1,9 @@
 # Next-cycle prompt — Cycle 11: does any other market family clear the allowance stack?
 
+Cycles are appended to this file in order; the newest cycle is the last section. Cycle 11 and
+Cycle 12 below are retained for provenance. The active cycle is **Cycle 13 (durable research
+store and read API)**, at the end of the file.
+
 Subordinate to `docs/KALSHI_GUIDING_PROMPT_UPDATED_2.md` and its Autonomous Progress
 Protocol. If anything here conflicts with the governing prompt, the governing prompt wins.
 Do not repeat completed discovery and do not weaken any mapping, settlement, fee, freshness,
@@ -264,3 +268,271 @@ Same protocol as Cycle 11, plus the quiet-down rule as an explicit outcome: if t
 consecutive slate windows produce no side above 2 cents raw edge and no data-quality
 incident, record the quiet-down, drop to the >3 h tier, and report that as the cycle result
 rather than extending observation.
+
+# Cycle 13 prompt — durable research store, externally available read API, operator documentation
+
+Subordinate to `docs/KALSHI_GUIDING_PROMPT_UPDATED_2.md`. **Frozen interface:
+`docs/PERSISTENCE_AND_API_SPEC.md` (v1) — read it first and treat it as binding.** It defines
+the canonical tables, identity/upsert rules, exact units and formulas, frozen module
+interfaces, the API v1 surface, and the required test invariants. Where this prompt and the
+spec disagree, fix the spec in one commit and say so; do not silently diverge.
+
+The Python backend remains the **source of truth for quantitative semantics**. The
+SillySportsDash JavaScript/TypeScript repository is an external, **read-only** consumer: it is
+an input to the contract, never the domain model. Do not build or modify the frontend.
+
+## Why this cycle exists
+
+Every result the project has produced so far lives only in `data/derived/*.json[l]` and
+`data/raw/*`, reproducible only by re-running scripts. That is adequate for research and
+insufficient for a system of record. This cycle makes the results durable, history-preserving
+and externally queryable, so that:
+
+1. a research scan persists canonical events, markets, opportunities and time-series
+   observations instead of overwriting a row;
+2. repeated runs are idempotent and never duplicate a logical record;
+3. a first-class **paper/demo** trade ledger and derived performance exist, clearly labelled
+   as simulation;
+4. a small versioned **read** API serves the review dashboard and, later, SillySportsDash;
+5. an operator can run the whole thing from documented commands.
+
+This cycle changes **no** quantitative formula and weakens **no** gate. It is a persistence
+and presentation boundary only. The measured state stands: best raw edge +1.47 cents over 226
+scored sides against a 5.5–6.5 cent requirement, no forward information from the sharp
+reference, one side ever cleared its own fee. The store exists to accumulate the evidence that
+could ever reopen the question; it must never present diagnostic rows as opportunities, and
+the API is read-only so that it cannot create any.
+
+## Status at cycle start (2026-09-18)
+
+- **Persistence layer: implemented and committed** (`669c7a1`). SQLAlchemy 2.0 declarative
+  models (`src/nfr/persistence/models.py`), input records, deterministic identity rules,
+  repositories, `session_scope`, and `scripts/init_db.py`. Schema version
+  `2026-09-18-v1` recorded in `schema_migrations`.
+- **Domain services, seeds/backfill and API: in flight** by bounded workers; briefs at
+  `docs/agent_research/briefs/2026-09-18_services_task.md` and
+  `.../2026-09-18_api_task.md`. Their write scopes are declared in the spec §9.
+- **The frontend contract described in the brief is not present — but a frontend repository
+  is** (verified 2026-09-18 02:2xZ, superseding the earlier "not mounted" note). What is
+  mounted at `/home/james-brady/projects/silly-sports-dash/Sports-app-dash` is
+  `ny-sports-webapp-dash`, a Next.js **scores/schedule** dashboard for New York teams:
+  `lib/sports/types.ts` is 81 lines of teams/games/standings, `lib/sports/sources/*` are
+  scrapers, and `app/api/dashboard/route.ts` serves local fixture data. A repository-wide
+  search for `opportunit`, `probability_edge`, `expected_return` and `fair_probability`
+  returns nothing: there is no odds, probability, EV or trade concept, and no API-contract
+  document. Consequences: (i) there is **no external contract to satisfy today**, so the
+  contract in `docs/PERSISTENCE_AND_API_SPEC.md` §6 stands on this project's domain model and
+  this project stays authoritative; (ii) `docs/API_CONTRACT.md` plus the OpenAPI schema are
+  the forward-compatibility surface and must be sufficient to write adapters from alone;
+  (iii) the frontend repository stays **read-only** — no edits, commits or dependency changes;
+  (iv) the reconciliation stays an explicit **open item**, not a silent assumption, and runs
+  field-by-field if the EV frontend appears.
+
+## Workstreams
+
+### W1 — Persistence layer (complete; guard it)
+
+Acceptance: `scripts/init_db.py` creates the full schema idempotently on a clean SQLite file;
+`PRAGMA foreign_keys=ON`; every timestamp column refuses naive datetimes; decimal money never
+round-trips through float; repositories are the only SQL surface. PostgreSQL must require only
+a `DATABASE_URL` change plus the driver — no research logic edit.
+
+### W2 — Domain services (running)
+
+Deliverables: `src/nfr/services/{record,trading,performance}.py`,
+`scripts/seed_demo_data.py`, `scripts/import_existing_results.py`, tests. The boundary is
+exactly:
+
+```text
+quant scan result  →  record_scan(rows)  →  opportunity upsert + immutable observation append
+demo decision      →  open_demo_trade(...)  →  settle_demo_trade(...) / close_demo_trade(...)
+settled trades     →  summary() / series()
+```
+
+Rules: observations are append-only; opportunities are never deleted when they stop
+qualifying (status moves to `expired`, `event_started`, `settled` or `invalidated` and
+`last_detected_at`/`last_qualifying_at` carry the history); a demo trade is **never**
+auto-created from an opportunity; `duration`, `max observed edge` and `latest observed edge`
+are derived from observations rather than duplicated.
+
+### W3 — Versioned read API (running)
+
+Deliverables: `src/nfr/api/{app,schemas,routes}.py`, `tests/test_api.py`,
+`docs/API_CONTRACT.md`. Read-only, DTOs separate from ORM rows, no secrets, no provider
+payloads, CORS origins from `API_ALLOWED_ORIGINS`, pagination on every list endpoint.
+
+### W4 — Pipeline integration point (parent-owned)
+
+Find the exact call site where a scan concludes `market X, price Y, fair Z, edge Q` — today
+the recorder/census writers — and persist through the service layer **without** spreading
+database writes through quantitative functions. The quant layer must stay independently
+testable; the handoff takes a finished domain result and stores it. Name the call site in the
+cycle report. Keep the existing JSONL artifacts: they are the provenance path and the
+backfill source, not a thing to delete.
+
+Two rules that decide what "recorded" means:
+
+- A scan that finds **no** positive-edge row still records its events and markets, so the
+  store is a census rather than only a hit list.
+- An opportunity is created/upserted for any row whose **raw** probability edge is positive.
+  An opportunity is a logical `(market, selection, model)` condition, not a claim of profit;
+  "positive before costs" and "profitable after costs" are different questions and the store
+  must be able to answer both. Cost detail (`net_edge`, `expected_return`, `decision`,
+  `research_decision`) lives on the observation, and candidate status is an
+  observation-level property — never a precondition for an opportunity to exist.
+
+**Prove the adapter on existing evidence before wiring the live path.** At least one
+committed capture (`data/raw/**.jsonl` or a derived artifact) must import through
+`scripts/import_existing_results.py` and reproduce a row whose `raw_edge`, `net_edge`, fee,
+freshness and decision match the artifact. A mismatch is a mapping defect to fix first.
+
+### W5 — Operator documentation (new, explicit deliverable)
+
+The cycle is not complete until a person who has never read the code can do all of this from
+documentation alone:
+
+```bash
+.venv/bin/python scripts/init_db.py
+.venv/bin/python -m nfr.api.app            # or the documented uvicorn command
+curl -s http://127.0.0.1:8000/api/v1/health
+curl -s "http://127.0.0.1:8000/api/v1/opportunities?status=active"
+curl -s http://127.0.0.1:8000/api/v1/performance/summary
+```
+
+Required documents:
+
+- `docs/API_CONTRACT.md` — endpoint, method, query parameters, response shape, units, enums,
+  timestamp format, worked example, pagination metadata, error shape, and the **exact**
+  definitions `probability_edge = fair_probability − market_implied_probability` and
+  `expected_return` (net profit per $1 of payout after fees, rounding and allowances) quoted
+  from the research system rather than restated. Include the DTO → TypeScript-model mapping
+  table so frontend adapters can be written without reading Python.
+- `docs/OPERATIONS_RUNBOOK.md` — install, initialise, seed synthetic data, import existing
+  results, run the API, run the tests, rotate/point `DATABASE_URL`, back up the SQLite file,
+  and the read-only security posture. Every command must have been executed as written at
+  least once during this cycle.
+
+### W6 — Independent verification (after W2/W3 land)
+
+One worker, spawned through `research/agent_brief.py`, adversarially reviews persistence,
+services and API against the spec and these failure modes: non-idempotent upserts; duplicate
+trades; observation overwrite; naive-timestamp leaks; float money; ORM fields leaking into
+DTOs; secrets or provider payloads in responses; unbounded/paginated-away history; write
+endpoints or order-capable surfaces; CORS wildcard; a performance metric that is statistically
+misleading (significance claims, survivorship, mixed environments). Report `file:line`,
+severity and a minimal resolving test.
+
+## Externally available API (requirements)
+
+- **Transport:** a single small ASGI app (FastAPI, already a dependency) served by uvicorn.
+  Bind host/port from the environment (`API_HOST` default `127.0.0.1`, `API_PORT` default
+  `8000`); binding to a non-loopback address is an explicit operator action, never a default.
+- **Read-only by construction:** no endpoint may insert, mutate, settle or trigger research.
+  The research process writes through services; the API only serves.
+- **No secrets and no private provider data:** responses may contain venue tickers, prices and
+  derived probabilities; they may not contain credentials, account identifiers, balances,
+  raw paid-provider payloads or internal storage-only columns.
+- **CORS:** allowed origins come from `API_ALLOWED_ORIGINS` (comma-separated, default
+  `http://localhost:3000`). No wildcard, no hard-coded production domain.
+- **Self-describing:** `/openapi.json` and `/docs` are enabled and are the machine-readable
+  contract; the OpenAPI schema must validate against the documented examples and be good
+  enough to generate TypeScript types later (do not add code generation this cycle).
+- **Environment separation:** `live` and `synthetic` data are distinguishable in every
+  response and filterable; the API defaults to `live`.
+- **History:** opportunity detail exposes the canonical record, its event and market, the
+  latest observation and a paginated observation history; performance series is derived from
+  settled demo trades only.
+
+## Milestone definition (do not weaken)
+
+```bash
+run a research scan      →  opportunities + observations persisted durably
+run the API              →  GET /api/v1/opportunities?status=active returns them
+seed/record demo trades  →  GET /api/v1/trades and /performance/{summary,series} return them
+```
+
+…with no SillySportsDash knowledge of any Python implementation detail, the pre-existing
+quantitative suite passing unchanged, and the store remaining a record of what was observed
+rather than a claim that anything was profitable.
+
+## Spawn commands
+
+```bash
+.venv/bin/python research/agent_brief.py --emit task --area experiments --write-scope \
+  "src/nfr/services/**, tests/test_services.py, scripts/seed_demo_data.py, scripts/import_existing_results.py" \
+  --task "implement the persistence/application services" \
+  --question "Implement src/nfr/services/{record,trading,performance}.py and tests exactly per docs/PERSISTENCE_AND_API_SPEC.md sections 1-5 and 8, with Decimal arithmetic, idempotent recording, append-only observations and no significance claims." \
+  --budget "zero external requests" \
+  --report-path docs/agent_research/experiments/2026-09-18_services_layer.md
+
+.venv/bin/python research/agent_brief.py --emit task --area experiments --write-scope \
+  "src/nfr/api/**, tests/test_api.py, docs/API_CONTRACT.md, README.md" \
+  --task "implement the versioned read API and contract docs" \
+  --question "Implement src/nfr/api/{app,schemas,routes}.py, tests/test_api.py and docs/API_CONTRACT.md exactly per docs/PERSISTENCE_AND_API_SPEC.md sections 4-8, consuming src/nfr/services and src/nfr/persistence; read-only endpoints only, DTOs separate from ORM, no secrets, CORS from API_ALLOWED_ORIGINS, pagination and filters as specified." \
+  --budget "zero external network; in-process FastAPI TestClient only" \
+  --report-path docs/agent_research/experiments/2026-09-18_read_api.md
+
+.venv/bin/python research/agent_brief.py --emit task --area red_team \
+  --task "adversarially verify the durable store and read API" \
+  --question "Attempt to falsify the invariants in docs/PERSISTENCE_AND_API_SPEC.md section 8 against the finished persistence, services and API code: duplicate/idempotency under interleaving, history preservation, unit and float leakage, naive datetimes, trade/opportunity conflation, P&L and push/void arithmetic, pagination boundaries, ignored filters, DTO leakage, write-capable or secret-bearing routes, synthetic-data separation, CORS. Report file:line, severity and a resolving test; do not fix." \
+  --budget "zero external requests" \
+  --report-path docs/agent_research/red_team/2026-09-18_persistence_api_review.md
+```
+
+## Acceptance criteria and required verification
+
+1. Existing suite still passes (no quantitative behaviour change).
+2. New persistence, service and API tests pass; the spec's 14 invariants are each covered.
+3. `scripts/init_db.py` initialises a clean database; list the created tables.
+4. Seed synthetic records; confirm they are labelled synthetic and separable from live data.
+5. Query every documented endpoint with `curl` and record the responses.
+6. Update an opportunity and prove its earlier observations are unchanged.
+7. Run the same scan twice and prove no duplicate event, market, opportunity or trade.
+8. Settle demo trades for won/lost/push/void and verify P&L and return fraction on hand
+   arithmetic, including a lost trade's negative return.
+9. Verify every timestamp is timezone-aware UTC and every probability is a normalised
+   decimal in `[0,1]`.
+10. Verify pagination metadata, every documented filter, and 404/422 behaviour.
+11. Inspect every response for secrets and storage-only fields.
+12. Re-read `docs/PERSISTENCE_AND_API_SPEC.md` against the implementation and list any
+    divergence (the spec is updated in the same commit as the code).
+13. Record the frontend reconciliation honestly: the mounted `silly-sports-dash` repository
+   is a New York **scores** dashboard (`ny-sports-webapp-dash`) with no EV dashboard, no
+   probability/edge/trade types and no API-contract document (verified 2026-09-18 by
+   repository-wide search), so there is no external contract to diff yet. Mark the EV-field
+   reconciliation UNRESOLVED-open, and if an EV frontend appears, diff its fields against the
+   DTOs, confirm units, enums, timestamps and pagination, and record that as a decision.
+
+## Success, rejection and inconclusive criteria
+
+- **Success:** a research scan persists durably through services, the read API serves real
+  persisted results from a documented command, the contract and runbook are accurate, and all
+  verification steps above pass.
+- **Rejection (a valid outcome):** the frontend contract cannot be satisfied without changing
+  quantitative semantics; say so and leave the frontend field reconciliation unresolved
+  rather than inventing fields.
+- **Inconclusive:** no live research rows exist yet because the runner has not completed a
+  window; the API must still be exercisable with labelled synthetic data and real backfilled
+  historical artifacts.
+- **Failure:** any write endpoint, any order-capable surface, a naive timestamp, float money,
+  an ORM row leaking into the public DTO, a secret in a response, a non-idempotent upsert, an
+  observation history that is overwritten, or a change to a research formula or gate.
+
+## Do not
+
+Do not build the frontend; do not implement real-money wagering or any execution path; do not
+provision paid infrastructure (SQLite locally, PostgreSQL by URL only); do not add
+authentication beyond what read-only exposure requires; do not add WebSockets, Redis, Kafka,
+Celery, Kubernetes, a feature store or microservices; do not spread SQL through the quant
+layer; do not delete or rewrite `data/derived` history; do not relax the 120s/60s policies,
+the allowance stack, mapping or settlement gates; and do not present synthetic data as
+research evidence.
+
+## Stop conditions and reporting
+
+Same protocol as Cycle 11. Report architecture discovered, storage choice and why, tables
+introduced, identity/upsert rules, opportunity and demo-trade lifecycles, endpoints,
+configuration, the exact units of probability edge and expected return, the pipeline
+connection point, tests performed, how to run the API and initialise the database, a frontend
+integration example, and anything the current research code does not yet produce that the
+frontend needs.

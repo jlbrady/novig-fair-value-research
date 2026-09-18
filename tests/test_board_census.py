@@ -128,6 +128,11 @@ def test_rows_carry_ask_fair_fee_allowance_and_stay_diagnostic():
         assert row["net_edge"] == str(
             Decimal(row["raw_edge"]) - Decimal(row["fee_per_contract"]) - Decimal(row["allowance"])
         )
+        # Identity keys required by the durable store (spec section 4a): a row without
+        # participants or start time must be rejectable, so the producer always emits them.
+        assert row["sport"] == "americanfootball"
+        assert row["home_team"] and row["away_team"] and row["home_team"] != row["away_team"]
+        assert row["period"] and row["scheduled_start"]
     assert {row["side"] for row in rows} == {"HOME", "AWAY"}
 
 
