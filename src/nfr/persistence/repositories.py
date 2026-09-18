@@ -6,6 +6,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import Numeric, and_, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from nfr.persistence import identity
@@ -32,6 +33,36 @@ def _get_by_identity(session: Session, row_class, identity_key: str):
     return session.scalar(select(row_class).where(row_class.identity_key == identity_key))
 
 
+def _get_or_create(session: Session, row_class, identity_key: str, build, update=None):
+    """Insert-or-get that survives losing a race to a concurrent writer.
+
+    The unique identity key is what actually prevents duplicate records; catching the
+    integrity error and re-reading is what turns a lost race into the idempotent outcome the
+    spec promises instead of an exception. A SAVEPOINT keeps the caller's transaction (and any
+    work already done in it) usable after the failed insert.
+    """
+    row = _get_by_identity(session, row_class, identity_key)
+    if row is not None:
+        if update is not None:
+            update(row)
+        session.flush()
+        return row, False
+    try:
+        with session.begin_nested():
+            row = build()
+            session.add(row)
+            session.flush()
+        return row, True
+    except IntegrityError:
+        row = _get_by_identity(session, row_class, identity_key)
+        if row is None:
+            raise
+        if update is not None:
+            update(row)
+        session.flush()
+        return row, False
+
+
 class EventRepository:
     def __init__(self, session: Session):
         self.session = session
@@ -44,9 +75,9 @@ class EventRepository:
             record.home_participant,
             record.away_participant,
         )
-        row = _get_by_identity(self.session, EventRow, key)
-        if row is None:
-            row = EventRow(
+
+        def build() -> EventRow:
+            return EventRow(
                 event_id=identity.public_id(key),
                 identity_key=key,
                 sport=record.sport,
@@ -61,13 +92,14 @@ class EventRepository:
                 provider_refs=dict(record.provider_refs),
                 data_environment=record.data_environment,
             )
-            self.session.add(row)
-        else:
+
+        def update(row: EventRow) -> None:
             row.display_name = record.display_name or row.display_name
             row.state = record.state
             row.result = record.result if record.result is not None else row.result
             row.provider_refs = {**(row.provider_refs or {}), **record.provider_refs}
-        self.session.flush()
+
+        row, _created = _get_or_create(self.session, EventRow, key, build, update)
         return row
 
     def get(self, event_id: str) -> EventRow | None:
@@ -82,9 +114,9 @@ class MarketRepository:
         key = identity.market_identity_key(
             record.event_id, record.market_type, record.period, record.strike, record.venue
         )
-        row = _get_by_identity(self.session, MarketRow, key)
-        if row is None:
-            row = MarketRow(
+
+        def build() -> MarketRow:
+            return MarketRow(
                 market_id=identity.public_id(key),
                 identity_key=key,
                 event_id=record.event_id,
@@ -98,13 +130,14 @@ class MarketRepository:
                 yes_side=record.yes_side,
                 data_environment=record.data_environment,
             )
-            self.session.add(row)
-        else:
+
+        def update(row: MarketRow) -> None:
             row.is_live = record.is_live
             row.venue_ticker = record.venue_ticker or row.venue_ticker
             row.venue_event_ticker = record.venue_event_ticker or row.venue_event_ticker
             row.yes_side = record.yes_side or row.yes_side
-        self.session.flush()
+
+        row, _created = _get_or_create(self.session, MarketRow, key, build, update)
         return row
 
     def get(self, market_id: str) -> MarketRow | None:
@@ -117,9 +150,9 @@ class OpportunityRepository:
 
     def upsert(self, record: OpportunityRecord) -> tuple[OpportunityRow, bool]:
         key = identity.opportunity_identity_key(record.market_id, record.selection, record.model_id)
-        row = _get_by_identity(self.session, OpportunityRow, key)
-        if row is None:
-            row = OpportunityRow(
+
+        def build() -> OpportunityRow:
+            return OpportunityRow(
                 opportunity_id=identity.public_id(key),
                 identity_key=key,
                 event_id=record.event_id,
@@ -133,17 +166,16 @@ class OpportunityRepository:
                 current_status=record.current_status,
                 data_environment=record.data_environment,
             )
-            self.session.add(row)
-            self.session.flush()
-            return row, True
-        row.model_version = record.model_version
-        row.last_detected_at = max(row.last_detected_at, record.last_detected_at)
-        if record.last_qualifying_at is not None:
-            candidates = [c for c in (row.last_qualifying_at, record.last_qualifying_at) if c]
-            row.last_qualifying_at = max(candidates)
-        row.current_status = record.current_status
-        self.session.flush()
-        return row, False
+
+        def update(row: OpportunityRow) -> None:
+            row.model_version = record.model_version
+            row.last_detected_at = max(row.last_detected_at, record.last_detected_at)
+            if record.last_qualifying_at is not None:
+                candidates = [c for c in (row.last_qualifying_at, record.last_qualifying_at) if c]
+                row.last_qualifying_at = max(candidates)
+            row.current_status = record.current_status
+
+        return _get_or_create(self.session, OpportunityRow, key, build, update)
 
     def get(self, opportunity_id: str) -> OpportunityRow | None:
         return self.session.get(OpportunityRow, opportunity_id)
@@ -274,43 +306,41 @@ class ObservationRepository:
             record.market_id,
             record.selection,
         )
-        row = _get_by_identity(self.session, ObservationRow, key)
-        if row is not None:
-            return row, False
-        row = ObservationRow(
-            observation_id=identity.public_id(key),
-            identity_key=key,
-            market_id=record.market_id,
-            selection=record.selection.upper(),
-            opportunity_id=record.opportunity_id,
-            observed_at=record.observed_at,
-            ingested_at=record.ingested_at,
-            source=record.source,
-            source_market_id=record.source_market_id,
-            market_price=Decimal(record.market_price),
-            market_odds_decimal=record.market_odds_decimal,
-            market_implied_probability=Decimal(record.market_implied_probability),
-            fair_price=record.fair_price,
-            fair_probability=record.fair_probability,
-            probability_edge=record.probability_edge,
-            expected_return=record.expected_return,
-            raw_edge=record.raw_edge,
-            net_edge=record.net_edge,
-            fee_per_contract=record.fee_per_contract,
-            allowances=dict(record.allowances),
-            available_liquidity=record.available_liquidity,
-            evaluated_quantity=record.evaluated_quantity,
-            decision=record.decision,
-            research_decision=record.research_decision,
-            settlement_basis=record.settlement_basis,
-            quote_age_seconds=record.quote_age_seconds,
-            book_state=record.book_state,
-            raw_record_id=record.raw_record_id,
-            data_environment=record.data_environment,
-        )
-        self.session.add(row)
-        self.session.flush()
-        return row, True
+
+        def build() -> ObservationRow:
+            return ObservationRow(
+                observation_id=identity.public_id(key),
+                identity_key=key,
+                market_id=record.market_id,
+                selection=record.selection.upper(),
+                opportunity_id=record.opportunity_id,
+                observed_at=record.observed_at,
+                ingested_at=record.ingested_at,
+                source=record.source,
+                source_market_id=record.source_market_id,
+                market_price=Decimal(record.market_price),
+                market_odds_decimal=record.market_odds_decimal,
+                market_implied_probability=Decimal(record.market_implied_probability),
+                fair_price=record.fair_price,
+                fair_probability=record.fair_probability,
+                probability_edge=record.probability_edge,
+                expected_return=record.expected_return,
+                raw_edge=record.raw_edge,
+                net_edge=record.net_edge,
+                fee_per_contract=record.fee_per_contract,
+                allowances=dict(record.allowances),
+                available_liquidity=record.available_liquidity,
+                evaluated_quantity=record.evaluated_quantity,
+                decision=record.decision,
+                research_decision=record.research_decision,
+                settlement_basis=record.settlement_basis,
+                quote_age_seconds=record.quote_age_seconds,
+                book_state=record.book_state,
+                raw_record_id=record.raw_record_id,
+                data_environment=record.data_environment,
+            )
+
+        return _get_or_create(self.session, ObservationRow, key, build)
 
     def latest(self, opportunity_id: str) -> ObservationRow | None:
         return self.session.scalars(
@@ -359,34 +389,32 @@ class TradeRepository:
         key = identity.trade_identity_key(
             record.opportunity_id, record.opened_at, record.strategy_id
         )
-        row = _get_by_identity(self.session, DemoTradeRow, key)
-        if row is not None:
-            return row, False
-        row = DemoTradeRow(
-            demo_trade_id=identity.public_id(key),
-            identity_key=key,
-            opportunity_id=record.opportunity_id,
-            event_id=record.event_id,
-            market_id=record.market_id,
-            selection=record.selection.upper(),
-            strategy_id=record.strategy_id,
-            strategy_version=record.strategy_version,
-            status=record.status,
-            opened_at=record.opened_at,
-            closed_at=record.closed_at,
-            stake=Decimal(record.stake),
-            quantity=Decimal(record.quantity),
-            entry_price=Decimal(record.entry_price),
-            entry_fair_probability=record.entry_fair_probability,
-            entry_probability_edge=record.entry_probability_edge,
-            entry_expected_return=record.entry_expected_return,
-            entry_fee_per_contract=record.entry_fee_per_contract,
-            is_simulated=True,
-            data_environment=record.data_environment,
-        )
-        self.session.add(row)
-        self.session.flush()
-        return row, True
+
+        def build() -> DemoTradeRow:
+            return DemoTradeRow(
+                demo_trade_id=identity.public_id(key),
+                identity_key=key,
+                opportunity_id=record.opportunity_id,
+                event_id=record.event_id,
+                market_id=record.market_id,
+                selection=record.selection.upper(),
+                strategy_id=record.strategy_id,
+                strategy_version=record.strategy_version,
+                status=record.status,
+                opened_at=record.opened_at,
+                closed_at=record.closed_at,
+                stake=Decimal(record.stake),
+                quantity=Decimal(record.quantity),
+                entry_price=Decimal(record.entry_price),
+                entry_fair_probability=record.entry_fair_probability,
+                entry_probability_edge=record.entry_probability_edge,
+                entry_expected_return=record.entry_expected_return,
+                entry_fee_per_contract=record.entry_fee_per_contract,
+                is_simulated=True,
+                data_environment=record.data_environment,
+            )
+
+        return _get_or_create(self.session, DemoTradeRow, key, build)
 
     def get(self, demo_trade_id: str) -> DemoTradeRow | None:
         return self.session.get(DemoTradeRow, demo_trade_id)

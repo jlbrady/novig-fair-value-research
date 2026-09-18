@@ -43,6 +43,15 @@ mixing with live, or a wildcard CORS origin?
   the spec's "no wildcard" rule. Fixed in `src/nfr/api/app.py`: a wildcard or an empty origin
   list now raises `ValueError` at app construction, so a misconfiguration fails closed instead
   of publishing the API to every origin. Regression test added.
+- VERIFIED FACT — **Defect (medium): a concurrent identical scan raised instead of being
+  idempotent.** Reproduced with three threads recording the same rows: no duplicate rows were
+  created (the unique identity key held), but two of the three writers raised
+  `IntegrityError: UNIQUE constraint failed: events.identity_key`. Fixed in
+  `src/nfr/persistence/repositories.py` with a SAVEPOINT-protected get-or-create
+  (`_get_or_create`): a lost race now re-reads the winner's row and reports the record as a
+  duplicate. Re-verified with three concurrent writers — 0 errors, exactly one creator per
+  record, one row each in `events`, `markets`, `opportunities` and `observations` — plus a
+  deterministic regression that simulates the lost race by missing the first lookup.
 - VERIFIED FACT — Repeated ingestion does not duplicate anything: importing the same 200-row
   artifact twice records 192 observations the first time and reports 192 duplicates the second,
   with 0 new events, markets or opportunities.
@@ -88,8 +97,8 @@ mixing with live, or a wildcard CORS origin?
 
 - UNKNOWN — Postgres-specific behaviour (constraint names, `ON CONFLICT` text, numeric
   round-tripping) is untested: the suite runs on SQLite only.
-- UNKNOWN — Concurrency: two recording processes writing the same rows at the same instant rely
-  on unique identity keys rather than tested locking; no test exercises parallel writers.
+- EMPIRICAL OBSERVATION — Concurrency is now tested for identical writers in one process
+  (three threads, SQLite). Multi-process writers against PostgreSQL are still untested.
 
 ## Risks / Failure Modes
 
@@ -115,9 +124,10 @@ PostgreSQL before any production deployment. None of this blocks the milestone.
 
 ## Conclusion
 
-Two real defects were found and fixed (silent naive-timestamp substitution, wildcard CORS
-acceptance); every other invariant in the spec's §8 held under direct attempts to break it.
-The remaining gap is independence, not coverage.
+Three real defects were found and fixed (silent naive-timestamp substitution, wildcard CORS
+acceptance, and a concurrent writer raising instead of degrading to a duplicate); every other
+invariant in the spec's §8 held under direct attempts to break it. The remaining gap is
+independence, not coverage.
 
 ## Reuse Status
 

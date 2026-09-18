@@ -6,6 +6,7 @@ the implementation, and they deliberately attempt to break the store rather than
 
 from __future__ import annotations
 
+import threading
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -13,7 +14,7 @@ import pytest
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 
-from nfr.persistence import db, identity
+from nfr.persistence import db, identity, repositories
 from nfr.persistence.models import Base, ObservationRow
 from nfr.persistence.records import (
     EventRecord,
@@ -312,3 +313,73 @@ def test_opportunity_listing_filters_and_environment_separation(session):
     metrics = opportunities.metrics([listed[0][0].opportunity_id])
     assert metrics[listed[0][0].opportunity_id]["observation_count"] == 1
     assert metrics[listed[0][0].opportunity_id]["trade_count"] == 0
+
+
+def test_losing_the_insert_race_degrades_to_a_duplicate(monkeypatch, session):
+    """A concurrent writer can win between our SELECT and our INSERT; that must not raise."""
+    event_row = EventRepository(session).upsert(make_event())
+    real_lookup = repositories._get_by_identity
+    calls = {"count": 0}
+
+    def flaky(scoped, row_class, key):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            return None  # pretend the row was not there yet
+        return real_lookup(scoped, row_class, key)
+
+    monkeypatch.setattr(repositories, "_get_by_identity", flaky)
+    row = EventRepository(session).upsert(make_event())
+
+    assert row.event_id == event_row.event_id
+    assert session.scalar(select(func.count()).select_from(repositories.EventRow)) == 1
+
+
+def test_concurrent_identical_scans_create_no_duplicates_and_no_errors(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'race.db'}")
+    db.init_db()
+
+    errors: list[str] = []
+    created: list[tuple[bool, bool]] = []
+    start = threading.Barrier(3)
+
+    def scan() -> None:
+        try:
+            start.wait(timeout=10)
+            with db.session_scope() as scoped:
+                event_row = EventRepository(scoped).upsert(make_event())
+                market_row = MarketRepository(scoped).upsert(make_market(event_row.event_id))
+                opportunity_row, opportunity_created = OpportunityRepository(scoped).upsert(
+                    OpportunityRecord(
+                        event_id=event_row.event_id,
+                        market_id=market_row.market_id,
+                        selection="HOME",
+                        model_id="kalshi-fair-value",
+                        model_version="kalshi-baseline-v2",
+                        first_detected_at=datetime(2026, 9, 18, 12, 0, tzinfo=UTC),
+                        last_detected_at=datetime(2026, 9, 18, 12, 0, tzinfo=UTC),
+                    )
+                )
+                _observation, observation_created = ObservationRepository(scoped).insert(
+                    make_observation(
+                        market_row.market_id, opportunity_id=opportunity_row.opportunity_id
+                    )
+                )
+            created.append((opportunity_created, observation_created))
+        except Exception as error:  # noqa: BLE001 - the assertion is that nothing raises
+            errors.append(f"{type(error).__name__}: {error}")
+
+    threads = [threading.Thread(target=scan) for _ in range(3)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+
+    assert errors == []
+    # exactly one writer creates each record; the losers are told they lost, not failed
+    assert sum(1 for opportunity, _ in created if opportunity) == 1
+    assert sum(1 for _, observation in created if observation) == 1
+    with db.session_scope() as scoped:
+        assert scoped.scalar(select(func.count()).select_from(repositories.EventRow)) == 1
+        assert scoped.scalar(select(func.count()).select_from(repositories.MarketRow)) == 1
+        assert scoped.scalar(select(func.count()).select_from(repositories.OpportunityRow)) == 1
+        assert scoped.scalar(select(func.count()).select_from(repositories.ObservationRow)) == 1
