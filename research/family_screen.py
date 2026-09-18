@@ -31,6 +31,8 @@ PAGE_LIMIT = 1000
 DEFAULT_PAGES = 4
 MAX_PAGES = 8
 WINDOW_DAYS = 7
+# Pages from one bounded scan arrive seconds apart; a wider gap means a separate run.
+RUN_GAP_SECONDS = 60
 
 
 def load_requirements(passive_path=PASSIVE):
@@ -148,7 +150,7 @@ def classify(summary, matched, requirements):
     return verdicts
 
 
-def staleness_requirements(summary, requirements):
+def staleness_requirements(summary, requirements, matched=frozenset()):
     """Staleness a family's *mid* must show before its ask is cheap enough to buy.
 
     For a two-sided book with mid ``m`` and spread ``s``, the executable ask is ``m + s/2``.
@@ -156,6 +158,12 @@ def staleness_requirements(summary, requirements):
     by ``R``, i.e. when the venue is stale by ``fair - m >= R + s/2``. A wide venue spread
     therefore *raises* the staleness a family must exhibit - the opposite of the intuition
     that wide markets are easier to beat.
+
+    ``matched_to_sharp_source`` records the reviewed-mapping fact, not a book fact: this module
+    has no idea whether an external source prices a series, so it must not infer one from
+    two-sidedness. An earlier revision reported every two-sided series as matched, which
+    contradicted ``classify`` and would have let a future reader treat an unmatched series
+    (macro, claims, minor cup games) as having a sharp counterpart.
     """
     requirement = requirements["maker_conservative"]
     rows = {}
@@ -166,9 +174,62 @@ def staleness_requirements(summary, requirements):
         rows[series] = {
             "median_spread": str(spread),
             "required_mid_staleness": str(requirement + spread / 2),
-            "matched_to_sharp_source": series in summary and row["two_sided_markets"] > 0,
+            "matched_to_sharp_source": series in matched,
         }
     return rows
+
+
+def saved_pages(root=Path("data"), purpose="family_screen"):
+    """Rebuild the scan from raw pages already on disk, spending no requests.
+
+    Preserving the reproduction path is a project requirement, and the derived artifact has
+    been regenerated before without re-fetching. Only one contiguous run is used (the most
+    recent), because separate runs scanned different closing windows and merging them would
+    not be the sample the artifact recorded.
+    """
+    path = Path(root) / "raw" / "kalshi_rest.jsonl"
+    runs, current = [], []
+    for line in path.open():
+        record = json.loads(line)
+        if (record.get("metadata") or {}).get("purpose") != purpose:
+            continue
+        if (record.get("metadata") or {}).get("status") != 200:
+            continue
+        stamp = datetime.fromisoformat(record["received_timestamp"])
+        if current and (stamp - current[-1][0]).total_seconds() > RUN_GAP_SECONDS:
+            runs.append(current)
+            current = []
+        current.append((stamp, record))
+    if current:
+        runs.append(current)
+    if not runs:
+        return []
+    markets = []
+    for _, record in runs[-1]:
+        try:
+            payload = json.loads(record["payload"])
+        except (ValueError, TypeError):
+            continue
+        markets.extend(payload.get("markets", []))
+    return dedupe_markets(markets)
+
+
+def dedupe_markets(markets):
+    """Drop repeated tickers, which a paginating API can return when a cursor repeats.
+
+    The 2026-09-18 scan persisted six page payloads for a five-page run because the first
+    request was repeated after a restart. Per-market statistics are unaffected by exact
+    duplicates but market counts, volume and open interest are multiplied, so the list is
+    deduplicated before any statistic is computed.
+
+    The last copy wins: the repeated page is the older attempt, and the run's own page is the
+    later observation. Row order follows first appearance so the sample stays comparable.
+    """
+    by_ticker = {}
+    for row in markets:
+        ticker = row.get("ticker")
+        by_ticker[ticker] = row
+    return list(by_ticker.values())
 
 
 def fetch_pages(pages, window_days=WINDOW_DAYS, http=None, store=None):
@@ -216,13 +277,18 @@ def main(
     store=None,
     passive_path=PASSIVE,
     mappings_path=MAPPINGS,
+    offline=False,
 ):
     requirements = load_requirements(passive_path)
     matched, leagues = known_series(mappings_path)
-    markets, requests_used = fetch_pages(pages, http=http, store=store)
+    if offline:
+        markets, requests_used = saved_pages(), 0
+    else:
+        markets, requests_used = fetch_pages(pages, http=http, store=store)
+    markets = dedupe_markets(markets)
     summary = summarize_series(markets)
     verdicts = classify(summary, matched, requirements)
-    staleness = staleness_requirements(summary, requirements)
+    staleness = staleness_requirements(summary, requirements, matched)
     tightest = sorted(
         staleness.items(), key=lambda item: Decimal(item[1]["required_mid_staleness"])
     )
@@ -281,4 +347,8 @@ def main(
 if __name__ == "__main__":
     import sys
 
-    main(pages=int(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_PAGES)
+    args = [argument for argument in sys.argv[1:] if argument != "--offline"]
+    main(
+        pages=int(args[0]) if args else DEFAULT_PAGES,
+        offline="--offline" in sys.argv,
+    )
