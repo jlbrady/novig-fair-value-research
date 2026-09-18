@@ -318,11 +318,105 @@ That absence was our own parsing gap. At 23:54:25 Pinnacle's main DET@BUF spread
 
 Gates are unchanged: 120s reference and 60s book policies, no candidate from a sub-tick or stale reference, settlement unresolved, account precision unverified, no market approved. Prints are evidence of repricing, never of an executable ask. Next decision is a scope choice, not more sampling: (a) outcome data to justify reducing the 0.045 allowance stack, (b) a universe with structurally wider dispersion (thin series, props, live), or (c) the passive/maker framing, the only option that changes the fee arithmetic rather than the sampling regime.
 
+## Cycle 10 evidence — 2026-09-18 (resolves the scope choice above)
+
+Cycle 10 tested both escapes from the Cycle 9 rejection with saved evidence and a bounded
+public-read refresh. Result: **both are rejected on this universe, on economics rather than
+data quality.** Detail: CYCLE10_REPORT.md.
+
+1. **Outcome calibration is unavailable at this horizon.** No mapped contract has settled.
+   Twelve matched contract sides carry a valid pregame reference; detecting a systematic
+   fair-probability error worth the allowance floor needs about 2,401 settled sides for 0.02
+   (9,604 for 0.01, 38,416 for 0.005) at the recorded confidence. The whole project produced
+   twelve referenced sides in a day of discovery and four capture windows, so the allowance
+   stack cannot be revised with evidence inside a practical horizon. This does not license
+   shrinking it by judgement.
+2. **Maker fees are documented and real.** The primary fee schedule (effective 2026-07-07,
+   sha256 `c326a69f596a11e8f8be2620402d39a8d4823920c21cc97c93a114d862699601`) gives
+   `fees = round up(M x 0.0175 x C x P x (1-P))` for resting orders with `M` defaulting to 0;
+   maker fees were enabled 2026-08-20 and every mapped sports series reports
+   `quadratic_with_maker_fees`. Per-series maker multipliers could not be read from the
+   schedule's two-column table, so the fee is bounded at multiplier 0 and at the series value.
+3. **Passive entry fills and clears the fee, and still fails.** For the recovered 1.729-cent
+   NFL BUF −5.5 dislocation a resting NO buy at 0.50 nets +1.29 cents per contract at the
+   conservative maker fee (+1.73 at zero fee), and public prints show 1,323 pregame fills
+   (323,404 contracts) at NO 0.50 or better with zero aggressive NO buyers competing. The
+   0.045 allowance stack nonetheless leaves −3.21 to −2.77 cents per contract and would have
+   to fall 61.6–71.3% to break even.
+4. **Selection instrumentation improved without touching a gate.** Provider refresh advances
+   and price changes are coupled: 0 of 6,237 consecutive poll pairs showed a price change
+   while the refresh clock was frozen, and all 115 observed changes coincided with a refresh
+   advance, clustering within an hour of start. Selection now watches near-term markets
+   (pair present, inside a three-hour pregame window); the 120s scoring gate is unchanged.
+
+Consequence: the binding constraint is the allowance stack, not fees, fills, mapping,
+freshness or sequence integrity. The remaining levers are (a) a market family whose
+*executable* dislocations exceed roughly 4.9 cents (maker) to 6.3 cents (taker), or (b)
+settlement evidence at the sample sizes above. Until one exists, no candidate can be scored
+and no market is approved.
+
 ## Current continuation state
 
-The bounded discovery/settlement cycle described in CURRENT_CYCLE_REPORT.md is complete, and the longer-window observation cycle is now also complete (LONGER_WINDOW_OBSERVATION_REPORT.md). Current evidence: fresh references are attainable for some matched events (990/1,566 then 1,326/2,926 rows inside the 120s policy) but the best conditional raw edge observed any side is +0.00232 per $1 payout versus 0.01–0.02/contract fees, so no candidate episode exists and no market is approved. Source event-refresh stamps advance, price changes occur, and Kalshi reprices in one-cent steps on some matched markets, but no source move of at least one Kalshi tick has yet been observed alongside a synchronized book. The per-event `refreshedAt` basis is undocumented, settlement remains unresolved and account precision is unverified. Next focus: longer bounded observation targeting ≥1-tick source moves with response measurement, plus settlement/account-precision evidence; do not repeat completed work or weaken gates. Demo API order integration and demo trades remain much later, after evidence and risk/replay readiness.
+The discovery, longer-window and Cycle 9/10 cycles are complete (CURRENT_CYCLE_REPORT.md,
+LONGER_WINDOW_OBSERVATION_REPORT.md, CYCLE9_FEASIBILITY_REPORT.md, CYCLE10_REPORT.md). The
+pipeline is end-to-end and replayable for the bounded universe, and the taker and passive
+framings are both rejected there on quantified economics. Settlement, account fee precision
+and the `refreshedAt` basis remain unresolved, and no market is approved. Next focus: a
+bounded search for a market family whose executable dislocations can exceed the allowance
+stack, using saved discovery data first and at most one bounded capture to test the best
+candidate. Do not repeat completed work, do not spend quota on liquid pregame mainlines
+without a structural reason, and do not weaken any gate. Demo API order integration and demo
+trades remain much later, after evidence and risk/replay readiness.
 
-## CURRENT WORK CYCLE — CONTINUATION CHECKLIST
+## CURRENT WORK CYCLE (CYCLE 11) — CONTINUATION CHECKLIST
+
+The taker and passive framings are rejected on the scanned universe. Cycle 11 asks the only
+question that can change that: does any *other* market family host executable dislocations
+that exceed the recorded allowance stack? Keep every gate exactly as recorded.
+
+1. **Zero-request family screen (first, mandatory).** Over saved discovery pages
+   (`data/derived/multisport_markets.json` and anything else already captured), record per
+   series: price level structure and tick size, `fee_type`/`fee_multiplier` (and whether a
+   maker fee applies), two-sided book availability, displayed depth, open interest/volume,
+   time-to-start distribution, and whether an exact sharp-source counterpart was ever
+   matched. Rank families by the executable dislocation they could plausibly host against
+   the recorded requirement (about 0.049 maker, 0.063 taker per $1 payout). Write it to a
+   derived artifact; do not spend provider quota in this step.
+2. **One bounded candidate test, only if step 1 finds a structural reason.** Use the existing
+   recorder with its enforced budgets (≤30 Owls, ≤40 Kalshi REST GETs, one WebSocket
+   connection, ≤15,000 decision rows, ≤20 minutes) and require at least one measured
+   executable dislocation at or above the requirement. A window that finds none must say so
+   plainly and must not be presented as support; do not raise budgets without recorded
+   justification.
+3. **Keep the calibration path warm, not aspirational.** Re-run `research/outcome_calibration.py`
+   as matched contracts settle and report Brier score and log loss on whatever settles, with
+   the explicit power statement. Never claim calibration evidence below the required sample,
+   and never adjust an allowance because a small sample pointed favourably.
+4. **Close the cheap evidence gaps.** Extract per-series maker and taker multipliers from the
+   retained fee schedule table (careful two-column extraction, verified against the public
+   API), and make one bounded attempt at authoritative settlement bounds. Unknowns stay
+   unknown; no fabricated probabilities.
+5. **Regression and documentation.** Tests for anything new, full suite, lint and format
+   clean, then update the experiment log, decision log, assumptions, this prompt's state
+   sections and write the cycle report with the §33 sections plus the Autonomous Progress
+   Protocol's end-of-run sections.
+
+If step 1 finds no family with a plausible structural path, the honest deliverable is a
+documented negative answer to the durable question at this venue and access level - not
+another observation window.
+
+**Step 1 result (2026-09-18, `research/family_screen.py`, 5 bounded public GETs).** 5,000
+open markets closing within seven days across 49 series were screened. 24 series cannot
+qualify on structure at all; 25 have median spreads at or above the requirement but no matched
+sharp source. Converting spread into the staleness a family would need (`fair - mid >=
+R + spread/2`) shows the wide families are the *harder* ones: NFL prop series at a 13-15 cent
+median spread need 8-15 cents of staleness and the illiquid cup games at 94 cents need 52,
+while the tightest mainline families need only about 5.4-5.9 cents - and the single family
+ever matched and scored measured a largest sharp move of 1.73 cents over ~43 observed
+market-hours. No scanned family has a structural advantage, so steps 2-3 are not justified by
+structure alone; anything further must first produce a matched sharp source for a wide family.
+
+## RETAINED CHECKLIST — Cycle 9/10 (completed; retained for provenance)
 
 Proceed in order where possible; preserve completed integration evidence.
 

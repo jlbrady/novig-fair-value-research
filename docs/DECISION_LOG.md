@@ -39,3 +39,39 @@
 - Retract the earlier statement that no source move of at least one Kalshi tick had ever been observed. One had been observed and silently discarded: for NFL BUF -5.5 the saved 23:54:25Z snapshot shows a -0.01729 move (0.5000 -> 0.4827 BUF) against the 23:20:03Z main-line observation. Absence claims about source movement must not be made again without running `research/alt_line_coverage.py` first.
 - A print is not an executable ask. Public `GET /markets/trades` prints bound venue repricing evidence (Kalshi traded NO at 0.5000-0.5100 in every minute from 23:41 to 00:17 after the sharp strike moved 1.73 cents), but the executable ask used in any edge calculation still comes from a synchronized book: +0.0073 raw at a 0.51 NO ask, +0.0173 at 0.50, against the 0.065 required NFL raw edge.
 - Do not spend a window watching a market whose exact reference cannot be scored: selection must place a candidate inside the freshness policy or report the candidate as rejected with its reason. Watching a 2.4-hour-stale EPL total for 20 minutes produced 0 valid reference marks of 588 rows while the time-critical market was dropped for a pair our own parser had discarded.
+
+- 2026-09-18 (Cycle 10, outcome calibration): outcome data cannot rescue the allowance stack
+  on this universe. Twelve matched contract sides carry a valid pregame reference and none has
+  settled; resolving a systematic fair-probability error of 0.02 needs about 2,401 settled
+  sides (0.01: 9,604; 0.005: 38,416). Record the pending state explicitly and do not claim
+  calibration evidence from an unsettled sample, do not shrink the uncertainty or model-risk
+  allowances on the strength of a handful of outcomes, and do not treat a small settled sample
+  as directional support.
+- 2026-09-18 (Cycle 10, maker fee basis): read the maker fee from the primary fee schedule
+  rather than inferring it. The documented formula is `round up(M x 0.0175 x C x P x (1-P))`
+  with `M` defaulting to 0, so a maker fill costs a quarter of the taker fee at the same
+  multiplier and maker fees are real for the mapped sports series (`quadratic_with_maker_fees`,
+  enabled 2026-08-20). Per-series maker multipliers could not be read reliably from the
+  schedule's two-column table, so bound the multiplier at 0 and at the series value and report
+  both; never present a resting order as free without that evidence.
+- 2026-09-18 (Cycle 10, passive fills): a print is evidence about the aggressor, so the maker
+  fill question is measurable, not modellable, when print history exists. For the recovered
+  NFL dislocation a resting NO buy at 0.50 would have filled 1,323 times for 323,404 contracts
+  in the 20.6 pregame minutes after the move, with zero aggressive NO buyers at that price.
+  This refutes "maker orders never fill" as the objection while leaving adverse selection
+  unresolved in general; do not convert fill evidence into a fill-probability model.
+- 2026-09-18 (Cycle 10, binding constraint): the framing is rejected on this universe for both
+  entry modes, on economics rather than data quality. Taker entry fails on the fee alone;
+  passive entry clears the fee and fills, but a 1.73-cent dislocation cannot pay a 4.5-cent
+  allowance stack that would have to fall 61.6-71.3% to break even. Further observation of
+  liquid pregame mainlines is not justified: the next phase must either find a family whose
+  executable dislocations exceed roughly 4.9 cents, or produce settlement evidence at the
+  sample sizes above. Keep every gate unchanged and no market approved.
+- 2026-09-18 (Cycle 11 Q1, family screen): convert a family's venue spread into the staleness
+  it must exhibit before its ask is cheap enough, `fair - mid >= R + spread/2`, and screen on
+  that rather than on spread alone. Wide venue spreads raise the bar rather than lowering it:
+  across 5,000 open markets in 49 series, the wide families (NFL props at 13-15 cents, cup
+  games at 94 cents) need 8-52 cents of staleness and have no matched sharp source, while the
+  tightest mainline families need about 5.4-5.9 cents and measured a largest sharp move of
+  1.73 cents over ~43 market-hours. Treat unmatched series as untested, never as qualified,
+  and do not launch a capture for a wide family until a sharp source match exists for it.

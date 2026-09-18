@@ -1,180 +1,102 @@
-# Next-cycle prompt — Cycle 10: outcome calibration vs passive arithmetic
+# Next-cycle prompt — Cycle 11: does any other market family clear the allowance stack?
 
-## Cycle 9 outcome (read this first; it supersedes Cycle 9's questions)
+Subordinate to `docs/KALSHI_GUIDING_PROMPT_UPDATED_2.md` and its Autonomous Progress
+Protocol. If anything here conflicts with the governing prompt, the governing prompt wins.
+Do not repeat completed discovery and do not weaken any mapping, settlement, fee, freshness,
+liquidity, sequence, cost or live-trading gate.
 
-Cycle 9 was executed. Its decisive result is arithmetic: the strongest dislocation the
-project has ever measured — the recovered alternate-line NFL move of **1.729 cents** —
-does **not** clear the modeled taker fee alone (**1.750 cents** at a 0.50 ask; ratio 1.01,
-net −0.00021 with *zero* allowances). Every allowance is therefore irrelevant to that
-case, and no fee-only or sampling change rescues taker entry on this universe. A zero-fee
-(passive) entry would still face the 0.045 allowance stack, which would have to shrink by
-~62% (to below 1.7 cents) to make the same case viable.
+## Cycle 10 outcome (read first; it supersedes the Cycle 9 and Cycle 10 questions)
 
-Also established in Cycle 9: provider realtime payloads already carry alternate lines
-(byte-identical with and without `alternates=true`), normalization now retains mirrored
-half-point alternates with `line_source` provenance, the freshness `refreshedAt` field is
-an observation clock while `lastUpdate` is the price clock (478 of 534 gated quotes
-carried a >120s-old price), and realised Kalshi liquidity is 2–4 orders of magnitude below
-displayed ladder size (median prints 18–43 contracts). Synthesis:
-`docs/CYCLE9_FEASIBILITY_REPORT.md`, `data/derived/taker_fee_bound.json`,
-`data/derived/alt_line_coverage.json`.
+Cycle 10 executed both remaining escapes and rejected both, on economics rather than data
+quality. Detail and evidence: `docs/CYCLE10_REPORT.md`,
+`docs/evidence/kalshi_maker_fees_evidence.md`, `data/derived/settlement_calibration.json`,
+`data/derived/maker_arithmetic.json`, `data/derived/passive_fill_measurement.json`.
 
-This prompt is cycle-scoped and subordinate to `docs/KALSHI_GUIDING_PROMPT_UPDATED_2.md`
-(the governing specification and its Autonomous Progress Protocol). If anything here
-conflicts with the governing prompt, the governing prompt wins. Do not repeat completed
-discovery, and do not weaken any mapping, settlement, fee, freshness, liquidity,
-sequence, cost or live-trading gate.
+* **Outcome calibration cannot revise the allowance stack here.** 12 matched contract sides
+  carry a valid pregame reference and none has settled. Resolving a systematic error of 0.02
+  needs about 2,401 settled sides (0.01: 9,604; 0.005: 38,416) at the recorded confidence.
+* **Maker fees are documented, not free.** `fees = round up(M x 0.0175 x C x P x (1-P))` with
+  `M` defaulting to 0, per the primary fee schedule effective 2026-07-07; all mapped sports
+  series report `quadratic_with_maker_fees`.
+* **Passive entry fills and clears the fee and still fails.** For the recovered 1.729-cent NFL
+  dislocation, a resting NO buy at 0.50 nets +1.29 cents per contract at the conservative
+  maker fee (+1.73 at zero fee); 1,323 pregame prints (323,404 contracts) would have filled
+  it, with zero aggressive NO buyers competing. The 0.045 allowance stack still leaves
+  −3.21 to −2.77 cents and must fall 61.6–71.3% to break even.
+* **The binding constraint is the allowance stack.** Fees, fills, mapping, freshness and
+  sequence integrity are no longer the limiter on this universe.
 
-## 1. Starting state you must trust (verified, with artifacts)
+## The cycle
 
-- The read-only pipeline is complete end-to-end for the bounded universe: Owls Pinnacle
-  observation → exact canonical match → proportional de-vig → freshness evaluation →
-  shared-sid Kalshi book → conditional edge → persistent log → deterministic replay.
-  Evidence: `docs/LONGER_WINDOW_OBSERVATION_REPORT.md`,
-  `data/derived/longer_window_*.json*`, `research/longer_window.py`,
-  `research/analyze_longer_window.py`, `research/replay_longer_window_books.py`.
-- Four windows exist (2026-09-17 22:21, 23:02, 23:04, 23:11 UTC). The two
-  freshness-first windows produced 2,329 valid reference marks (1,005 + 1,324) and
-  **zero candidate episodes**. Best raw conditional edge on any side: **+0.00232** per $1
-  payout (NFL BUF −5.5 YES, ask 0.5000) against **0.01–0.02/contract** fees; best
-  conditional net edge −0.0482. Raw-frame ladder replay and full-input decision replay
-  matched 100% in both windows.
-- Kalshi `market_lifecycle_v2` is an exchange-wide stream (2,337 unrelated frames in 54s).
-  Only frames naming a selected market/event may trigger scoring.
-- Recorder capabilities already present: freshness-first candidate ranking, enforced
-  request/time/observation budgets, fail-safe JSON persistence, parameterised
-  `capture_seconds`/`poll_seconds`, CLI flags, 108 passing tests.
-- Settlement remains unresolved (exceptional payouts), account fee precision unverified,
-  and the per-event `refreshedAt` field used as the research freshness basis is
-  undocumented in the public Owls reference and the pinned SDK. No market is approved.
+### Q1 (zero external cost, mandatory first) — structural family screen
 
-## 2. Reconnaissance already performed (extend, do not redo)
+Over saved discovery and capture artifacts only, build `research/family_screen.py` and
+`data/derived/family_screen.json` covering every series already observed. For each: tick
+structure and price step, `fee_type`/`fee_multiplier`, maker-fee applicability, two-sidedness,
+displayed depth, open interest/volume, time-to-start coverage, and whether an exact sharp
+source counterpart was ever matched. Rank by the *executable* dislocation each family could
+plausibly host against the recorded requirement (about 0.049 maker / 0.063 taker per $1
+payout). State plainly which families cannot qualify on structure alone (for example a
+one-cent tick grid with a five-cent requirement) and which are untested for want of a
+matched source or a captured book.
 
-Two offline findings from saved data define this cycle:
+### Q2 (bounded external, only if Q1 identifies a structural path) — one candidate test
 
-Reproduce them with `.venv/bin/python research/freshness_feasibility.py`, which writes
-`data/derived/freshness_feasibility.json` (zero external requests).
+At most one bounded capture using the existing recorder, with its enforced budgets unchanged
+(≤30 Owls requests, ≤40 Kalshi REST GETs, one WebSocket connection, ≤15,000 decision rows,
+≤20 minutes). Choose the candidate from Q1's ranking, never from positional convenience. The
+run must produce at least one measured executable dislocation at or above the requirement,
+or state that it produced none. A no-finding window is a result, not a failure to be
+retried with a bigger budget.
 
-1. **The 120s gate measures observation recency, not price recency.** For the Buffalo
-   Bills −5.5 market, `observed_refresh_timestamp` advanced on almost every poll while
-   `source_timestamp` (`lastUpdate`, the price-change clock) moved only at 22:02:32,
-   22:44:45, 23:03:12 and 23:15:50. Across 1,216 saved poll-observations, 534 passed the
-   120s refresh gate and **478 (89.5%) of those carried a price timestamp older than
-   120s**; 446 (83.5%) older than 300s; 422 (79.0%) older than 600s. Median price age
-   across all poll-observations was 78 minutes.
-2. **One-tick source moves are rare at the cadence sampled.** Across 619 consecutive
-   poll pairs (42.7 observed market-hours) de-vigged side moves of ≥0.5c were 12
-   (0.28/market-hour), ≥1c were 4 (0.09/market-hour), ≥2c were 0. All ≥1c moves were
-   MLB; NFL had none in 20.1 market-hours. Observed intervals are undercounts because
-   30–60s polling cannot see moves that occur and revert inside a poll interval, and no
-   event was sampled within the final minutes before start.
+### Q3 (cheap, bounded) — remaining evidence gaps
 
-## 3. The cycle
-
-### Cycle 10 — question
-
-Two escapes remain from the Cycle 9 conclusion. Decide between them with evidence:
-
-1. **Allowance calibration (outcomes).** The 0.045 stack (0.02 uncertainty, 0.01 model
-   risk, 0.005 latency, 0.005 adverse selection, 0.005 threshold) is assumption, not
-   measurement. Pull the public Kalshi settlement results for every matched ticker in
-   `config/research_mappings.json` (seed file: `data/derived/matched_market_results.json`,
-   currently all `active`), join them to the last pregame fair probability we recorded for
-   the same contract side, and compute Brier score and log loss. Report how many settled
-   contracts would be needed to move the uncertainty floor with any statistical
-   defensibility, and state plainly if the sample is too small.
-2. **Passive/maker arithmetic.** Verify the current maker fee schedule for the selected
-   series from official documentation and series metadata, then compute whether passive
-   entry at the observed one-cent spread could ever clear a 1.73-cent dislocation once
-   fill probability and selection bias are treated honestly. Fill probability must not be
-   assumed favourable; a maker EV calculated as fair-minus-quote is invalid.
-
-Reject the framing rather than force it. If neither escape survives its arithmetic, record
-the rejection and stop spending provider quota on this universe.
-
-### Q1 (offline, zero external cost) — decision-grade feasibility and freshness audit
-
-Extend the two reconnaissance findings into a reproducible artifact.
-
-- Compute the two-clock policy impact: for every saved matched observation report
-  `refresh_age` (observation clock) and `price_age` (price-change clock) separately, and
-  state how many currently gated "fresh" references would remain inside 120s/300s/600s if
-  the price clock were also required. Report by league, market type and time-to-start.
-- Test reference responsiveness directly: whenever `source_timestamp` advances for a
-  matched event, did the de-vigged fair probability change, by how much, and did the
-  Kalshi best bid/ask change afterwards? Use only receipt-timed as-of observations; no
-  future backfill.
-- Compute the expected number of ≥1-tick source moves and of +EV candidate episodes per
-  100 matched market-hours under current fees (0.01 MLB / 0.02 NFL), with an explicit
-  uncertainty range that admits poll-interval undercount and near-start volatility.
-- Produce a recommendation with numbers: continue taker-side observation at this cost,
-  change the sampling regime (e.g. finer cadence near start, higher-move-rate leagues),
-  or reject the taker framing and say what would replace it. A rejection with evidence is
-  a successful outcome.
-
-### Q2 (bounded external, only if Q1 recommends continuing) — event-driven measurement
-
-Stop brute-force observation. Instrument for the event you care about:
-
-- Choose at most two matched events using Q1's move-rate evidence (prefer MLB moneylines
-  and pregame windows within ~60 minutes of start).
-- Poll at 15–30s and detect `source_timestamp` advances; when one occurs, measure the
-  Kalshi response on the same contract side: time to first best-level change, magnitude
-  in ticks, persistence over +1/+5/+30/60/300s, and whether the executable ask stays
-  inside or outside the fresh fair value minus fees.
-- Capture at least one source move of ≥0.01 (`>= one Kalshi tick`). If a window produces
-  none, say so; do not imply responsiveness from sub-tick moves.
-- Budgets per window: ≤30 Owls requests, ≤40 Kalshi REST GETs, 1 WebSocket connection,
-  ≤15,000 decision rows, ≤20 minutes wall clock; at most two windows per cycle. Do not
-  raise these budgets without recorded justification.
-
-### Q3 (bounded, cheap) — liquidity reality and settlement evidence
-
-- Check current official Kalshi documentation for a public trade/volume endpoint. If one
-  exists, measure realised trade size and turnover for the matched tickers and compare it
-  with the displayed ladder size (e.g. 1.94M contracts at one level in the 23:04 window).
-  If no supported endpoint exists, record the gap explicitly; displayed size stays
-  unreconciled and must not be described as executable liquidity.
-- Make one bounded attempt to retrieve authoritative Pinnacle void/postponement/venue
-  rules through a documented path. If it is blocked again (the earlier attempt returned
-  HTTP 451), record the exact block and leave settlement unresolved. Do not substitute
-  indexed snippets or memory for the official document.
+* Extract per-series Maker and Taker multipliers from the retained fee schedule table
+  (`data/reference/kalshi_fee_schedule.pdf`) with a careful two-column parse, cross-checked
+  against public `GET /series/{ticker}` metadata. This decides whether the maker fee for a
+  mapped series is `M = 0` or the series multiplier.
+* Make one bounded attempt at authoritative exceptional-settlement bounds. If blocked, keep
+  the disposition UNRESOLVED and invent nothing.
+* Re-run `research/outcome_calibration.py` if any matched contract has settled; report Brier
+  and log loss with the explicit power statement.
 
 ### Q4 — documentation and regression
 
-- Add tests for any new analysis function; keep lint/format clean and the full suite green.
-- Update `docs/EXPERIMENT_LOG.md`, `docs/DECISION_LOG.md`, `docs/ASSUMPTIONS.md` and the
-  current-state sections of the governing prompt; write one cycle report with the §33
-  sections plus the Autonomous Progress Protocol's end-of-run sections.
+Tests for new analysis, full suite, lint/format clean, updated experiment log, decision log,
+assumptions, governing-prompt state and a cycle report with §33's sections plus the
+protocol's end-of-run sections.
 
-## 4. Success, rejection and inconclusive criteria
+## Success, rejection and inconclusive criteria
 
-- **Success:** Q1 yields a reproducible artifact plus a numbers-based recommendation, and
-  (if continuing) Q2 captures at least one ≥1-tick matched source move with measured
-  Kalshi response; or Q1 supports an explicit, documented rejection of the taker framing.
-- **Inconclusive:** no ≥1-tick move is observed and no other decision-grade finding
-  emerges; record it and state exactly what further observation would buy.
-- **Failure:** weakening a gate, scoring a sub-tick edge as a candidate, inferring
-  responsiveness from carried-forward prices, fabricating a settlement bound, or
-  exceeding a request budget.
+* **Success:** Q1 produces a reproducible ranking with a numbers-based verdict, and either a
+  qualifying family is identified and tested, or the negative answer is documented as the
+  project's conclusion at this venue and access level.
+* **Rejection (a successful outcome):** no observed family can host a dislocation above the
+  requirement at acceptable cost; record it and stop spending quota on observation.
+* **Inconclusive:** a family is structurally plausible but no matched source or captured book
+  exists to test it; state exactly what single piece of missing evidence would decide it.
+* **Failure:** weakening a gate, scoring a sub-tick or stale-reference edge as a candidate,
+  converting fill evidence into a fill-probability model, fabricating a settlement bound, or
+  exceeding a stated budget.
 
-## 5. Do not
+## Do not
 
-- Do not repeat completed discovery, endpoint verification, fee-model derivation or the
-  22:21 positional-selection capture.
-- Do not relax the 120s reference or 60s book policy; measure the two-clock impact and
-  propose changes in the decision log instead.
-- Do not restart The Odds API incorporation, place or cancel orders, change
-  subscriptions, buy data, deploy infrastructure, or build a sports-prediction model.
-- Do not treat consecutive observations as independent samples, and do not convert
-  receipt-time as-of marks into fill or P&L claims.
+* Do not repeat completed discovery, endpoint verification, fee derivation or the Cycle 9/10
+  captures.
+* Do not relax the 120s reference or 60s book policies; propose changes in the decision log
+  with evidence instead.
+* Do not shrink the allowance stack because nothing passes it, and do not treat a handful of
+  settled outcomes as calibration.
+* Do not treat consecutive observations as independent samples, prints as fills, or displayed
+  ladder size as executable size.
+* Do not place orders, change subscriptions, buy data or services, deploy infrastructure,
+  build a sports-prediction model, or enable any autonomous trading loop.
 
-## 6. Stop conditions and handoff
+## Stop conditions and handoff
 
 Continue autonomously under the governing prompt's protocol until a genuine hard blocker
 requiring user action (credentials, spending, legal/account acceptance, or a subjective
-objective decision) or significant meaningful progress stops the run. When stopping,
-report: Completed, Tests, Findings, Current Hypotheses, Problems/Uncertainties,
-Decisions, Next Highest-Value Step, User Action Required, Cost/Resource Usage, then Why I
-Stopped, Autonomous Cycles Completed, Remaining Uncertainties and Recommended Resume
-Point.
+product decision) or significant meaningful progress stops the run. Report Completed, Tests,
+Findings, Current Hypotheses, Problems/Uncertainties, Decisions, Next Highest-Value Step,
+User Action Required and Cost/Resource Usage, then Why I Stopped, Autonomous Cycles
+Completed, Remaining Uncertainties and Recommended Resume Point.
