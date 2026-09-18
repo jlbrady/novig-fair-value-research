@@ -36,7 +36,7 @@ from nfr.config import Risk, Settings, Strategy
 from nfr.fair_value import estimate
 from nfr.kalshi import KalshiClient, fee_per_contract
 from nfr.owls import OwlsInsight
-from nfr.sports import PROFILES, profile, proposals
+from nfr.sports import profile, proposals
 from nfr.storage import Store, dumps
 
 ROWS = Path("data/derived/board_census_rows.jsonl")
@@ -45,6 +45,38 @@ MULTIPLIERS = Path("data/derived/fee_multiplier_table.json")
 DEFAULT_LEAGUES = ("NFL", "MLB", "EPL", "WTA", "ATP")
 RESEARCH_POLICY_SECONDS = Decimal(120)
 DECISION = "DIAGNOSTIC_ONLY"
+
+# Series observed in saved public listings (data/raw/kalshi_rest.jsonl). The sport profiles
+# carry one series each, so a census that only used them would silently skip the moneyline and
+# full-game total families that the same provider board already quotes.
+SERIES_BY_LEAGUE = {
+    "NFL": ("KXNFLSPREAD", "KXNFLGAME", "KXNFLTOTAL"),
+    "MLB": ("KXMLBGAME", "KXMLBTOTAL"),
+    "EPL": ("KXEPLTOTAL",),
+    "WTA": ("KXWTAMATCH",),
+    "ATP": ("KXATPMATCH",),
+    "NBA": ("KXNBAGAME",),
+    "NHL": ("KXNHLGAME",),
+}
+MARKETS_BY_LEAGUE = {
+    "NFL": ("h2h", "spreads", "totals"),
+    "MLB": ("h2h", "totals"),
+    "EPL": ("totals",),
+    "WTA": ("h2h",),
+    "ATP": ("h2h",),
+    "NBA": ("h2h",),
+    "NHL": ("h2h",),
+}
+
+
+def census_config(league):
+    """Sport profile widened to every market family the census fetches for that league."""
+    base = profile(league)
+    return base.model_copy(update={"markets": MARKETS_BY_LEAGUE.get(league, base.markets)})
+
+
+def census_series(leagues):
+    return sorted({s for league in leagues for s in SERIES_BY_LEAGUE.get(league, ())})
 
 
 def load_multipliers(path=MULTIPLIERS):
@@ -219,7 +251,7 @@ async def run(
     risk = Risk(reference_max_age_seconds=RESEARCH_POLICY_SECONDS, book_max_age_seconds=60)
     strategy = Strategy()
     multipliers = load_multipliers()
-    series = sorted({PROFILES[league][7] for league in leagues})
+    series = census_series(leagues)
     seconds = max_minutes * 60 if max_minutes else polls * interval + 120
     budget = RequestBudget({"owls": owls_limit, "kalshi_rest": rest_limit}, seconds)
     all_rows, errors = [], []
@@ -232,7 +264,9 @@ async def run(
                 budget.reserve("owls")
                 try:
                     quotes += await OwlsInsight(
-                        settings.owls_insight_api_key.get_secret_value(), profile(league), store
+                        settings.owls_insight_api_key.get_secret_value(),
+                        census_config(league),
+                        store,
                     ).record_once()
                 except (RuntimeError, ValueError) as error:
                     errors.append({"poll": index, "league": league, "error": str(error)[:80]})

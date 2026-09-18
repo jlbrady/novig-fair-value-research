@@ -22,9 +22,11 @@ than a full binary 0/1 payout with a recorded outcome?
 `GET /historical/cutoff` (one request; historical tier ends 2026-07-19) and
 `GET /historical/markets?series_ticker=…` (two pages of 100 per series, eleven requests
 total, budget twelve) for `KXMLBGAME`, `KXNFLGAME`, `KXNFLSPREAD`, `KXWTAMATCH`,
-`KXEPLTOTAL`. Raw responses were **not** persisted; only the derived artifact
-`data/derived/settlement_history.json` plus the printed per-series counts exist. That is a
-provenance gap (see Risks).
+`KXEPLTOTAL`. Raw responses were **not** persisted by the first version of the script; only
+the derived artifact `data/derived/settlement_history.json` and the printed per-series counts
+existed. Commit `882e0bb` closed that gap: pages and the cutoff document are now written
+through the raw store before parsing and `research/settlement_history.py --offline` rebuilds
+every field of the artifact from disk, reproducing the recorded counts exactly.
 
 ## Findings
 
@@ -64,12 +66,12 @@ venue paid a fair price rather than a binary outcome.
 
 ## Risks / Failure Modes
 
-Raw historical pages were not persisted, so the artifact cannot be re-derived offline and
-the request count cannot be re-audited from local files. Page ordering, series imbalance and
-the 2026-07-19 cutoff can all bias the per-league rates. The WTA "scalar" cases could be
-retirements or walkovers rather than the suspension/venue-change states the mapping
-disposition worries about; the artifact records `expiration_value` so the distinction can be
-re-checked.
+The original artifact had no reproduction path; `882e0bb` fixed that and re-fetching
+reproduced the recorded sample exactly, but the sample was collected once, so page ordering,
+series imbalance and the 2026-07-19 cutoff can still bias the per-league rates. The WTA
+"scalar" cases could be retirements or walkovers rather than the suspension/venue-change
+states the mapping disposition worries about; the artifact records `expiration_value` so the
+distinction can be re-checked.
 
 ## Recommended Next Action
 

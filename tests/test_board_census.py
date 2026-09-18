@@ -8,6 +8,9 @@ from nfr.config import Risk, Strategy
 from nfr.domain import Event, Market, Quote
 from research.board_census import (
     DECISION,
+    SERIES_BY_LEAGUE,
+    census_config,
+    census_series,
     dislocation_rows,
     executable_ask,
     load_multipliers,
@@ -41,6 +44,17 @@ def test_multipliers_come_from_the_verified_cross_check(tmp_path):
     )
     assert load_multipliers(path) == {"KXMLBGAME": Decimal("0.5")}
     assert load_multipliers(tmp_path / "missing.json") == {}
+
+
+def test_census_widens_each_league_profile_and_dedupes_series():
+    nfl = census_config("NFL")
+    assert set(nfl.markets) == {"h2h", "spreads", "totals"}
+    assert nfl.sport_key == "americanfootball_nfl"  # the rest of the profile is untouched
+    assert census_series(("NFL", "MLB", "WTA")) == sorted(
+        {"KXNFLSPREAD", "KXNFLGAME", "KXNFLTOTAL", "KXMLBGAME", "KXMLBTOTAL", "KXWTAMATCH"}
+    )
+    for league, series in SERIES_BY_LEAGUE.items():
+        assert series, league
 
 
 def quote(market, side, american, now):
