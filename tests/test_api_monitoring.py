@@ -86,6 +86,14 @@ def test_monitoring_passes_through_runner_state_budget_and_paper_results(client,
                 "updated_at": stale_at,
                 "last_heartbeat_at": stale_at,
                 "last_success_at": "2026-09-18T09:00:00Z",
+                "cycles": [
+                    {
+                        "window_key": "w1-c2",
+                        "ok": False,
+                        "error": "RuntimeError: provider backup failed",
+                        "finished_at": "2026-09-18T09:05:00Z",
+                    }
+                ],
                 "cycles_completed": 12,
                 "cycles_failed": 1,
                 "consecutive_failures": 0,
@@ -131,6 +139,8 @@ def test_monitoring_passes_through_runner_state_budget_and_paper_results(client,
     assert runner["heartbeat_age_seconds"] > 600
     assert runner["stale_after_seconds"] == 600
     assert runner["last_success_at"] == "2026-09-18T09:00:00Z"
+    assert runner["last_failure_at"] == "2026-09-18T09:05:00Z"
+    assert runner["last_failure"] == "RuntimeError: provider backup failed"
     assert runner["cycles_completed"] == 12
     assert runner["budget"]["spent"] == {"owls": 7, "kalshi_rest": 3, "websocket": 1}
     assert runner["budget"]["remaining"] == {"owls": 23, "kalshi_rest": 37, "websocket": 0}

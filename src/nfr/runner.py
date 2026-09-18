@@ -693,6 +693,10 @@ def read_status(data_dir: Path | str = Path("data"), *, now: float | None = None
     heartbeat = load("heartbeat.json")
     state = load("state.json")
     ledger = load("budget.json")
+    last_failure = next(
+        (cycle for cycle in reversed(state.get("cycles", [])) if not cycle.get("ok")),
+        None,
+    )
     limits = {key: int(value) for key, value in (ledger.get("limits") or AUTHORIZED_LIMITS).items()}
     spent = {key: int((ledger.get("spent") or {}).get(key, 0)) for key in limits}
     remaining = {key: limits[key] - spent[key] for key in limits}
@@ -718,6 +722,8 @@ def read_status(data_dir: Path | str = Path("data"), *, now: float | None = None
         "updated_at": updated,
         "heartbeat_age_seconds": age,
         "last_success_at": heartbeat.get("last_success_at") or state.get("last_success_at"),
+        "last_failure_at": (last_failure or {}).get("finished_at"),
+        "last_failure": (last_failure or {}).get("error") or (last_failure or {}).get("skipped"),
         "cycles_completed": int(
             heartbeat.get("cycles_completed", state.get("cycles_completed", 0))
         ),

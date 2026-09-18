@@ -31,6 +31,8 @@ class RunnerHealth(BaseModel):
     updated_at: str | None = None
     heartbeat_age_seconds: float | None = None
     last_success_at: str | None = None
+    last_failure_at: str | None = None
+    last_failure: str | None = None
     cycles_completed: int = 0
     cycles_failed: int = 0
     consecutive_failures: int = 0
