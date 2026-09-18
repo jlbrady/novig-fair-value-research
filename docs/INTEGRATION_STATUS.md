@@ -15,8 +15,29 @@ meaningful backend cycle; keep it short. The Python repository owns quantitative
 | Known frontend contract gaps | SillySportsDash is now mounted at `/home/james-brady/projects/silly-sports-dash/Sports-app-dash`. Its `docs/API_CONTRACT_REQUESTS.md` (R-1…R-8) has been reviewed and fully answered — see the reconciliation table in `docs/API_CONTRACT.md`; R-1/R-2 were already satisfied, R-3/R-4/R-5/R-6 were accepted with `best_observed_at`, `status_reason`, health freshness fields, `since`/`until`, `bucket_end` and `incremental_net_pnl`, and R-7 was answered by adding `selection_label` while keeping `selection` canonical. Remaining gap: the frontend's own adapter has not been switched to a live base URL yet, and its fixtures may still use provisional field shapes. Opportunity list semantics (raw-positive but cost-negative rows) must be explained in the adapter. Auth stays read-only and unauthenticated for local development. |
 | Pending frontend requests | none open — R-1…R-8 answered 2026-09-18 |
 | Breaking changes | none (pre-release) |
-| Current integration milestone | 1–4 complete (models/persistence, read API, OpenAPI contract, deterministic dataset); 5 (frontend consumes local API) blocked on the frontend not being present on this machine |
+| Current integration milestone | 1–4 complete; **5 unblocked** — the API serves, the seeded dataset and generated examples exist, and conformance is green. Remaining: the frontend points `RESEARCH_API_BASE_URL` at the local server, then browser verification. |
+| Contract conformance gate | `research/contract_conformance.py` — 125 fields matched against the frontend's `lib/research/types.ts`, **0 drift**, 3 classified divergences (`event_id`/`market_id` CLIENT-DERIVED, `observations` DEFER), 0 stale exceptions. It resolves frontend type aliases and compares enum members, so a renamed field or narrowed union fails the gate. |
 | Last successful API smoke test | 2026-09-18, real `uvicorn` on 127.0.0.1:8123 over a fresh SQLite store: health reported 7 opportunities / 401 observations / 5 trades; opportunities, market-observations (census), trades, performance summary and series all returned data; `POST` returned 405; CORS returned `access-control-allow-origin: http://localhost:3000`; `api/openapi.json` matches the live app (`scripts/export_openapi.py --check`) |
+
+## Local integration recipe (both repositories are on this machine)
+
+```bash
+# backend: initialise, seed the canonical synthetic dataset, serve
+.venv/bin/python scripts/init_db.py
+.venv/bin/python scripts/seed_demo_data.py --reset
+PYTHONPATH=src API_DEFAULT_ENVIRONMENT=all .venv/bin/uvicorn nfr.api.app:create_app \
+  --factory --host 127.0.0.1 --port 8000
+
+# frontend
+RESEARCH_API_BASE_URL=http://127.0.0.1:8000 npm run dev
+```
+
+Adapter notes: `API_DEFAULT_ENVIRONMENT=all` makes the seeded **synthetic** dataset visible
+without passing `environment` on every call (production leaves it unset, default `live`);
+`status` accepts both the repeated form and `?status=a,b,c`, which is what
+`lib/research/client.ts` sends; `since`/`until` in `/performance/summary` are `null` until a
+trade settles (the one remaining nullability risk against the frontend types). Re-run
+`.venv/bin/python research/contract_conformance.py` after any frontend type change.
 
 ## Canonical integration dataset
 

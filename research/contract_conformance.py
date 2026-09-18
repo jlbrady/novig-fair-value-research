@@ -36,7 +36,7 @@ import json
 import os
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
 from pathlib import Path
 
@@ -109,14 +109,9 @@ class Divergence:
 # a frontend declaration the frozen v1 contract does not (or does not literally) provide.
 # The frontend is read-only for this project: each entry states what the frontend must do.
 KNOWN_DIVERGENCES: tuple[Divergence, ...] = (
-    Divergence(
-        interface="OpportunityDto",
-        field="current_status",
-        classification="REPLACE",
-        backend_field="status",
-        resolution="rename the DTO field to `status` (the frozen name in spec section 6)",
-        evidence="docs/PERSISTENCE_AND_API_SPEC.md:6 Opportunity DTO; docs/API_CONTRACT.md:131",
-    ),
+    # Resolved 2026-09-18: the frontend adopted the frozen backend names for
+    # current_status -> status and every performance/returns field, so the former REPLACE
+    # entries were dropped rather than left to rot as stale exceptions.
     Divergence(
         interface="OpportunityDto",
         field="event_id",
@@ -145,79 +140,6 @@ KNOWN_DIVERGENCES: tuple[Divergence, ...] = (
         ),
         evidence="docs/PERSISTENCE_AND_API_SPEC.md:6 endpoints; api/openapi.json ObservationPage",
     ),
-    Divergence(
-        interface="PerformanceSummaryDto",
-        field="total_net_pnl",
-        classification="REPLACE",
-        backend_field="realized_net_pnl",
-        resolution="rename to `realized_net_pnl` (settled demo trades only)",
-        evidence="docs/PERSISTENCE_AND_API_SPEC.md:6 performance summary",
-    ),
-    Divergence(
-        interface="PerformanceSummaryDto",
-        field="total_stake",
-        classification="REPLACE",
-        backend_field="total_staked",
-        resolution="rename to `total_staked`",
-        evidence="docs/PERSISTENCE_AND_API_SPEC.md:6 performance summary",
-    ),
-    Divergence(
-        interface="PerformanceSummaryDto",
-        field="return_fraction",
-        classification="REPLACE",
-        backend_field="realized_return_fraction",
-        resolution="rename to `realized_return_fraction`",
-        evidence="docs/PERSISTENCE_AND_API_SPEC.md:6 performance summary",
-    ),
-    Divergence(
-        interface="PerformanceSummaryDto",
-        field="won",
-        classification="REPLACE",
-        backend_field="wins",
-        resolution="rename to `wins`",
-        evidence="docs/PERSISTENCE_AND_API_SPEC.md:6 performance summary",
-    ),
-    Divergence(
-        interface="PerformanceSummaryDto",
-        field="lost",
-        classification="REPLACE",
-        backend_field="losses",
-        resolution="rename to `losses`",
-        evidence="docs/PERSISTENCE_AND_API_SPEC.md:6 performance summary",
-    ),
-    Divergence(
-        interface="PerformanceSummaryDto",
-        field="push",
-        classification="REPLACE",
-        backend_field="pushes",
-        resolution="rename to `pushes`",
-        evidence="docs/PERSISTENCE_AND_API_SPEC.md:6 performance summary",
-    ),
-    Divergence(
-        interface="PerformanceSummaryDto",
-        field="void",
-        classification="REPLACE",
-        backend_field="voids",
-        resolution="rename to `voids`",
-        evidence="docs/PERSISTENCE_AND_API_SPEC.md:6 performance summary",
-    ),
-    Divergence(
-        interface="PerformancePointDto",
-        field="net_pnl",
-        classification="REPLACE",
-        backend_field="incremental_net_pnl",
-        resolution="rename to `incremental_net_pnl` (bucket increment); `realized_net_pnl` is "
-        "the same value under the series' frozen name",
-        evidence="docs/PERSISTENCE_AND_API_SPEC.md:6 series item",
-    ),
-    Divergence(
-        interface="PerformancePointDto",
-        field="cumulative_net_pnl",
-        classification="REPLACE",
-        backend_field="cumulative_realized_net_pnl",
-        resolution="rename to `cumulative_realized_net_pnl`",
-        evidence="docs/PERSISTENCE_AND_API_SPEC.md:6 series item",
-    ),
 )
 
 
@@ -230,6 +152,8 @@ class TypeSpec:
     item: TypeSpec | None = None
     value: TypeSpec | None = None
     fields: tuple[tuple[str, TypeSpec], ...] = ()
+    # String-literal members, when the type is an enum or a union of literals.
+    values: frozenset[str] = dataclass_field(default_factory=frozenset)
 
 
 @dataclass
@@ -338,11 +262,13 @@ def parse_ts_type(text: str) -> TypeSpec:
     if len(members) > 1:
         kinds: set[str] = set()
         refs: list[str] = []
+        values: set[str] = set()
         for member in members:
             spec = parse_ts_type(member)
             kinds |= set(spec.kinds)
             refs.extend(spec.refs)
-        return TypeSpec(frozenset(kinds), tuple(sorted(set(refs))))
+            values |= set(spec.values)
+        return TypeSpec(frozenset(kinds), tuple(sorted(set(refs))), values=frozenset(values))
 
     if raw.startswith("{") and raw.endswith("}"):
         fields: list[tuple[str, TypeSpec]] = []
@@ -371,10 +297,35 @@ def parse_ts_type(text: str) -> TypeSpec:
     if lowered in {"any", "unknown"}:
         return TypeSpec(frozenset({"unknown"}))
     if raw.startswith(('"', "'")):
-        return TypeSpec(frozenset({"string"}))
+        return TypeSpec(frozenset({"string"}), values=frozenset({raw.strip("\"'")}))
     if re.fullmatch(r"[A-Za-z_$][\w$]*(<.*>)?", raw):
         return TypeSpec(frozenset({"ref"}), refs=(raw,))
     return TypeSpec(frozenset({"unknown"}))
+
+
+def parse_ts_aliases(text: str) -> dict[str, TypeSpec]:
+    """`export type X = "a" | "b";` and friends, so field refs resolve to their union."""
+    cleaned = _strip_comments(text)
+    aliases: dict[str, TypeSpec] = {}
+    for match in re.finditer(r"export\s+type\s+(\w+)\s*=\s*([^;]+);", cleaned):
+        aliases[match.group(1)] = parse_ts_type(match.group(2))
+    return aliases
+
+
+def resolve_ts_aliases(
+    interfaces: dict[str, FrontendInterface], aliases: dict[str, TypeSpec]
+) -> dict[str, FrontendInterface]:
+    """Replace ref-to-local-alias field types with the alias' own type spec."""
+    resolved: dict[str, FrontendInterface] = {}
+    for name, interface in interfaces.items():
+        fields: dict[str, FrontendField] = {}
+        for field_name, field in interface.fields.items():
+            spec = field.spec
+            if spec is not None and spec.kinds == {"ref"} and spec.refs and spec.refs[0] in aliases:
+                spec = aliases[spec.refs[0]]
+            fields[field_name] = replace(field, spec=spec)
+        resolved[name] = FrontendInterface(name=interface.name, fields=fields)
+    return resolved
 
 
 def parse_typescript_interfaces(text: str) -> dict[str, FrontendInterface]:
@@ -455,7 +406,11 @@ def _openapi_type(node: dict, schemas: dict[str, dict]) -> TypeSpec:
         value = _openapi_type(additional, schemas) if isinstance(additional, dict) else None
         return TypeSpec(frozenset({"object"}), value=value)
     if node_type in {"string", "number", "boolean", "null"}:
-        return TypeSpec(frozenset({node_type}))
+        members = node.get("enum")
+        return TypeSpec(
+            frozenset({node_type}),
+            values=frozenset(str(member) for member in members) if members else frozenset(),
+        )
     return TypeSpec(frozenset({"unknown"}))
 
 
@@ -506,6 +461,16 @@ def _compare(
     backend_spec = backend.spec
     frontend_spec = frontend.spec
     nullable_risk = False
+
+    # Enum members: the frontend type must accept every literal the backend can serve.
+    if backend_spec.values and frontend_spec.values:
+        missing = backend_spec.values - frontend_spec.values
+        if missing:
+            return (
+                False,
+                False,
+                "frontend enum is missing backend members: " + ", ".join(sorted(missing)),
+            )
 
     if "ref" in backend_spec.kinds and "ref" in frontend_spec.kinds:
         backend_ref = backend_spec.refs[0]
@@ -567,7 +532,9 @@ def check_conformance(
     frontend_types_path: str = str(DEFAULT_FRONTEND_TYPES),
 ) -> ConformanceReport:
     schemas = load_openapi_schemas(openapi_payload)
-    interfaces = parse_typescript_interfaces(frontend_source)
+    interfaces = resolve_ts_aliases(
+        parse_typescript_interfaces(frontend_source), parse_ts_aliases(frontend_source)
+    )
 
     results: list[FieldResult] = []
     unmapped: list[str] = []
