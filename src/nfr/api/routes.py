@@ -255,6 +255,28 @@ def get_market(
     )
 
 
+@router.get("/markets/{market_id}/observations", response_model=ObservationPage)
+def list_market_observations(
+    market_id: str,
+    session: SessionDep,
+    selection: str | None = None,
+    limit: Limit = 50,
+    offset: Offset = 0,
+) -> ObservationPage:
+    """Census view: every observation for a market, including rows with no opportunity."""
+    if session.get(MarketRow, market_id) is None:
+        raise HTTPException(status_code=404, detail="market not found")
+    rows, total = ObservationRepository(session).list_for_market(
+        market_id, selection, limit, offset
+    )
+    return ObservationPage(
+        items=[ObservationDTO.model_validate(row) for row in rows],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
 @router.get("/trades", response_model=TradePage)
 def list_trades(
     session: SessionDep,

@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -26,10 +27,13 @@ from nfr.services import performance, record, trading
 STRATEGY_ID = "demo-baseline"
 STRATEGY_VERSION = "v1"
 OUTCOMES = ("open", "won", "lost", "push", "void")
+# Fixed so the canonical dataset is byte-identical across runs.
+BASE_TIME = datetime(2026, 9, 18, 12, 0, tzinfo=UTC)
 
 
-def row(index: int, *, ask: str, fair: str, edge: str) -> dict:
+def row(index: int, *, ask: str, fair: str, edge: str, minute: int = 0) -> dict:
     day = 10 + (index % 9)
+    observed = f"2026-09-18T{index % 24:02d}:{minute:02d}:00+00:00"
     return {
         "sport": "baseball",
         "league": "MLB",
@@ -45,7 +49,8 @@ def row(index: int, *, ask: str, fair: str, edge: str) -> dict:
         "series_ticker": "KXDEMOGAME",
         "yes_side": "HOME",
         "side": "HOME",
-        "received_at": f"2026-09-18T{index % 24:02d}:00:00+00:00",
+        "received_at": observed,
+        "latest_quote_received_at": observed,
         "ask": ask,
         "fair_probability": fair,
         "fair_valid": True,
@@ -69,18 +74,31 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database-url", default=None)
     parser.add_argument("--trades", type=int, default=5)
+    parser.add_argument(
+        "--reset",
+        action="store_true",
+        help="drop every table first (development only) so the dataset is exactly reproducible",
+    )
     args = parser.parse_args(argv)
     if args.database_url:
         import os
 
         os.environ["DATABASE_URL"] = args.database_url
 
+    if args.reset:
+        db.drop_all()
     db.init_db()
     rows = [
-        row(1, ask="0.5000", fair="0.5600", edge="0.0600"),
-        row(2, ask="0.3000", fair="0.3400", edge="0.0400"),
+        # 1: three observations -> the canonical multi-observation, still-active opportunity
+        row(1, ask="0.5000", fair="0.5600", edge="0.0600", minute=0),
+        row(1, ask="0.5100", fair="0.5600", edge="0.0500", minute=2),
+        row(1, ask="0.5400", fair="0.5600", edge="0.0200", minute=4),
+        # 2: qualifies, then stops qualifying -> the canonical expired/historical opportunity
+        row(2, ask="0.3000", fair="0.3400", edge="0.0400", minute=0),
+        row(2, ask="0.3600", fair="0.3400", edge="-0.0200", minute=6),
         row(3, ask="0.7000", fair="0.7300", edge="0.0300"),
         row(4, ask="0.2000", fair="0.2050", edge="0.0050"),  # below threshold, still a census row
+        row(6, ask="0.4200", fair="0.4500", edge="0.0300"),  # fifth opportunity for the void trade
         row(
             5, ask="0.8000", fair="0.7900", edge="-0.0100"
         ),  # negative: observation, no opportunity
@@ -88,8 +106,9 @@ def main(argv: list[str] | None = None) -> int:
     summary = record.record_scan(rows, environment="synthetic")
 
     opened = []
-    for index, outcome in enumerate(OUTCOMES[: args.trades]):
-        ticker = f"KXDEMO-{index + 1:03d}"
+    # Markets 1/2/3/4/6 carry positive edges; market 5 is census-only and has no opportunity.
+    for outcome, index in list(zip(OUTCOMES, (1, 2, 3, 4, 6)))[: args.trades]:
+        ticker = f"KXDEMO-{index:03d}"
         with db.session_scope() as session:
             from sqlalchemy import select
 
@@ -112,9 +131,15 @@ def main(argv: list[str] | None = None) -> int:
             stake=Decimal("100.00"),
             strategy_id=STRATEGY_ID,
             strategy_version=STRATEGY_VERSION,
+            opened_at=BASE_TIME + timedelta(minutes=index),
         )
-        if outcome != "open":
-            trade = trading.settle_demo_trade(trade.demo_trade_id, result=outcome)
+        # Re-running the seed must be a no-op, not an error.
+        if outcome != "open" and trade.status == "open":
+            trade = trading.settle_demo_trade(
+                trade.demo_trade_id,
+                result=outcome,
+                closed_at=BASE_TIME + timedelta(minutes=index + 30),
+            )
         opened.append(trade.demo_trade_id)
 
     summary_body = performance.summary(environment="synthetic")

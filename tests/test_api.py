@@ -163,6 +163,21 @@ def test_openapi_is_served(client):
     assert "/api/v1/opportunities" in schema["paths"]
 
 
+def test_market_observations_expose_the_census_including_unattached_rows(client):
+    """A row with no positive edge has no opportunity but must still be readable."""
+    market_id = client.get("/api/v1/opportunities").json()["items"][0]["market"]["market_id"]
+    page = client.get(f"/api/v1/markets/{market_id}/observations").json()
+
+    assert page["total"] >= 2  # positive-edge row plus the census-only row
+    assert all(item["market_id"] == market_id for item in page["items"])
+    assert all(item["selection"] for item in page["items"])
+    filtered = client.get(
+        f"/api/v1/markets/{market_id}/observations", params={"selection": "AWAY"}
+    ).json()
+    assert filtered["total"] <= page["total"]
+    assert client.get("/api/v1/markets/does-not-exist/observations").status_code == 404
+
+
 def test_cors_origins_are_configurable_but_a_wildcard_is_refused(monkeypatch):
     monkeypatch.setenv("API_ALLOWED_ORIGINS", "http://localhost:3000, https://dash.example")
     assert allowed_origins() == ["http://localhost:3000", "https://dash.example"]
