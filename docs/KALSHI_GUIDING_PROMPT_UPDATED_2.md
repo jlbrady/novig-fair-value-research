@@ -414,6 +414,18 @@ conditional net edge -0.0471, with zero candidate episodes. On this contract the
 slow relative to the sharp price; the sharp price did not move while its reference was
 scoreable.
 
+**The first cross-market census is negative and population-level.** `research/board_census.py`
+polled the provider's whole board once per league and Kalshi's open listings once per series for
+24 minutes (120 provider reads, 192 public venue reads, zero errors, 5,872 rows): 256 distinct
+matched contract sides across seven family groups, 226 of them scored under the 120s reference
+policy, with 3,138 rows excluded by it. Best raw gap per scored side: WTA money +1.47c, NFL total
++1.34c, NFL money +1.34c, NFL spread +1.27c, MLB total +0.74c, EPL total +0.59c, MLB money
++0.22c. Exactly one side cleared its own taker fee (NFL money Miami at a 0.11 ask, raw +1.34c
+against a 1.00c fee) and it still nets -3.66c after the allowance stack; **no side anywhere was
+net positive**, and the best raw gap is 3.7x short of the fee-plus-allowance requirement at that
+price. Rows are `DIAGNOSTIC_ONLY`; three rows were recomputed by hand from the raw payloads.
+Detail: `docs/agent_research/experiments/2026-09-18_board_census.md`.
+
 ## Current continuation state
 
 The discovery, longer-window and Cycle 9/10 cycles are complete (CURRENT_CYCLE_REPORT.md,

@@ -30,7 +30,36 @@ them with the production proposal matcher and the production de-vig.
 
 ## Findings
 
-PLACEHOLDER_RESULTS
+VERIFIED FACT (run shape): 24 polls from 01:21:17Z to 01:46:11Z, 120 provider requests and 192
+public venue reads, zero errors, 5,872 contract-side rows. **256 distinct matched contract
+sides** across seven family groups; 226 of them carry at least one observation inside the 120s
+reference policy. 2,734 rows were scored and 3,138 rows were excluded because the provider's
+event-refresh clock was older than the policy.
+
+EMPIRICAL OBSERVATION (largest raw gap per scored contract side, by family):
+
+| Family | matched sides | scored sides | best raw edge | sides whose raw edge beat their fee |
+| --- | ---: | ---: | ---: | ---: |
+| WTA money | 10 | 10 | +0.01473 | 0 |
+| NFL total | 84 | 84 | +0.01340 | 0 |
+| NFL money | 14 | 14 | +0.01338 | 1 |
+| NFL spread | 88 | 88 | +0.01272 | 0 |
+| MLB total | 20 | 12 | +0.00744 | 0 |
+| EPL total | 34 | 12 | +0.00588 | 0 |
+| MLB money | 6 | 6 | +0.00215 | 0 |
+
+EMPIRICAL OBSERVATION: exactly one side's raw gap exceeded its own modeled fee -
+`KXNFLGAME-26SEP20MIASF-SF` away (Miami) at an ask of 0.11 against a de-vigged 0.12338, raw
++0.01338 against a 0.0100 fee, with 156,252 contracts displayed at that ask. After the recorded
+0.045 allowance stack the net is **-0.03662**. No side anywhere in the census had a positive net
+edge; the best net over all 24 polls is that same -0.03662, and the best raw gap is 3.7x short of
+the fee-plus-allowance requirement at that price.
+
+VERIFIED FACT (independent recomputation): three rows, one from each family carrying the
+largest gaps, were recomputed by hand from the raw provider and venue payloads - the NFL
+spread alternate line (CAR -1.5), the NFL moneyline (SF/MIA) and the WTA moneyline
+(Blinkova/Charaeva). The two-way de-vig, the ask-side selection (YES ask versus the venue's own
+NO ask) and the fee arithmetic reproduced exactly in all three cases.
 
 ## Important Negative Findings
 
@@ -86,7 +115,13 @@ one strict capture on that market rather than as evidence of profit.
 
 ## Conclusion
 
-PLACEHOLDER_CONCLUSION
+Across 256 matched contract sides and 226 policy-valid scored sides in seven families, the
+largest raw executable gap is 1.47 cents and no side is net positive after its own fee and the
+recorded allowance stack. The census turns the project's single-market negative into a
+population-level one at this hour and venue: the binding quantity is still the roughly five-cent
+requirement, and the only side that cleared its fee did so at a low price where the quadratic
+fee is small, with 3.7x still to find. A quiet-market census cannot speak for a slate near
+kickoff, which is the next window to measure.
 
 ## Reuse Status
 

@@ -225,6 +225,42 @@ from the provider's scheduled start, and fails closed on an undated market. Boar
 artifacts written before commit `380e439` are invalid for any family with more than one listed
 date and must not be quoted. 215 tests pass; lint and format clean.
 
+## E018 — Cycle 12b: the board census (population distribution of executable dislocation)
+
+Hypothesis: the project's negative is a statement about the markets it happened to watch, not
+about the venue. If any mappable family hosts executable gaps above the recorded requirement,
+a population-level census across the whole provider board should find it.
+
+Dataset: 24 polls, 01:21:17Z-01:46:11Z on 2026-09-18 - 120 provider board reads and 192 public
+venue listing reads (budget 300/300, zero errors), producing 5,872 contract-side rows. Method:
+`research/board_census.py` polls the whole board once per league (NFL, MLB, EPL, WTA, ATP), joins
+it to Kalshi's open listings for eight series through the production proposal matcher and the
+production de-vig, then records the executable ask, the fresh fair value, the modeled taker fee
+on the verified schedule formula and the recorded 0.045 allowance stack. Every row is labelled
+`DIAGNOSTIC_ONLY`: the venue side is an unsequenced REST listing, the mapping is a proposal
+rather than a review, and settlement is UNRESOLVED, so a row can trigger a strict capture and
+can never approve a market.
+
+Metrics: 256 distinct matched contract sides in seven family groups, 226 of them carrying at
+least one observation inside the 120s reference policy; 2,734 rows scored and 3,138 excluded by
+the policy. Best raw gap per scored side: WTA money +0.01473 (10 sides), NFL total +0.01340 (84),
+NFL money +0.01338 (14), NFL spread +0.01272 (88), MLB total +0.00744 (20), EPL total +0.00588
+(34), MLB money +0.00215 (6). Exactly one side's raw gap exceeded its own modeled fee
+(`KXNFLGAME-26SEP20MIASF-SF` away at a 0.11 ask, raw +0.01338 versus a 0.0100 fee) and after the
+allowance stack it nets -0.03662; no side anywhere had a positive net edge. Three rows - the
+largest in the NFL spread, NFL money and WTA money families - were recomputed by hand from the
+raw payloads and reproduced exactly, including the ask-side selection.
+
+Interpretation/red team: the census converts a single-market negative into a population-level
+one at this hour, and it also shows *why* the sample is what it is - most matched sides were
+excluded by the provider refresh policy, and the scored population is dominated by NFL games two
+days out while MLB games were in progress and EPL/WTA boards were frozen. Consecutive polls of
+one contract are not independent observations, so the summary reports distinct contract sides.
+The first census run (before commit `380e439`) is invalid: its largest row, a 3.7-cent "edge",
+was a cross-date false match between two different games. Artifact:
+`data/derived/board_census.json`; rows `data/derived/board_census_rows.jsonl`; durable report
+`docs/agent_research/experiments/2026-09-18_board_census.md`. 215 tests pass.
+
 ## E013 — Cycle 10 (recorded after the Cycle 11 entry): fee regime, primary-source fee verification, and the two escapes
 
 Hypothesis: one of Cycle 10's two escapes from the taker rejection survives - outcome data can shrink the 0.045 allowance stack, or passive/maker entry changes the fee basis enough to make the measured dislocation viable. Dataset: public Kalshi series/event/fee-change reads for six matched events; the official fee schedule PDF; saved captures and 4,000 public prints. Method: `research/event_fee_regimes.py` (16 requests), `research/outcome_calibration.py` (6 requests, saved-capture join), `research/passive_fill_measurement.py` (zero requests), plus a retrying fetch of the fee schedule. Findings: (1) the MLB discount multiplier ends at scheduled start - two matched events carry `fee_multiplier_override: 1` with `last_updated_ts` equal to kickoff, and a third has a scheduled change at its 01:38Z kickoff, so the recorded 0.5 pregame multiplier is only valid before the boundary; `src/nfr/fees.py` now resolves and re-resolves the regime on every scoring pass. (2) The fee schedule PDF is retrievable (retained, sha256 `c326a69f596a11e8f8be2620402d39a8d4823920c21cc97c93a114d862699601`, effective 2026-07-07) and states the maker formula `round up(M x 0.0175 x C x P x (1-P))` with maker `M` defaulting to 0; the modeled taker fee reproduces all 21 published rows at 1 and 100 contracts (42 checks, 0 mismatches). (3) Outcome calibration is reproducible but unusable here: 0 matched contracts settled, and 475 settled contract sides would be needed to detect a 0.045 error at 95% (2,401 for 0.02, 9,604 for 0.01). (4) Passive entry clears the fee and fills (1,323 taker-YES fills for 323,404 contracts in the 20.6 pregame minutes at a resting 0.50 NO bid, with zero below-0.50 taker-NO buys) and still fails: +0.0129 net before allowances, -0.0321 after, 2.86x short of the required raw edge, with a 71.3% allowance reduction needed (61.6% even with no maker fee). Red team: one alternate-line observation with a market-level clock and a carried book bounds the best case; the fill window is one live-traded event and does not price selection cost; the power model is optimistic about independence; maker multipliers on 0.5-multiplier series are reported under both readings. 164 tests pass. Detail: docs/CYCLE10_REPORT.md.
