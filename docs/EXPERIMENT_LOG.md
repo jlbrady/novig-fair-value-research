@@ -202,6 +202,18 @@ reference was fresh enough to score. Red team: one contract, one hour, and a fre
 mark is not an executable fill; the three out-of-policy source changes are recorded but cannot
 be scored.
 
+Re-running the responsiveness helper over the captured rows
+(`research/cycle9_feasibility.py::responsiveness`, per-side events) gives the project's first
+measured *venue response* to a sharp move: two distinct source price changes in the window, at
+01:00:42Z (NO -110 -> -109) and 01:12:39Z (NO -109 -> -107, de-vigged NO probability 0.48822
+-> 0.49293), and the second was followed by Kalshi's NO ask moving 0.50 -> 0.49 after **65.3
+seconds**. The venue therefore captured one tick of a 0.47-cent probability move in about a
+minute, leaving a residual raw edge of +0.00293 against the 0.055 required - the same shortfall
+class as every other window, now measured as a lead/lag pair rather than inferred. The markout
+table reports no nonzero reference movement because its origins and as-of rows must both carry
+an in-policy reference and the changed values sit between two stale stretches; that is a
+horizon-coverage limitation of the markout, not evidence that the reference did not move.
+
 Found while validating the board census (see E018): the discovery matcher compared aliases,
 participant sets, strikes and rule text but **never the date**, so the provider event for the
 2026-09-18T01:38Z Minnesota-Los Angeles game was matched to the 2026-09-20 Kalshi market for
