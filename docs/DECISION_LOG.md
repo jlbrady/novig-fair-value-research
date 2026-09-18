@@ -96,3 +96,13 @@
   defaults and a *bounded* maker multiplier (taker 1; maker 0 unless the fee type indicates a
   maker leg), so `KXNFLSPREAD`'s maker fee stays a range and the conservative end is used. No
   gate, threshold or approval changes.
+- 2026-09-18 (settlement, first measured evidence): the exceptional-payout path is real and is
+  no longer an unbounded unknown. Over 1,000 settled markets / 362 events in the project's own
+  series, four WTA events (4.0% of 100 scanned) settled as `result: "scalar"` at fair prices
+  such as 0.82/0.18, while MLB games, NFL games and EPL totals recorded none in 100, 100 and 50
+  events (rule-of-three 95% bounds of 3.0%, 3.0% and 6.0%). Treat settlement risk as
+  league-specific and quantified rather than as a uniform rare tail: tennis cannot be scored
+  with the binary formula without pricing a ~4% fair-price state, and the small-sample bounds
+  on team sports do not license assuming zero. The provider-side void/postponement comparison
+  that would expose a venue/provider disagreement is still missing, so mapping settlement
+  dispositions stay UNRESOLVED and no market is approved.

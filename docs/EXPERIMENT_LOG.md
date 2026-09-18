@@ -157,6 +157,30 @@ extraction, so column alignment is validated by the independent API cross-check 
 assumed, and an unlisted series stays unresolved between the two defensible readings instead of
 being quoted as free. Artifact: `data/derived/fee_multiplier_table.json`.
 
+## E016 — Exceptional settlement measured from the venue's own settled history
+
+Hypothesis: the exceptional fair-price settlement path is real but rare enough that a
+conservative binary comparison is safe. Dataset: `GET /historical/markets` (public,
+paginated) for the five series the project trades, 11 bounded requests, live/historical
+boundary from `GET /historical/cutoff` (2026-07-19). Method:
+`research/settlement_history.py` classifies each settled market by its recorded payout -
+`BINARY` for a full 0/1 with a yes/no result, `EXCEPTIONAL` for anything else - and
+aggregates at the level of settled *events*, because a market and its complementary side are
+one observation.
+
+Results: 1,000 settled markets / 362 events. **Exceptional settlement is not hypothetical.**
+Eight markets in `KXWTAMATCH` - four events - settled as `result: "scalar"` at fair prices
+0.82/0.18, 0.44/0.56 and 0.37/0.63, i.e. 4.0% of the 100 WTA events scanned. MLB games,
+NFL games and EPL totals recorded none in 100, 100 and 50 events respectively, giving
+rule-of-three 95% upper bounds of 3.0%, 3.0% and 6.0%; the NFL spread sample covered only 12
+events, so its bound is a weak 25%. An earlier version of the classifier called a
+push/`scalar` payout "unsettled" and an empty `expiration_value` an exception, which
+mislabelled 166 settled NFL games; the payout field is the signal and the empty
+`expiration_value` is a completeness gap. Red team: the historical tier ends 2026-07-19, the
+series are unbalanced, and a venue/provider disagreement on the same game is still invisible
+from Kalshi data alone, so this bounds the venue's payout behaviour rather than closing the
+provider-comparison gap. Artifact: `data/derived/settlement_history.json`.
+
 ## E013 — Cycle 10 (recorded after the Cycle 11 entry): fee regime, primary-source fee verification, and the two escapes
 
 Hypothesis: one of Cycle 10's two escapes from the taker rejection survives - outcome data can shrink the 0.045 allowance stack, or passive/maker entry changes the fee basis enough to make the measured dislocation viable. Dataset: public Kalshi series/event/fee-change reads for six matched events; the official fee schedule PDF; saved captures and 4,000 public prints. Method: `research/event_fee_regimes.py` (16 requests), `research/outcome_calibration.py` (6 requests, saved-capture join), `research/passive_fill_measurement.py` (zero requests), plus a retrying fetch of the fee schedule. Findings: (1) the MLB discount multiplier ends at scheduled start - two matched events carry `fee_multiplier_override: 1` with `last_updated_ts` equal to kickoff, and a third has a scheduled change at its 01:38Z kickoff, so the recorded 0.5 pregame multiplier is only valid before the boundary; `src/nfr/fees.py` now resolves and re-resolves the regime on every scoring pass. (2) The fee schedule PDF is retrievable (retained, sha256 `c326a69f596a11e8f8be2620402d39a8d4823920c21cc97c93a114d862699601`, effective 2026-07-07) and states the maker formula `round up(M x 0.0175 x C x P x (1-P))` with maker `M` defaulting to 0; the modeled taker fee reproduces all 21 published rows at 1 and 100 contracts (42 checks, 0 mismatches). (3) Outcome calibration is reproducible but unusable here: 0 matched contracts settled, and 475 settled contract sides would be needed to detect a 0.045 error at 95% (2,401 for 0.02, 9,604 for 0.01). (4) Passive entry clears the fee and fills (1,323 taker-YES fills for 323,404 contracts in the 20.6 pregame minutes at a resting 0.50 NO bid, with zero below-0.50 taker-NO buys) and still fails: +0.0129 net before allowances, -0.0321 after, 2.86x short of the required raw edge, with a 71.3% allowance reduction needed (61.6% even with no maker fee). Red team: one alternate-line observation with a market-level clock and a carried book bounds the best case; the fill window is one live-traded event and does not price selection cost; the power model is optimistic about independence; maker multipliers on 0.5-multiplier series are reported under both readings. 164 tests pass. Detail: docs/CYCLE10_REPORT.md.
