@@ -142,6 +142,8 @@ def test_a_never_positive_row_is_a_census_observation_without_an_opportunity(sto
         ({"side": "MIDFIELD"}, "UNKNOWN_SELECTION"),
         ({"ask": None}, "NO_EXECUTABLE_PRICE"),
         ({"market_type": "MYSTERY"}, "UNKNOWN_MARKET_TYPE"),
+        # a present but naive receipt time must fail closed, not silently become "now"
+        ({"received_at": "2026-09-18T12:00:00"}, "MISSING_OR_NAIVE_RECEIVED_AT"),
     ],
 )
 def test_unidentifiable_rows_fail_closed(store, overrides, reason):

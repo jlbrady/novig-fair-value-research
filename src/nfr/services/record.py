@@ -151,7 +151,16 @@ def record_row(
     if market_price is None or not (0 < market_price < 1):
         return reject("NO_EXECUTABLE_PRICE")
 
-    observed_at = _aware(row.get("received_at")) or datetime.now(UTC)
+    # A *missing* receipt time may default to now (some callers hand over a finished row), but
+    # a present-and-naive (or unparseable) one is a caller defect: substituting "now" would
+    # silently move the observation on the time axis, so the row fails closed instead.
+    raw_received_at = row.get("received_at")
+    if raw_received_at in (None, ""):
+        observed_at = datetime.now(UTC)
+    else:
+        observed_at = _aware(raw_received_at)
+        if observed_at is None:
+            return reject("MISSING_OR_NAIVE_RECEIVED_AT")
     ingested_at = datetime.now(UTC)
     environment = str(row.get("data_environment") or environment)
     raw_edge = _decimal(row, "raw_edge")

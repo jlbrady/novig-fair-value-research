@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from nfr.api.app import create_app
+from nfr.api.app import allowed_origins, create_app
 from nfr.persistence import db
 from nfr.persistence.models import OpportunityRow
 from nfr.services import record, trading
@@ -161,3 +161,18 @@ def test_openapi_is_served(client):
 
     assert schema["info"]["title"]
     assert "/api/v1/opportunities" in schema["paths"]
+
+
+def test_cors_origins_are_configurable_but_a_wildcard_is_refused(monkeypatch):
+    monkeypatch.setenv("API_ALLOWED_ORIGINS", "http://localhost:3000, https://dash.example")
+    assert allowed_origins() == ["http://localhost:3000", "https://dash.example"]
+
+    monkeypatch.setenv("API_ALLOWED_ORIGINS", "*")
+    with pytest.raises(ValueError, match="wildcard"):
+        allowed_origins()
+
+    # an explicit empty value (the env var is ignored when empty) must fail closed too
+    from nfr.config import Settings
+
+    with pytest.raises(ValueError, match="at least one origin"):
+        allowed_origins(Settings(api_allowed_origins=""))

@@ -19,7 +19,14 @@ from nfr.config import Settings
 
 def allowed_origins(settings: Settings | None = None) -> list[str]:
     settings = settings or Settings()
-    return [origin.strip() for origin in settings.api_allowed_origins.split(",") if origin.strip()]
+    origins = [
+        origin.strip() for origin in settings.api_allowed_origins.split(",") if origin.strip()
+    ]
+    if not origins:
+        raise ValueError("API_ALLOWED_ORIGINS must list at least one origin")
+    if any(origin == "*" for origin in origins):
+        raise ValueError("API_ALLOWED_ORIGINS must not contain a wildcard")
+    return origins
 
 
 def create_app() -> FastAPI:
