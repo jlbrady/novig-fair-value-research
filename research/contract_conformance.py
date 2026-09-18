@@ -70,6 +70,7 @@ INTERFACE_TO_SCHEMA: dict[str, str] = {
     "MonitoringDto": "MonitoringDTO",
     "RunnerHealthDto": "RunnerHealth",
     "ProspectiveSummaryDto": "ProspectiveSummary",
+    "ProspectiveDecisionDto": "ProspectiveDecision",
     "BudgetStatusDto": "BudgetStatus",
 }
 
@@ -89,6 +90,7 @@ NON_CONTRACT_INTERFACES = {
     "MonitoringView": "frontend view model, rendered by components",
     "BudgetRowView": "frontend view model, rendered by components",
     "ObservationListItemView": "frontend view model, rendered by components",
+    "ProspectiveDecisionView": "frontend view model, rendered by components",
 }
 
 # Local type aliases (string unions etc.) that may appear as field types.

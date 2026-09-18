@@ -1325,6 +1325,44 @@
         "title": "PerformanceSummaryDTO",
         "type": "object"
       },
+      "ProspectiveDecision": {
+        "properties": {
+          "assumed_execution": {
+            "title": "Assumed Execution",
+            "type": "string"
+          },
+          "decided_at": {
+            "title": "Decided At",
+            "type": "string"
+          },
+          "decision": {
+            "title": "Decision",
+            "type": "string"
+          },
+          "decision_key": {
+            "title": "Decision Key",
+            "type": "string"
+          },
+          "expected_value_per_contract": {
+            "title": "Expected Value Per Contract",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision_key",
+          "decided_at",
+          "decision",
+          "reason",
+          "expected_value_per_contract",
+          "assumed_execution"
+        ],
+        "title": "ProspectiveDecision",
+        "type": "object"
+      },
       "ProspectiveSummary": {
         "properties": {
           "decisions": {
@@ -1349,6 +1387,13 @@
           "realized_net_pnl": {
             "title": "Realized Net Pnl",
             "type": "string"
+          },
+          "recent_decisions": {
+            "items": {
+              "$ref": "#/components/schemas/ProspectiveDecision"
+            },
+            "title": "Recent Decisions",
+            "type": "array"
           },
           "rejected": {
             "title": "Rejected",
@@ -1376,7 +1421,8 @@
           "uncertain_fills",
           "realized_net_pnl",
           "max_drawdown",
-          "realized_by_strategy_version"
+          "realized_by_strategy_version",
+          "recent_decisions"
         ],
         "title": "ProspectiveSummary",
         "type": "object"

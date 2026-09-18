@@ -14,7 +14,7 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from nfr.config import Settings
-from nfr.prospective import ProspectiveLedger
+from nfr.prospective import ProspectiveLedger, summarise
 from nfr.runner import read_status
 
 
@@ -45,6 +45,15 @@ class RunnerHealth(BaseModel):
     state_dir: str
 
 
+class ProspectiveDecision(BaseModel):
+    decision_key: str
+    decided_at: str
+    decision: str
+    reason: str
+    expected_value_per_contract: str
+    assumed_execution: str
+
+
 class ProspectiveSummary(BaseModel):
     decisions: int
     rejected: int
@@ -55,6 +64,7 @@ class ProspectiveSummary(BaseModel):
     realized_net_pnl: str
     max_drawdown: str
     realized_by_strategy_version: dict[str, str]
+    recent_decisions: list[ProspectiveDecision]
 
 
 class MonitoringDTO(BaseModel):
@@ -65,7 +75,9 @@ class MonitoringDTO(BaseModel):
 
 def monitoring_state() -> MonitoringDTO:
     data_dir = Path(Settings().data_dir)
-    performance = ProspectiveLedger(data_dir / "prospective").performance()
+    ledger = ProspectiveLedger(data_dir / "prospective")
+    summary = summarise(ledger)
+    performance = summary["performance"]
     return MonitoringDTO(
         runner=RunnerHealth(**read_status(data_dir)),
         prospective=ProspectiveSummary(
@@ -78,6 +90,7 @@ def monitoring_state() -> MonitoringDTO:
             realized_net_pnl=performance["realized_net_pnl"],
             max_drawdown=performance["max_drawdown"],
             realized_by_strategy_version=performance["realized_by_strategy_version"],
+            recent_decisions=summary["recent_decisions"],
         ),
         generated_at=datetime.now(tz=UTC).isoformat().replace("+00:00", "Z"),
     )

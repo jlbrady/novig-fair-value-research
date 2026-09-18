@@ -70,6 +70,7 @@ def test_monitoring_reports_an_empty_prospective_ledger_as_zero(client):
         "realized_net_pnl": "0",
         "max_drawdown": "0",
         "realized_by_strategy_version": {},
+        "recent_decisions": [],
     }
     assert body["generated_at"].endswith("Z")
 
@@ -155,6 +156,7 @@ def test_monitoring_passes_through_runner_state_budget_and_paper_results(client,
     assert body["prospective"]["open"] == 1
     assert body["prospective"]["settled"] == 0
     assert Decimal(body["prospective"]["realized_net_pnl"]) == 0
+    assert body["prospective"]["recent_decisions"][0]["decision"] == "qualified"
 
 
 def test_a_finished_run_is_not_reported_as_stale(client, tmp_path):
