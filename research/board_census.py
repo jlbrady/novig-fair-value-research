@@ -167,6 +167,12 @@ def dislocation_rows(pairs, markets, now, risk, strategy, multipliers):
                     "side": side,
                     "ask": str(ask[0]) if ask else None,
                     "ask_size_contracts": str(ask[1]) if ask and ask[1] is not None else None,
+                    # Recorded venue quotes, so a reader can verify that ``ask`` really is the
+                    # venue's ask for this side and see the spread it sits in.
+                    "venue_yes_bid": kalshi.get("yes_bid_dollars"),
+                    "venue_yes_ask": kalshi.get("yes_ask_dollars"),
+                    "venue_no_bid": kalshi.get("no_bid_dollars"),
+                    "venue_no_ask": kalshi.get("no_ask_dollars"),
                     "fair_probability": str(fair.probability),
                     "fair_valid": fair.valid,
                     "fair_reason": fair.reason,

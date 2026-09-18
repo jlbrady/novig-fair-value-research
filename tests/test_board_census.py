@@ -119,6 +119,9 @@ def test_rows_carry_ask_fair_fee_allowance_and_stay_diagnostic():
         assert row["decision"] == DECISION
         assert row["fair_valid"] is True
         assert Decimal(row["ask"]) in {Decimal("0.53"), Decimal("0.48")}
+        assert row["venue_yes_ask"] == "0.5300" and row["venue_no_ask"] == "0.4800"
+        # the recorded ask must be one of the venue's own asks for this side
+        assert row["ask"] in {row["venue_yes_ask"], row["venue_no_ask"]}
         assert row["fee_per_contract"] is not None
         assert row["net_edge"] == str(
             Decimal(row["raw_edge"]) - Decimal(row["fee_per_contract"]) - Decimal(row["allowance"])
