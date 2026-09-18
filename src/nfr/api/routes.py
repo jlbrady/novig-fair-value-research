@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Annotated
@@ -61,6 +62,23 @@ def _environment(value: str) -> str:
     if value not in {"live", "synthetic", "all"}:
         raise HTTPException(status_code=422, detail="environment must be live, synthetic or all")
     return value
+
+
+def _status_filter(values: list[str] | None) -> list[str]:
+    """Accept repeated params and the comma-separated form the frontend client sends.
+
+    SillySportsDash calls ``?status=expired,event_started,settled,invalidated``; FastAPI
+    would otherwise treat that as one unknown status and silently return an empty page.
+    """
+    if not values:
+        return []
+    return [token.strip() for value in values for token in value.split(",") if token.strip()]
+
+
+def default_environment() -> str:
+    """Demo servers may default to the synthetic dataset; production stays ``live``."""
+    configured = os.environ.get("API_DEFAULT_ENVIRONMENT", "live").strip().lower()
+    return configured if configured in {"live", "synthetic", "all"} else "live"
 
 
 def _decimal(value: str | None, field: str) -> Decimal | None:
@@ -217,12 +235,12 @@ def list_opportunities(
     min_expected_value: str | None = None,
     detected_after: datetime | None = None,
     detected_before: datetime | None = None,
-    environment: str = "live",
+    environment: str | None = None,
     limit: Limit = 50,
     offset: Offset = 0,
 ) -> OpportunityPage:
     filters = OpportunityFilters(
-        status=status or [],
+        status=_status_filter(status),
         sport=sport,
         league=league,
         market_type=market_type,
@@ -230,7 +248,7 @@ def list_opportunities(
         min_expected_value=_decimal(min_expected_value, "min_expected_value"),
         detected_after=detected_after,
         detected_before=detected_before,
-        environment=_environment(environment),
+        environment=_environment(environment or default_environment()),
     )
     repository = OpportunityRepository(session)
     pairs, total = repository.list(filters, limit, offset)
@@ -345,18 +363,18 @@ def list_trades(
     opened_after: datetime | None = None,
     opened_before: datetime | None = None,
     strategy_id: str | None = None,
-    environment: str = "live",
+    environment: str | None = None,
     limit: Limit = 50,
     offset: Offset = 0,
 ) -> TradePage:
     filters = TradeFilters(
-        status=status or [],
+        status=_status_filter(status),
         sport=sport,
         event_id=event_id,
         opened_after=opened_after,
         opened_before=opened_before,
         strategy_id=strategy_id,
-        environment=_environment(environment),
+        environment=_environment(environment or default_environment()),
     )
     rows, total = TradeRepository(session).list(filters, limit, offset)
     items = []
@@ -400,11 +418,13 @@ def get_trade(demo_trade_id: str, session: SessionDep) -> TradeDTO:
 def performance_summary(
     session: SessionDep,
     strategy_id: str | None = None,
-    environment: str = "live",
+    environment: str | None = None,
 ) -> PerformanceSummaryDTO:
     return PerformanceSummaryDTO.model_validate(
         performance.summary(
-            strategy_id=strategy_id, environment=_environment(environment), session=session
+            strategy_id=strategy_id,
+            environment=_environment(environment or default_environment()),
+            session=session,
         )
     )
 
@@ -413,7 +433,7 @@ def performance_summary(
 def performance_series(
     session: SessionDep,
     strategy_id: str | None = None,
-    environment: str = "live",
+    environment: str | None = None,
     since: datetime | None = None,
     bucket: str = "day",
 ) -> list[PerformancePointDTO]:
@@ -423,7 +443,7 @@ def performance_series(
         PerformancePointDTO.model_validate(point)
         for point in performance.series(
             strategy_id=strategy_id,
-            environment=_environment(environment),
+            environment=_environment(environment or default_environment()),
             since=since,
             bucket=bucket,
             session=session,

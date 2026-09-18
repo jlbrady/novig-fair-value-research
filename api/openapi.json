@@ -1546,9 +1546,15 @@
             "name": "environment",
             "required": false,
             "schema": {
-              "default": "live",
-              "title": "Environment",
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
             }
           },
           {
@@ -1749,9 +1755,15 @@
             "name": "environment",
             "required": false,
             "schema": {
-              "default": "live",
-              "title": "Environment",
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
             }
           },
           {
@@ -1836,9 +1848,15 @@
             "name": "environment",
             "required": false,
             "schema": {
-              "default": "live",
-              "title": "Environment",
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
             }
           }
         ],
@@ -1977,9 +1995,15 @@
             "name": "environment",
             "required": false,
             "schema": {
-              "default": "live",
-              "title": "Environment",
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
             }
           },
           {

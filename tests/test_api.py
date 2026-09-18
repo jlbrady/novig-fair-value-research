@@ -228,3 +228,24 @@ def test_frontend_contract_requests_are_satisfied(client):
     ).json()
     assert history["total"] >= 1
     assert all(item["opportunity_id"] == row["opportunity_id"] for item in history["items"])
+
+
+def test_comma_separated_status_filter_matches_the_frontend_client(client):
+    """SillySportsDash sends ?status=expired,event_started,settled,invalidated."""
+    single = client.get(
+        "/api/v1/opportunities", params={"status": "active", "environment": "all"}
+    ).json()
+    many = client.get(
+        "/api/v1/opportunities",
+        params={"status": "active,expired", "environment": "all"},
+    ).json()
+    assert many["total"] >= single["total"]
+    assert any(item["status"] == "active" for item in many["items"])
+
+
+def test_default_environment_is_configurable_for_demo_servers(client, monkeypatch):
+    """API_DEFAULT_ENVIRONMENT=all lets the seeded synthetic dataset serve without a param."""
+    monkeypatch.setenv("API_DEFAULT_ENVIRONMENT", "all")
+    without_param = client.get("/api/v1/opportunities").json()
+    with_param = client.get("/api/v1/opportunities", params={"environment": "all"}).json()
+    assert without_param["total"] == with_param["total"] > 0

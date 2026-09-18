@@ -526,8 +526,10 @@ def _compare(
         return (
             False,
             False,
-            f"backend returns object {backend_spec.refs[0]}, "
-            f"frontend declares {sorted(frontend_spec.kinds)}",
+            (
+                f"backend returns object {backend_spec.refs[0]}, "
+                f"frontend declares {sorted(frontend_spec.kinds)}"
+            ),
         )
 
     if "null" in backend_spec.kinds and "null" not in frontend_spec.kinds:
