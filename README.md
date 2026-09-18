@@ -22,7 +22,7 @@ curl -s "http://127.0.0.1:8000/api/v1/opportunities?status=active"
 ```
 
 Endpoints: `/api/v1/health`, `/opportunities`, `/opportunities/{id}`,
-`/opportunities/{id}/observations`, `/markets/{id}`, `/trades`, `/trades/{id}`,
+`/opportunities/{id}/observations`, `/observations`, `/markets/{id}`, `/trades`, `/trades/{id}`,
 `/performance/summary`, `/performance/series`, plus `/openapi.json` and `/docs`. Units,
 enums, pagination, worked examples and the exact `probability_edge` and `expected_return`
 definitions are in [the API contract](docs/API_CONTRACT.md); setup, seeding, backfill, backup

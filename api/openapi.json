@@ -563,6 +563,307 @@
         "title": "ObservationDTO",
         "type": "object"
       },
+      "ObservationListItem": {
+        "additionalProperties": false,
+        "description": "A census/rejection row enriched with the event and market it belongs to.",
+        "properties": {
+          "allowances": {
+            "additionalProperties": true,
+            "title": "Allowances",
+            "type": "object"
+          },
+          "available_liquidity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available Liquidity"
+          },
+          "book_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Book State"
+          },
+          "data_environment": {
+            "enum": [
+              "live",
+              "synthetic",
+              "mixed",
+              "none"
+            ],
+            "title": "Data Environment",
+            "type": "string"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "enum": [
+                  "NO_TRADE",
+                  "TRADE_CANDIDATE",
+                  "DIAGNOSTIC_ONLY"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision"
+          },
+          "evaluated_quantity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evaluated Quantity"
+          },
+          "event": {
+            "$ref": "#/components/schemas/EventSummary"
+          },
+          "expected_return": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Return"
+          },
+          "fair_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fair Price"
+          },
+          "fair_probability": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fair Probability"
+          },
+          "fee_per_contract": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fee Per Contract"
+          },
+          "ingested_at": {
+            "title": "Ingested At",
+            "type": "string"
+          },
+          "market": {
+            "$ref": "#/components/schemas/MarketSummary"
+          },
+          "market_id": {
+            "title": "Market Id",
+            "type": "string"
+          },
+          "market_implied_probability": {
+            "title": "Market Implied Probability",
+            "type": "number"
+          },
+          "market_odds_decimal": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Odds Decimal"
+          },
+          "market_price": {
+            "title": "Market Price",
+            "type": "number"
+          },
+          "net_edge": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Edge"
+          },
+          "observation_id": {
+            "title": "Observation Id",
+            "type": "string"
+          },
+          "observed_at": {
+            "title": "Observed At",
+            "type": "string"
+          },
+          "opportunity_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opportunity Id"
+          },
+          "probability_edge": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Probability Edge"
+          },
+          "quote_age_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Age Seconds"
+          },
+          "raw_edge": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Edge"
+          },
+          "research_decision": {
+            "anyOf": [
+              {
+                "enum": [
+                  "NO_RESEARCH_CANDIDATE",
+                  "CONDITIONAL_RESEARCH_CANDIDATE",
+                  "NOT_ENABLED"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Research Decision"
+          },
+          "selection": {
+            "enum": [
+              "HOME",
+              "AWAY",
+              "OVER",
+              "UNDER",
+              "YES",
+              "NO"
+            ],
+            "title": "Selection",
+            "type": "string"
+          },
+          "settlement_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settlement Basis"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "observation_id",
+          "market_id",
+          "selection",
+          "observed_at",
+          "ingested_at",
+          "source",
+          "market_price",
+          "market_implied_probability",
+          "allowances",
+          "data_environment",
+          "event",
+          "market"
+        ],
+        "title": "ObservationListItem",
+        "type": "object"
+      },
+      "ObservationListPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ObservationListItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "ObservationListPage",
+        "type": "object"
+      },
       "ObservationPage": {
         "additionalProperties": false,
         "properties": {
@@ -1637,6 +1938,239 @@
           }
         },
         "summary": "Get Monitoring"
+      }
+    },
+    "/api/v1/observations": {
+      "get": {
+        "description": "Every stored observation, including rejected and unattached census rows.\n\nThis is the operator's answer to \"what did the system see and why did it not trade?\".\nIt is read-only and uses the same environment separation as every other list endpoint.",
+        "operationId": "list_all_observations_api_v1_observations_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "enum": [
+                "all",
+                "attached",
+                "census"
+              ],
+              "title": "Scope",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "decision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "NO_TRADE",
+                    "TRADE_CANDIDATE",
+                    "DIAGNOSTIC_ONLY"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Decision"
+            }
+          },
+          {
+            "in": "query",
+            "name": "research_decision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "NO_RESEARCH_CANDIDATE",
+                    "CONDITIONAL_RESEARCH_CANDIDATE",
+                    "NOT_ENABLED"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Research Decision"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "in": "query",
+            "name": "selection",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "HOME",
+                    "AWAY",
+                    "OVER",
+                    "UNDER",
+                    "YES",
+                    "NO"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Selection"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sport",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sport"
+            }
+          },
+          {
+            "in": "query",
+            "name": "league",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "League"
+            }
+          },
+          {
+            "in": "query",
+            "name": "observed_after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Observed After"
+            }
+          },
+          {
+            "in": "query",
+            "name": "observed_before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Observed Before"
+            }
+          },
+          {
+            "in": "query",
+            "name": "environment",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservationListPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List All Observations"
       }
     },
     "/api/v1/opportunities": {

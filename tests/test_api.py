@@ -60,6 +60,20 @@ def test_opportunities_are_paginated_with_a_total(client):
     assert second["items"][0]["opportunity_id"] != body["items"][0]["opportunity_id"]
 
 
+def test_all_observations_expose_rejection_and_census_provenance(client):
+    body = client.get("/api/v1/observations", params={"environment": "all", "limit": 50}).json()
+
+    assert body["total"] == 4
+    assert all("event" in item and "market" in item for item in body["items"])
+
+    census = client.get(
+        "/api/v1/observations",
+        params={"environment": "all", "scope": "census", "limit": 50},
+    ).json()
+    assert census["total"] == 1
+    assert census["items"][0]["opportunity_id"] is None
+
+
 def test_limit_above_the_cap_is_rejected(client):
     assert client.get("/api/v1/opportunities", params={"limit": 201}).status_code == 422
     assert client.get("/api/v1/opportunities", params={"offset": -1}).status_code == 422

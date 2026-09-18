@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select, text
@@ -19,6 +19,8 @@ from nfr.api.schemas import (
     MarketSummary,
     MarketViewDTO,
     ObservationDTO,
+    ObservationListItem,
+    ObservationListPage,
     ObservationPage,
     OpportunityDTO,
     OpportunityPage,
@@ -115,6 +117,16 @@ def _event_dto(event: EventRow) -> EventSummary:
         scheduled_start=event.scheduled_start,
         state=event.state,
         result=event.result,
+    )
+
+
+def _observation_list_item(
+    observation: ObservationRow, market: MarketRow, event: EventRow
+) -> ObservationListItem:
+    return ObservationListItem(
+        **ObservationDTO.model_validate(observation).model_dump(),
+        event=_event_dto(event),
+        market=_market_dto(market),
     )
 
 
@@ -349,6 +361,55 @@ def list_market_observations(
     )
     return ObservationPage(
         items=[ObservationDTO.model_validate(row) for row in rows],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/observations", response_model=ObservationListPage)
+def list_all_observations(
+    session: SessionDep,
+    scope: Literal["all", "attached", "census"] = "all",
+    decision: Literal["NO_TRADE", "TRADE_CANDIDATE", "DIAGNOSTIC_ONLY"] | None = None,
+    research_decision: (
+        Literal["NO_RESEARCH_CANDIDATE", "CONDITIONAL_RESEARCH_CANDIDATE", "NOT_ENABLED"] | None
+    ) = None,
+    source: str | None = None,
+    selection: Literal["HOME", "AWAY", "OVER", "UNDER", "YES", "NO"] | None = None,
+    sport: str | None = None,
+    league: str | None = None,
+    observed_after: datetime | None = None,
+    observed_before: datetime | None = None,
+    environment: str | None = None,
+    limit: Limit = 50,
+    offset: Offset = 0,
+) -> ObservationListPage:
+    """Every stored observation, including rejected and unattached census rows.
+
+    This is the operator's answer to "what did the system see and why did it not trade?".
+    It is read-only and uses the same environment separation as every other list endpoint.
+    """
+
+    rows, total = ObservationRepository(session).list_all(
+        scope=scope,
+        decision=decision,
+        research_decision=research_decision,
+        source=source,
+        selection=selection,
+        sport=sport,
+        league=league,
+        environment=_environment(environment or default_environment()),
+        observed_after=observed_after,
+        observed_before=observed_before,
+        limit=limit,
+        offset=offset,
+    )
+    return ObservationListPage(
+        items=[
+            _observation_list_item(observation, market, event)
+            for observation, market, event in rows
+        ],
         total=total,
         limit=limit,
         offset=offset,

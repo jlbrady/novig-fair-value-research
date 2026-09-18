@@ -57,6 +57,7 @@ results. Every `demo_trade` carries `is_simulated: true`.
 | GET | `/api/v1/opportunities` | paged opportunity list with filters |
 | GET | `/api/v1/opportunities/{opportunity_id}` | one opportunity with its latest observation |
 | GET | `/api/v1/opportunities/{opportunity_id}/observations` | paged observation history |
+| GET | `/api/v1/observations` | all stored observations, including rejected and unattached census rows |
 | GET | `/api/v1/markets/{market_id}` | market, its event, and its observation count |
 | GET | `/api/v1/markets/{market_id}/observations` | market-scoped observation history, including census rows |
 | GET | `/api/v1/trades` | paged demo-trade list with filters |
@@ -73,6 +74,9 @@ max 200), `offset`.
 
 `/opportunities/{id}`: `observation_limit`, `observation_offset`.
 `/opportunities/{id}/observations`: `limit`, `offset`.
+`/observations`: `scope` (`all|attached|census`), `decision`, `research_decision`, `source`,
+`selection`, `sport`, `league`, `observed_after`, `observed_before`, `environment`, `limit`,
+`offset`.
 `/markets/{id}`: `limit`, `offset`.
 `/markets/{id}/observations`: `selection`, `limit`, `offset`.
 `/trades`: `status` (repeatable), `sport`, `event_id`, `opened_after`, `opened_before`,

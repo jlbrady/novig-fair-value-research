@@ -99,6 +99,20 @@ class ObservationDTO(DTO):
     data_environment: Environment
 
 
+class ObservationListItem(ObservationDTO):
+    """A census/rejection row enriched with the event and market it belongs to."""
+
+    event: EventSummary
+    market: MarketSummary
+
+
+class ObservationListPage(DTO):
+    items: list[ObservationListItem]
+    total: int
+    limit: int
+    offset: int
+
+
 class OpportunityDTO(DTO):
     opportunity_id: str
     status: OpportunityStatus

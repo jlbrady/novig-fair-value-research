@@ -36,8 +36,8 @@ dashboard full of +EV rows would mean something is broken.
 | --- | --- |
 | Research pipeline + evidence | 294 tests; census, captures and freeze artifacts under `data/derived/`; cycle reports |
 | Durable store | events / markets / opportunities / observations / demo_trades, deterministic ids, idempotent upserts (`src/nfr/persistence`) |
-| Read API | 11 GET-only `v1` paths, generated `api/openapi.json`, nine pinned example payloads |
-| Contract | R-1…R-8 answered; conformance 156 fields, 0 drift, 3 classified divergences, 0 nullability risks |
+| Read API | 12 GET-only `v1` paths, generated `api/openapi.json`, ten pinned example payloads |
+| Contract | R-1…R-8 answered; conformance 193 fields, 0 drift, 3 classified divergences, 0 nullability risks |
 | Frontend consumption | frontend reads the API over `RESEARCH_API_BASE_URL`; browser verification passed locally on all four routes |
 | Packaging | `Dockerfile` now serves the API; `scripts/docker_entrypoint.sh` initialises the schema then runs uvicorn |
 

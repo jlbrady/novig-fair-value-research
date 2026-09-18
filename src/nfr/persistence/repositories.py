@@ -398,6 +398,60 @@ class ObservationRepository:
         ).all()
         return list(rows), int(total or 0)
 
+    def list_all(
+        self,
+        *,
+        scope: str = "all",
+        decision: str | None = None,
+        research_decision: str | None = None,
+        source: str | None = None,
+        selection: str | None = None,
+        sport: str | None = None,
+        league: str | None = None,
+        environment: str = "live",
+        observed_after: datetime | None = None,
+        observed_before: datetime | None = None,
+        limit: int,
+        offset: int,
+    ):
+        """Every stored observation, including unattached census/rejection rows."""
+
+        statement = (
+            select(ObservationRow, MarketRow, EventRow)
+            .join(MarketRow, MarketRow.market_id == ObservationRow.market_id)
+            .join(EventRow, EventRow.event_id == MarketRow.event_id)
+        )
+        if scope == "attached":
+            statement = statement.where(ObservationRow.opportunity_id.is_not(None))
+        elif scope == "census":
+            statement = statement.where(ObservationRow.opportunity_id.is_(None))
+        if decision:
+            statement = statement.where(ObservationRow.decision == decision)
+        if research_decision:
+            statement = statement.where(ObservationRow.research_decision == research_decision)
+        if source:
+            statement = statement.where(ObservationRow.source == source)
+        if selection:
+            statement = statement.where(ObservationRow.selection == selection.upper())
+        if sport:
+            statement = statement.where(EventRow.sport == sport)
+        if league:
+            statement = statement.where(EventRow.league == league)
+        if environment != "all":
+            statement = statement.where(ObservationRow.data_environment == environment)
+        if observed_after:
+            statement = statement.where(ObservationRow.observed_at >= observed_after)
+        if observed_before:
+            statement = statement.where(ObservationRow.observed_at <= observed_before)
+
+        total = self.session.scalar(select(func.count()).select_from(statement.subquery()))
+        rows = self.session.execute(
+            statement.order_by(ObservationRow.observed_at.desc()).limit(limit).offset(offset)
+        ).all()
+        return [(observation, market, event) for observation, market, event in rows], int(
+            total or 0
+        )
+
 
 class TradeRepository:
     def __init__(self, session: Session):
