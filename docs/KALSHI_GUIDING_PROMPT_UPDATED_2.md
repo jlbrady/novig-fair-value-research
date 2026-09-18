@@ -204,6 +204,28 @@ engineering effort + money + model/resource usage
 
 Do not wait for the user to say `continue` between ordinary work cycles.
 
+### Delegation and durable worker knowledge
+
+Subagents may be used when independent, parallel investigation increases information,
+verification quality or speed. They operate under `docs/AGENT_RESEARCH_PROTOCOL.md`, and every
+worker task must carry the brief produced by
+
+```bash
+.venv/bin/python research/agent_brief.py --area <area> --task "<task>"
+```
+
+so the worker receives the governing prompt path, the relevant prior report paths from
+`docs/agent_research/INDEX.md`, the unresolved questions those reports left behind, and the
+standing constraints. Never paraphrase prior report paths from memory.
+
+Workers are read-only by default: they do not edit existing files, do not commit and do not
+run git mutations, and they may write only their own new `docs/agent_research/` report. They
+separate verified fact, empirical observation, inference, hypothesis and unknown, and they
+stay inside a stated request/time budget. A worker report is provenance, not project truth:
+the parent reviews the evidence, resolves contradictions by discriminating test rather than
+vote, and updates the canonical documents. Worker findings that were not persisted durably
+(report plus index row) do not count as project knowledge.
+
 ### Research behavior
 
 Prefer empirical resolution over discussion. If a question can be answered by inspecting code, running a test, replaying existing data, making a bounded authorized read-only request, or checking an authoritative source, do that instead of asking the user.

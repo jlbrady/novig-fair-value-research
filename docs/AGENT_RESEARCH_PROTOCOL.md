@@ -1,0 +1,128 @@
+# Agent research and handoff protocol
+
+Adopted 2026-09-18 from the user-supplied "Persistent Subagent Knowledge and Handoff
+Protocol" and the multi-agent mission brief. Subordinate to
+`docs/KALSHI_GUIDING_PROMPT_UPDATED_2.md`: if anything here conflicts with the governing
+prompt (gates, budgets, safety rules), the governing prompt wins.
+
+Purpose: subagent work must leave reusable project knowledge behind. A finding that exists
+only inside an ephemeral worker conversation is a finding the project does not have.
+
+## 1. Durable artifacts
+
+Every worker task that produces materially useful information writes one concise report to a
+repository-controlled path:
+
+```text
+docs/agent_research/
+├── INDEX.md
+├── economics/
+├── freshness/
+├── mapping/
+├── replay/
+├── red_team/
+└── settlement/
+```
+
+File naming: `docs/agent_research/<area>/<YYYY-MM-DD>_<slug>.md`. Do not create files for
+trivial tasks or findings with no future value.
+
+## 2. Required report format
+
+```text
+# Title
+
+## Metadata
+Worker role:
+Date:
+Repository commit / git SHA:
+Branch:
+Task:
+Status:
+Relevant project phase:
+
+## Question Investigated
+## Evidence Inspected
+## Findings              (VERIFIED FACT / EMPIRICAL OBSERVATION / INFERENCE / HYPOTHESIS / UNKNOWN)
+## Important Negative Findings
+## Assumptions
+## Unresolved Questions
+## Risks / Failure Modes
+## Recommended Next Action
+## Reusable Artifacts
+## Conclusion
+## Reuse Status          (CURRENT / PARTIALLY_SUPERSEDED / SUPERSEDED / INVALIDATED)
+```
+
+## 3. Evidence over narrative
+
+Prefer `VERIFIED: capture/raw/… contained refreshedAt=… and was received at …` over
+`Owls seemed stale`. Keep raw input + script + configuration + result + interpretation so a
+future worker can reproduce the number. Record the git commit when a result depends on code
+state and the capture timestamp when it depends on an API observation.
+
+## 4. Briefing a worker: prior reports are included automatically
+
+Before spawning any worker, run:
+
+```bash
+.venv/bin/python research/agent_brief.py --area <area> --task "<one-line task>"
+```
+
+The brief is generated from `docs/agent_research/INDEX.md` and the reports it points at. It
+returns:
+
+- the governing prompt path and the gate list the worker must not weaken;
+- the relevant prior report paths, each with its recorded question, result and reuse status;
+- the unresolved questions those reports left behind.
+
+Paste the generated brief into the worker's task text. A worker that never sees the prior
+report paths will rediscover old information. Do not paraphrase the paths from memory: run
+the tool, so the list matches the durable record.
+
+## 5. Worker constraints (mandatory in every task text)
+
+Workers share one filesystem with the parent, so the brief must state the constraints
+explicitly:
+
+- default is **read-only**: no edits to existing files, no commits, no `git` mutations;
+- a worker may write **only** its own new report path, and only that path;
+- external requests only when the task says so, inside a stated request/time budget;
+- never place orders, change subscriptions, purchase data, or touch credentials;
+- report evidence, interpretation, inference and recommendation as separate categories.
+
+Historical failure to record: in Cycle 9 two workers exceeded a read-only brief and wrote and
+committed code (`b7c047e`). The claims survived review, so the work was integrated, but the
+process was wrong. Keep ownership disjoint and integrate deliberately.
+
+## 6. Parent integration
+
+A worker report is provenance, not project truth. After a worker finishes the parent must:
+
+1. review the evidence rather than the conclusion;
+2. resolve contradictions with a discriminating test, never by vote;
+3. update canonical documents when justified (`EXPERIMENT_LOG.md`, `DECISION_LOG.md`,
+   `ASSUMPTIONS.md`, cycle reports, governing-prompt state sections);
+4. add or update the row in `docs/agent_research/INDEX.md`;
+5. mark superseded or invalidated reports instead of deleting them.
+
+## 7. Contradictions and reuse status
+
+If new evidence contradicts a durable report, write a new report recording: existing
+conclusion, new evidence, reason for disagreement, which evidence is stronger, and the
+experiment that would resolve it. Then set statuses to `CURRENT`,
+`PARTIALLY_SUPERSEDED`, `SUPERSEDED` or `INVALIDATED`. Preserve provenance; do not silently
+overwrite an older conclusion.
+
+## 8. Bootstrap rule for any new worker or model
+
+Start from `docs/agent_research/INDEX.md` and the report paths in the generated brief, then
+ask: what is already known, what evidence supports it, what remains unresolved, and what new
+information would justify reopening the conclusion. Repeat prior work only for intentional
+independent replication, changed data, changed rules, materially changed implementation, weak
+prior evidence, or a specific red-team challenge — and label it `INDEPENDENT REPLICATION`.
+
+## 9. Model independence
+
+The durable record must be readable by any model or human and must not depend on hidden
+conversation state. The repository carries the project's memory; agents are replaceable.
