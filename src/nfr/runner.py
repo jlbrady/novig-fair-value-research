@@ -715,6 +715,10 @@ def read_status(data_dir: Path | str = Path("data"), *, now: float | None = None
     limits = {key: int(value) for key, value in (ledger.get("limits") or AUTHORIZED_LIMITS).items()}
     spent = {key: int((ledger.get("spent") or {}).get(key, 0)) for key in limits}
     remaining = {key: limits[key] - spent[key] for key in limits}
+    window_started_raw = ledger.get("window_started_at")
+    window_started = float(window_started_raw) if window_started_raw is not None else None
+    window_seconds = int(ledger.get("window_seconds") or DEFAULT_WINDOW_SECONDS)
+    next_window_at = _iso(window_started + window_seconds) if window_started is not None else None
     status = heartbeat.get("status") or state.get("status") or "never_started"
     threshold = float(
         heartbeat.get("stale_after_seconds")
@@ -745,6 +749,14 @@ def read_status(data_dir: Path | str = Path("data"), *, now: float | None = None
         "cycles_failed": int(heartbeat.get("cycles_failed", state.get("cycles_failed", 0))),
         "consecutive_failures": int(heartbeat.get("consecutive_failures", 0)),
         "stop_requested": bool(state.get("stop_requested", False)),
-        "budget": {"limits": limits, "spent": spent, "remaining": remaining},
+        "budget": {
+            "limits": limits,
+            "spent": spent,
+            "remaining": remaining,
+            "window_started_at": _iso(window_started) if window_started is not None else None,
+            "window_seconds": window_seconds,
+            "next_window_at": next_window_at,
+            "rollovers": int(ledger.get("rollovers", 0)),
+        },
         "state_dir": str(root),
     }

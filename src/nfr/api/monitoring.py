@@ -22,6 +22,10 @@ class BudgetStatus(BaseModel):
     limits: dict[str, int]
     spent: dict[str, int]
     remaining: dict[str, int]
+    window_started_at: str | None = None
+    window_seconds: int | None = None
+    next_window_at: str | None = None
+    rollovers: int = 0
 
 
 class RunnerHealth(BaseModel):

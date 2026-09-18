@@ -10,6 +10,17 @@
             "title": "Limits",
             "type": "object"
           },
+          "next_window_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Window At"
+          },
           "remaining": {
             "additionalProperties": {
               "type": "integer"
@@ -17,12 +28,39 @@
             "title": "Remaining",
             "type": "object"
           },
+          "rollovers": {
+            "default": 0,
+            "title": "Rollovers",
+            "type": "integer"
+          },
           "spent": {
             "additionalProperties": {
               "type": "integer"
             },
             "title": "Spent",
             "type": "object"
+          },
+          "window_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Seconds"
+          },
+          "window_started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Started At"
           }
         },
         "required": [

@@ -119,6 +119,9 @@ def test_monitoring_passes_through_runner_state_budget_and_paper_results(client,
             {
                 "limits": {"owls": 30, "kalshi_rest": 40, "websocket": 1},
                 "spent": {"owls": 7, "kalshi_rest": 3, "websocket": 1},
+                "window_started_at": 1_789_723_600.0,
+                "window_seconds": 21600,
+                "rollovers": 2,
             }
         )
     )
@@ -144,6 +147,9 @@ def test_monitoring_passes_through_runner_state_budget_and_paper_results(client,
     assert runner["cycles_completed"] == 12
     assert runner["budget"]["spent"] == {"owls": 7, "kalshi_rest": 3, "websocket": 1}
     assert runner["budget"]["remaining"] == {"owls": 23, "kalshi_rest": 37, "websocket": 0}
+    assert runner["budget"]["window_seconds"] == 21600
+    assert runner["budget"]["next_window_at"] is not None
+    assert runner["budget"]["rollovers"] == 2
 
     assert body["prospective"]["decisions"] == 1
     assert body["prospective"]["open"] == 1
