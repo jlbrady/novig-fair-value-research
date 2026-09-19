@@ -252,3 +252,10 @@
   history never contains census observations, and the census is served only under
   `/api/v1/markets/{id}/observations`. No request was allowed to redefine a quantitative
   concept, and the frontend never recomputes edge, EV or P&L.
+
+- 2026-09-18 (frontend integration closure): `PerformanceSummaryDTO.since`/`until` remain
+  nullable; the frontend widened its DTOs rather than asking the backend to invent an empty-ledger
+  window. `scripts/export_examples.py` now emits the active multi-observation timeline as
+  `opportunity_observations.json`, and SillySportsDash loads `/opportunities/{id}/observations`
+  through a server-side proxy when a row expands. `research/contract_conformance.py` reports 127
+  matched fields, 0 drift and 0 nullability risks.

@@ -111,3 +111,58 @@ def test_fee_only_bound_reports_no_ratio_when_best_edge_is_negative():
     ]
     assert entry["best_raw_edge"] == "-0.0028078"
     assert entry["fee_only_ratio"] is None
+
+
+def test_distribution_monitor_flags_implausible_rows():
+
+    from research.distribution_monitor import monitor
+
+    rows = [
+        {
+            "kalshi_ticker": "T",
+            "side": "HOME",
+            "received_at": "2026-09-18T00:00:00Z",
+            "league": "MLB",
+            "market_type": "MONEY",
+            "fair_probability": "0.50",
+            "raw_edge": "0.01",
+            "net_edge": "-0.05",
+        },
+        {
+            "kalshi_ticker": "U",
+            "side": "HOME",
+            "received_at": "2026-09-18T00:00:00Z",
+            "league": "MLB",
+            "market_type": "MONEY",
+            "fair_probability": "1.4",
+            "raw_edge": "0.40",
+            "net_edge": "0.02",
+        },
+    ]
+    summary, warnings = monitor(rows)
+    assert summary["rows"] == 2
+    assert summary["positive_raw_edges"] == 2
+    assert summary["net_positive_rows"] == 1
+    joined = " | ".join(warnings)
+    assert "out of range" in joined
+    assert "implausible raw edge" in joined
+    assert "net-positive row" in joined
+
+
+def test_distribution_monitor_is_quiet_on_clean_rows():
+    from research.distribution_monitor import monitor
+
+    rows = [
+        {
+            "kalshi_ticker": "T",
+            "side": "HOME",
+            "received_at": "2026-09-18T00:00:00Z",
+            "league": "MLB",
+            "market_type": "MONEY",
+            "fair_probability": "0.42",
+            "raw_edge": "-0.01",
+            "net_edge": "-0.07",
+        },
+    ]
+    _summary, warnings = monitor(rows)
+    assert warnings == []
