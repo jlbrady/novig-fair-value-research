@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Annotated, Literal
@@ -514,6 +516,15 @@ def performance_series(
     ]
 
 
+# The report reads every candidate's observation history, which costs seconds on the 1-CPU
+# server, and the runner adds data only once a minute. Dashboards poll every 30 s, so a
+# short TTL cache bounds the work to about one computation per minute regardless of viewers.
+# ``generated_at`` in the payload tells clients how old the figure is.
+CLOSING_LINE_TTL_SECONDS = 60.0
+_closing_line_cache: dict[tuple, tuple[float, ClosingLineReportDTO]] = {}
+_closing_line_lock = threading.Lock()
+
+
 @router.get("/evaluation/closing-line", response_model=ClosingLineReportDTO)
 def closing_line_report(
     session: SessionDep,
@@ -528,15 +539,23 @@ def closing_line_report(
     at the close. It reads no provider and is evidence about the method, not realised P&L.
     """
 
-    return ClosingLineReportDTO.model_validate(
-        closing_line.report(
-            environment=_environment(environment or default_environment()),
-            lookback=timedelta(days=lookback_days),
-            close_window=timedelta(minutes=close_window_minutes),
-            limit=limit,
-            session=session,
+    resolved = _environment(environment or default_environment())
+    key = (resolved, lookback_days, close_window_minutes, limit)
+    with _closing_line_lock:
+        cached = _closing_line_cache.get(key)
+        if cached is not None and time.monotonic() < cached[0]:
+            return cached[1]
+        report = ClosingLineReportDTO.model_validate(
+            closing_line.report(
+                environment=resolved,
+                lookback=timedelta(days=lookback_days),
+                close_window=timedelta(minutes=close_window_minutes),
+                limit=limit,
+                session=session,
+            )
         )
-    )
+        _closing_line_cache[key] = (time.monotonic() + CLOSING_LINE_TTL_SECONDS, report)
+        return report
 
 
 @router.get("/monitoring", response_model=MonitoringDTO)
