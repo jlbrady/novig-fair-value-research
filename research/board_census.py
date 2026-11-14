@@ -61,6 +61,14 @@ DEFAULT_OWLS_LIMIT = 6
 DEFAULT_REST_LIMIT = 40
 RESEARCH_POLICY_SECONDS = Decimal(120)
 DECISION = "DIAGNOSTIC_ONLY"
+# v2 (2026-11-14): fee is computed at the simulated paper quantity (Kalshi rounds fees up to
+# the cent per order, so a 1-contract fee overstates a ~20-contract entry), and ``net_edge``
+# is the strict expected profit per contract: fair - ask - fee. The allowance stack is kept
+# as the separate ``allowance_adjusted_edge`` diagnostic. v1 rows (no ``scoring_version``)
+# used a 1-contract fee and net_edge = raw - fee - allowances.
+SCORING_VERSION = "v2-strict-ev"
+# Simulated entry size; the fee is evaluated at stake / ask contracts.
+EVALUATION_STAKE = Decimal("10.00")
 KALSHI_DISCOVERY_INTERVAL_SECONDS = 1.1
 KALSHI_429_RETRY_DELAY_SECONDS = 2.0
 KALSHI_MAX_DISCOVERY_ATTEMPTS = 2
@@ -343,7 +351,16 @@ def dislocation_rows(pairs, markets, now, risk, strategy, multipliers):
             series = series_of(kalshi["ticker"])
             multiplier = multipliers.get(series, Decimal(1))
             priced = strategy.model_copy(update={"fee_multiplier": multiplier})
-            fee = fee_per_contract(ask[0], Decimal(1), priced) if ask else None
+            quantity = EVALUATION_STAKE / ask[0] if ask else None
+            fee = fee_per_contract(ask[0], quantity, priced) if ask else None
+            line_source = next(
+                (
+                    q.provider_metadata.get("line_source")
+                    for q in quotes
+                    if q.provider_metadata.get("line_source")
+                ),
+                None,
+            )
             allowance = (
                 fair.uncertainty
                 + strategy.latency_allowance
@@ -351,6 +368,7 @@ def dislocation_rows(pairs, markets, now, risk, strategy, multipliers):
                 + strategy.model_risk_allowance
             )
             raw_edge = fair.probability - ask[0] if ask else None
+            net_edge = raw_edge - fee if raw_edge is not None and fee is not None else None
             rows.append(
                 {
                     "received_at": now.isoformat(),
@@ -397,16 +415,19 @@ def dislocation_rows(pairs, markets, now, risk, strategy, multipliers):
                     "scored_after_receipt": (
                         bool(latest_receipt <= now) if latest_receipt else None
                     ),
+                    "scoring_version": SCORING_VERSION,
+                    "line_source": line_source,
+                    "evaluated_quantity": str(quantity) if quantity is not None else None,
                     "fee_per_contract": str(fee) if fee is not None else None,
                     "fee_multiplier": str(multiplier),
                     "allowance": str(allowance) if ask else None,
                     "raw_edge": str(raw_edge) if raw_edge is not None else None,
-                    "net_edge": (
-                        str(raw_edge - fee - allowance)
-                        if raw_edge is not None and fee is not None
-                        else None
+                    # Strict expected profit per $1-payout contract after the real fee.
+                    "net_edge": str(net_edge) if net_edge is not None else None,
+                    "allowance_adjusted_edge": (
+                        str(net_edge - allowance) if net_edge is not None else None
                     ),
-                    "required_threshold": str(strategy.required_net_edge),
+                    "required_threshold": "0",
                 }
             )
     return rows
@@ -885,7 +906,7 @@ def main(argv=None):
     parser.add_argument(
         "--paper",
         action="store_true",
-        help="after persistence, apply ssd-paper-ev-v1 and poll open paper settlements",
+        help="after persistence, apply ssd-paper-ev and poll open paper settlements",
     )
     parser.add_argument(
         "--database-url",

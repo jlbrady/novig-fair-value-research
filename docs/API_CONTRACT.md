@@ -23,12 +23,17 @@ interface) and `docs/KALSHI_GUIDING_PROMPT_UPDATED_2.md` (quantitative rules).
 probability            normalised decimal in [0, 1]        0.034 means 3.4 percentage points
 contract price         dollar price in (0, 1)              0.4400 is a $0.44 contract
 probability_edge       fair_probability - market_implied_probability     (signed, per $1 payout)
-expected_return        expected NET profit per $1 of payout after fees, rounding and allowances
+expected_return        expected NET profit per $1-payout contract after the fee and rounding
+                       (scoring v2-strict-ev; v1 rows also subtracted a 4c allowance stack)
 market_implied_probability   equals market_price for a Kalshi binary contract
 ```
 
 `expected_return` is an alias of the engine's net-edge figure (`net_edge` on the same
-observation). It is **signed**: a negative value is a valid, common observation. Fees use the
+observation). Since scoring `v2-strict-ev` (2026-11-14) the fee is evaluated at the simulated
+$10 quantity (`evaluated_quantity`), and the allowance stack is reported separately as
+`allowances.allowance_adjusted_edge`. Rows with a null `evaluated_quantity` are v1 rows: their fee
+is for one contract and their net edge includes the allowances. `allowances.line_source` is
+`main` or `alternate` (the Pinnacle line used as the reference). It is **signed**: a negative value is a valid, common observation. Fees use the
 venue's published model `ceil(M × 0.07 × C × P × (1−P))` (maker `0.0175`) resolved per series;
 the observation carries the resolved `fee_per_contract` so a client never recomputes it.
 

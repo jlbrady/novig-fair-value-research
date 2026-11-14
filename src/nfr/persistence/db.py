@@ -98,6 +98,8 @@ def _migrate_paper_trade_provenance(engine: Engine) -> None:
         "settlement_source": "VARCHAR(64)",
         "settlement_observed_at": "TEXT",
         "settlement_note": "TEXT",
+        "entry_line_source": "VARCHAR(16)",
+        "entry_observation_id": "VARCHAR(64)",
     }
     existing = {column["name"] for column in inspect(engine).get_columns("demo_trades")}
     with engine.begin() as connection:

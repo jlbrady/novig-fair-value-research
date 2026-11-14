@@ -39,8 +39,9 @@ def qualifying_row(**overrides):
         "fee_per_contract": "0.0200",
         "allowance": "0.005",
         "raw_edge": "0.0600",
-        "net_edge": "0.0350",
-        "required_threshold": "0.005",
+        "net_edge": "0.0400",
+        "required_threshold": "0",
+        "scoring_version": "v2-strict-ev",
         "settlement_supported": True,
         "decision": "DIAGNOSTIC_ONLY",
     }
@@ -93,7 +94,8 @@ def test_repeated_scans_and_restart_do_not_duplicate_a_paper_entry(paper_store):
         ({"ask": None}, "no executable ask"),
         ({"ask_size_contracts": "19"}, "does not cover"),
         ({"fee_per_contract": None}, "fee evidence"),
-        ({"net_edge": "0"}, "does not clear"),
+        ({"fair_probability": "0.5200"}, "not above zero"),
+        ({"scoring_version": None}, "scored under v1"),
         ({"is_live": True}, "in-play"),
         ({"scheduled_start": "2026-09-18T11:00:00+00:00"}, "not in the future"),
         ({"data_environment": "synthetic"}, "synthetic"),
@@ -234,3 +236,78 @@ def test_event_cap_reason_is_reported_by_assess_row():
 
     assert decision.qualified is False
     assert "correlated exposure" in decision.reason
+
+
+def test_best_line_on_an_event_wins_the_single_slot(paper_store):
+    # The lower-EV moneyline is listed first; the higher-EV total must take the event slot.
+    weaker = qualifying_row(fair_probability="0.5300", line_source="main")
+    stronger = qualifying_row(
+        market_type="TOTAL",
+        strike="8.5",
+        side="OVER",
+        yes_side="OVER",
+        kalshi_ticker="KXMLBTOTAL-26OCT01HOM0AWY0-8",
+        fair_probability="0.5600",
+        line_source="alternate",
+    )
+
+    result = process_scan_rows([weaker, stronger], now=NOW)
+
+    assert [d["outcome"] for d in result["decisions"]] == ["rejected", "opened"]
+    with db.session_scope() as session:
+        trade = session.scalars(select(DemoTradeRow)).one()
+        assert trade.entry_line_source == "alternate"
+        assert trade.entry_observation_id
+        # strict expected profit per contract: 0.56 - 0.50 - 0.02
+        assert trade.entry_expected_return == Decimal("0.04")
+
+
+def test_strictly_positive_profit_after_fee_is_the_only_edge_threshold():
+    # 0.5201 - 0.50 - 0.02 = 0.0001 > 0: tiny but strictly profitable, so it qualifies even
+    # though the census allowance diagnostic is far below zero.
+    row = qualifying_row(
+        fair_probability="0.5201", net_edge="-0.04", allowance_adjusted_edge="-0.04"
+    )
+
+    assert assess_row(row, now=NOW).qualified is True
+
+
+def test_performance_splits_line_sources_and_separates_expected_from_realized(paper_store):
+    from nfr.services import performance
+
+    process_scan_rows(
+        [
+            qualifying_row(line_source="main"),
+            qualifying_row(index=1, line_source="alternate"),
+        ],
+        now=NOW,
+    )
+
+    summary = performance.summary(strategy_id=PAPER_STRATEGY_ID)
+
+    assert {row["line_source"] for row in summary["breakdown_by_line_source"]} == {
+        "main",
+        "alternate",
+    }
+    assert Decimal(summary["open_staked"]) == Decimal("20.00")
+    # 2 trades x 20 contracts x 0.04 expected profit; realized stays zero until settlement.
+    assert Decimal(summary["open_expected_net_pnl"]) == Decimal("1.6")
+    assert Decimal(summary["realized_net_pnl"]) == 0
+
+
+def test_existing_store_gains_trade_provenance_columns_on_restart(tmp_path, monkeypatch):
+    from sqlalchemy import create_engine, inspect, text
+
+    url = f"sqlite:///{tmp_path / 'old.db'}"
+    monkeypatch.setenv("DATABASE_URL", url)
+    db.init_db()
+    engine = create_engine(url)
+    with engine.begin() as connection:
+        connection.execute(text("ALTER TABLE demo_trades DROP COLUMN entry_line_source"))
+        connection.execute(text("ALTER TABLE demo_trades DROP COLUMN entry_observation_id"))
+
+    db.init_db()
+    db.init_db()  # idempotent
+
+    columns = {column["name"] for column in inspect(create_engine(url)).get_columns("demo_trades")}
+    assert {"entry_line_source", "entry_observation_id"} <= columns

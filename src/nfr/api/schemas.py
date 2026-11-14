@@ -162,6 +162,9 @@ class TradeDTO(DTO):
     entry_available_liquidity: OptionalNumber = None
     entry_fees_total: OptionalNumber = None
     execution_assumption: str | None = None
+    # "main" or "alternate" Pinnacle reference line; null for trades before v1.2.
+    entry_line_source: str | None = None
+    entry_observation_id: str | None = None
     settlement_price: OptionalNumber = None
     payout: OptionalNumber = None
     gross_pnl: OptionalNumber = None
@@ -215,6 +218,20 @@ class LeaguePerformanceDTO(DTO):
     realized_return_fraction: Number
 
 
+class LineSourcePerformanceDTO(DTO):
+    line_source: str
+    total_trades: int
+    open_trades: int
+    closed_trades: int
+    wins: int
+    losses: int
+    pushes: int
+    voids: int
+    total_staked: Number
+    realized_net_pnl: Number
+    realized_return_fraction: Number
+
+
 class PerformanceSummaryDTO(DTO):
     environment: str
     strategy_id: str | None = None
@@ -238,6 +255,11 @@ class PerformanceSummaryDTO(DTO):
     since: str | None = None
     until: str | None = None
     breakdown_by_league: list[LeaguePerformanceDTO] = Field(default_factory=list)
+    breakdown_by_line_source: list[LineSourcePerformanceDTO] = Field(default_factory=list)
+    # Estimates (quantity x entry expected profit per contract), never realized results.
+    open_staked: Number = Decimal(0)
+    open_expected_net_pnl: OptionalNumber = None
+    settled_expected_net_pnl: OptionalNumber = None
 
 
 class PerformancePointDTO(DTO):
@@ -306,6 +328,7 @@ class ClosingLineItemDTO(DTO):
     venue_ticker: str | None = None
     scheduled_start: str
     data_environment: str
+    line_source: str
     status: ClosingLineStatus
     entry_observation_id: str
     entry_observed_at: str
@@ -343,4 +366,5 @@ class ClosingLineReportDTO(DTO):
     summary: ClosingLineCohortDTO
     by_league: dict[str, ClosingLineCohortDTO]
     by_family: dict[str, ClosingLineCohortDTO]
+    by_line_source: dict[str, ClosingLineCohortDTO]
     items: list[ClosingLineItemDTO]

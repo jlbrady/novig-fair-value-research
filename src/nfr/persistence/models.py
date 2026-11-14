@@ -219,6 +219,9 @@ class DemoTradeRow(TimestampMixin, Base):
     entry_available_liquidity: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
     entry_fees_total: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
     execution_assumption: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # v1.2: Pinnacle main vs alternate reference line, and the observation the entry used.
+    entry_line_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    entry_observation_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     settlement_price: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
     payout: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
     gross_pnl: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
