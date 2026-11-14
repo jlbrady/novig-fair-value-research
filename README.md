@@ -1,86 +1,137 @@
-# Kalshi fair-value research
+# SillySportsDash research backend
 
-Read-only research pipeline: Owls Pinnacle odds → exact canonical market → reviewed Kalshi YES/NO proposition → de-vig/freshness → synchronized executable book → fee-adjusted opportunity log → deterministic replay. [docs/KALSHI_GUIDING_PROMPT_UPDATED_2.md](docs/KALSHI_GUIDING_PROMPT_UPDATED_2.md) governs scope and defines the current goal; earlier prompts are retained for history. No order-placement, cancellation, paid subscription management or live-trading command exists.
+SillySportsDash looks for pregame sports contracts on **Kalshi** whose executable ask is
+cheaper than a fair probability derived from **Pinnacle** odds (read through Owls Insight). It
+then simulates the resulting trades and tracks how those simulated trades settle.
 
-Research now spans explicit NFL/MLB/NBA/NCAAB/NHL/NCAAF/EPL/UCL/ATP/WTA profiles. The paper
-demo samples NHL, NBA and college basketball first, then the remaining supported leagues under
-one bounded allocation. A real joint sample matched NFL spreads, MLB winners, EPL half-point
-goals totals and WTA winners. Availability, exact mapping, freshness, fees and settlement
-lifecycle determine paper eligibility; profiles alone do not approve execution.
-Integer/quarter lines, props, futures, combos and live taking remain out of scope.
+**Stage: official paper testing.** Every trade is simulated. No code path places,
+cancels or reconciles a real order, and none should be added.
 
-## Durable store and read API
+- Website: <https://sillysportsdash.com/research> (frontend repo:
+  [`jlbrady/Sports-app-dash`](https://github.com/jlbrady/Sports-app-dash)).
+- Read API: <https://162-243-122-231.sslip.io> (interactive docs at `/docs`).
+- **Start here**: this README covers the backend. The frontend README covers the website.
 
-The restart-persistent local paper demo runs the API, supervised multi-sport runner and
-SillySportsDash website together:
+## What the numbers mean
 
-```bash
-docker compose -f docker-compose.paper-demo.yml up -d --build
-# live dashboard: http://127.0.0.1:3000/research
-# read API:       http://127.0.0.1:8000/docs
+| Term | Meaning |
+| --- | --- |
+| Fair probability | Pinnacle two-way price, de-vigged multiplicatively (each side's implied probability divided by their sum). |
+| Raw edge | fair probability − Kalshi executable ask for that side (the YES ask, or the NO ask, which sits on the YES bid). |
+| Fee | Kalshi quadratic taker fee `0.07·P·(1−P)` × series multiplier, rounded up to the cent, currently computed for a 1-contract order (conservative). |
+| Net edge / EV | raw edge − fee − allowance stack (uncertainty ≥ 2¢, latency 0.5¢, adverse selection 0.5¢, model risk 1¢). Per $1-payout contract. |
+| Paper entry | `ssd-paper-ev-v1` (current version `1.1.0`, see `docs/PAPER_DEMO_CONTRACT.md`). It assumes a $10 taker fill at the observed ask, provided displayed size covers the quantity. This is an **assumption, not a confirmed execution**. Limits: one position per event, 20 open. |
+| Open position | A paper entry whose event has not received a finalized Kalshi result. |
+| Realized P&L | Settled paper trades only: `quantity × settlement price − stake − fees`. Settlement uses only Kalshi's finalized `yes`/`no` result. Anything else stays `unresolved`. |
+| Closing-line value | `GET /api/v1/evaluation/closing-line` (`clv-v1`): for each candidate whose raw edge beat the fee, it reports whether the last valid pre-start Pinnacle price confirmed the edge. This is evidence about the method, not P&L. |
+| Synthetic | Seeded demo rows (`data_environment = synthetic`). The API defaults to `live` and never mixes the two unless asked (`environment=all`). |
+
+**Current evidence (2026-11-14).** Fee-clearing candidates appear every cycle, but none clears
+the full allowance stack. The best observed raw edge is about 3.2¢, while the hurdle is about
+6.5¢. As a result, **no live paper trade exists yet**, and every realized result in the store
+is synthetic. The closing-line report is the evidence that will show whether the stack is too
+conservative. Thresholds must not be lowered without that evidence and a new strategy version.
+
+## How it fits together
+
+```text
+Owls (Pinnacle odds) ─┐
+                      ├─> research/board_census.py  (one cycle: match, de-vig, fee, score)
+Kalshi public REST ───┘        │  rows → data/derived/board_census_rows.jsonl (provenance)
+                               ├─> nfr.pipeline.persist_scan_rows → SQLite (data/research.db)
+                               └─> nfr.paper_demo  (qualify, open paper trades, settle)
+kalshi-research runner-start --supervise   runs that worker every 60 s under a persistent
+                                           request budget (data/runner/live/*.json)
+nfr.api (FastAPI, read-only GET)  ← SillySportsDash (Next.js on Vercel) via RESEARCH_API_BASE_URL
 ```
 
-The shared `data/` directory is the durable store. See
-[PAPER_DEMO_OPERATIONS.md](docs/PAPER_DEMO_OPERATIONS.md) for health, budget and stop commands.
+Matching is exact: aliases, rule subjects, main or adjacent half-point lines, and a start-time
+window. There is no fuzzy approval. The supported paper lifecycles are full-game moneyline,
+half-point spreads and totals, regulation soccer totals, and tennis match winner. Integer and
+quarter lines, three-way soccer, props, futures and in-play markets are excluded.
 
-Research results are persisted in a canonical store (events, markets, opportunities,
-append-only observations, demo trades) and served by a **read-only** versioned API for an
-external dashboard. Repeated scans are idempotent, history is never overwritten, and demo
-trades are explicit paper decisions — never auto-created and never executed against a venue.
-
-```bash
-.venv/bin/python scripts/init_db.py                       # create the schema
-.venv/bin/python scripts/seed_demo_data.py                # optional labelled synthetic data
-.venv/bin/python scripts/import_existing_results.py --limit 200   # backfill an artifact
-# the seeded rows are synthetic and the API defaults to live, so select them explicitly
-API_DEFAULT_ENVIRONMENT=all .venv/bin/python -m nfr.api.app   # serve on 127.0.0.1:8000
-curl -s "http://127.0.0.1:8000/api/v1/opportunities?status=active"
-.venv/bin/python research/verify_store_api.py              # end-to-end milestone check
-```
-
-Endpoints: `/api/v1/health`, `/opportunities`, `/opportunities/{id}`,
-`/opportunities/{id}/observations`, `/observations`, `/markets/{id}`, `/trades`, `/trades/{id}`,
-`/performance/summary`, `/performance/series`, plus `/openapi.json` and `/docs`. Units,
-enums, pagination, worked examples and the exact `probability_edge` and `expected_return`
-definitions are in [the API contract](docs/API_CONTRACT.md); setup, seeding, backfill, backup
-and troubleshooting are in [the operations runbook](docs/OPERATIONS_RUNBOOK.md). The frozen
-interfaces are in [the persistence/API specification](docs/PERSISTENCE_AND_API_SPEC.md).
+## Local development
 
 ```bash
 python3.12 -m venv .venv
 .venv/bin/pip install -e '.[dev]'
-.venv/bin/pytest -q
-.venv/bin/kalshi-research replay tests/fixtures/owls_spread_lead_lag.json
-.venv/bin/python research/first_cycle_report.py
+cp .env.example .env               # fill in locally; never commit
+.venv/bin/pytest -q                # expected: all pass, ~5 skipped (they need local evidence files)
+.venv/bin/ruff check . && .venv/bin/ruff format --check .
+.venv/bin/python scripts/init_db.py
+.venv/bin/python scripts/seed_demo_data.py          # optional labelled synthetic data
+API_DEFAULT_ENVIRONMENT=all .venv/bin/python -m nfr.api.app   # http://127.0.0.1:8000/docs
+.venv/bin/python scripts/export_openapi.py          # after any API schema change (a test pins it)
 ```
 
-Python >=3.12; tested on 3.13.5. `requirements-dev.lock` records validated versions. Package/CLI now use Kalshi branding; internal `nfr` module path stays stable. The existing workspace directory name is historical and need not change to run the project.
+There is no CI. The checks above are the merge gate.
 
-Copy `.env.example` to ignored `.env`. Set OWLS_INSIGHT_API_KEY for the primary external recorder. Kalshi public discovery does not need credentials; private reads and WebSocket books require KALSHI_API_KEY_ID and KALSHI_PRIVATE_KEY_PATH pointing to the ignored local RSA PEM file `secrets/kalshi-private-key.pem`. Production and demo keys are separate. Never commit key material.
+Environment variables (names only): `OWLS_INSIGHT_API_KEY`, `KALSHI_API_KEY_ID`,
+`KALSHI_PRIVATE_KEY_PATH`, `KALSHI_API_BASE`, `KALSHI_WS_URL`, `ODDS_API_KEY` (optional control
+source), `DATA_DIR`, `DATABASE_URL`, `PAPER_ARTIFACT_DIR`, `API_ALLOWED_ORIGINS`,
+`API_DEFAULT_ENVIRONMENT`, `API_HOST`, `API_PORT`.
+
+**Do not run a second live runner.** `docker-compose.paper-demo.yml` includes a runner that
+uses the same Owls key as production. Owls allows 300,000 requests per month, and production
+uses about 6 per minute (roughly 268k in a 31-day month), so a second runner would exceed the
+quota. Locally, use `docker compose -f docker-compose.paper-demo.yml up api web`, or run the
+worker once with `--database-url` pointed at a scratch database.
+
+## Production
+
+The server is `root@162.243.122.231` (key `~/.ssh/sillysportsdash_server`). Code is deployed to
+`/opt/sillysportsdash`, which is an rsync copy rather than a git checkout. The file
+`DEPLOYED_COMMIT` records the deployed version. Compose file: `docker-compose.backend.yml`,
+with services `api` (127.0.0.1:8000 behind Nginx with TLS) and `runner`. Data is bind-mounted
+from `/opt/sillysportsdash/data`.
 
 ```bash
-.venv/bin/kalshi-research record-owls-once
-.venv/bin/kalshi-research record-kalshi-once --series-ticker REVIEWED_SERIES_TICKER
+ssh -i ~/.ssh/sillysportsdash_server root@162.243.122.231
+cd /opt/sillysportsdash
+docker compose -f docker-compose.backend.yml ps
+docker compose -f docker-compose.backend.yml exec -T runner kalshi-research runner-status
+curl -fsS http://127.0.0.1:8000/api/v1/monitoring     # runner, budget, paper record
+docker compose -f docker-compose.backend.yml logs --tail 50 runner
+docker compose -f docker-compose.backend.yml stop runner          # stop the runner
+docker compose -f docker-compose.backend.yml up -d api runner     # start or restart
 ```
 
-Each command is bounded to one external snapshot or two public Kalshi discovery reads. The Kalshi command records series fees plus one market page and reports whether pagination is incomplete. It does not select a series from an invented ticker or approve mappings. The optional slower control command `record-odds-once` requires ODDS_API_KEY.
+**Deploy** (from a merged `main`):
 
-Live configuration intentionally has `rules_confirmed: false` and `fee_verified: false`. Mapping needs a reviewed canonical proposition tied to market/event tickers and a hash of rules_primary/rules_secondary. YES can map to HOME or AWAY; NO is accepted as its counterpart only for a verified exhaustive binary with matching void rules. Fees require selected-series review, fee multiplier/type and account precision. Synthetic fixtures assert these facts only for regression tests.
+```bash
+R=$(mktemp -d); git archive origin/main | tar -x -C "$R"; git rev-parse --short origin/main > "$R/DEPLOYED_COMMIT"
+ssh … 'cd /opt/sillysportsdash; T=$(date -u +%Y%m%dT%H%M%SZ);
+  sqlite3 data/research.db ".backup backups/research-pre-deploy-$T.db";
+  tar czf backups/runner-state-$T.tar.gz data/runner/live data/derived/paper_*_cursor.json;
+  tar czf backups/source-$T.tar.gz --exclude=./data --exclude=./backups --exclude=./secrets --exclude=./.env .'
+rsync -a --exclude data --exclude secrets --exclude .env --exclude backups "$R/" root@162.243.122.231:/opt/sillysportsdash/
+# rebuild while heartbeat status is waiting_interval (between cycles); api only if the runner is unaffected
+ssh … 'cd /opt/sillysportsdash && docker compose -f docker-compose.backend.yml up -d --build api runner'
+```
 
-Kalshi quantities are decimal contract counts, not cents or minimum currency units. WS state requires initial snapshots and consecutive shared subscription sid/seq, including control messages; duplicates, gaps, reconnects and lifecycle uncertainty invalidate it. REST books remain raw observations and are never silently merged into sequenced WS state. Fee estimates include a conservative rounding debit without assuming accumulator rebates; unknown fee types fail closed.
+After a deploy, confirm that `cycles_completed` advances at least twice with
+`consecutive_failures = 0`, and that `/api/v1/health` responds.
 
-Raw/normalized/opportunity history is ignored under data/. Replays append duplicates with stable decision IDs; deduplicate by ID for research. Old venue history remains on disk but is not read by Kalshi replay. No cloud/database resources were provisioned. Dockerfile provides an optional local development image; no deployment occurs automatically.
+**Rollback.** Restore the matching `backups/source-*.tar.gz` into `/opt/sillysportsdash`, rebuild,
+and restart. Restore the database only if the release changed it: stop both services, copy
+`backups/research-*.db` to `data/research.db`, then start them again. Paper-trade and budget
+history are append-only, so never restore an older database over newer live records without
+taking a backup first.
 
-See [architecture](docs/ARCHITECTURE.md), [API verification](docs/API_VERIFICATION.md), [plan](docs/RESEARCH_PLAN.md) and [report](docs/INITIAL_RESEARCH_REPORT.md). Original memos remain clearly marked historical in docs/archive/novig.
+## Troubleshooting
 
-Fee review must cover the exact event as well as its series, including event-level overrides. `event_fee_update` invalidates readiness pending authoritative fee/rules reconciliation; no live coordinator is claimed. See [Kalshi lifecycle documentation](https://docs.kalshi.com/websockets/market-and-event-lifecycle).
+| Symptom | Check |
+| --- | --- |
+| Website shows no data or synthetic data | `curl https://162-243-122-231.sslip.io/api/v1/health`. Also check the frontend's `RESEARCH_API_BASE_URL`. |
+| `runner.stale: true` in `/monitoring` | Run `docker compose … ps` and `logs runner`. The supervisor restarts the worker, and `restart: unless-stopped` restarts the container. |
+| Status `waiting_budget` | The persistent window (6 h) is exhausted. `remaining_allowance` and `next_eligible_scan_at` say when it resets. Do not raise limits without checking the provider plan. |
+| Many `stale/future external data` rows | Pinnacle event refresh older than 120 s, mostly NHL. This is a real source condition, not a parser bug. |
+| `api/openapi.json is stale` test failure | Run `scripts/export_openapi.py` and commit the result. |
+| Status filter tests fail after a date passes | Fixtures must use far-future start times, because status is derived from the wall clock. |
 
-Optional local container: `docker build -t kalshi-fair-value-research:local .` then `docker run --rm kalshi-fair-value-research:local`. Dependencies use the validated lock as constraints; credentials and raw data are excluded from the image.
+## Further reading
 
-[First live integration audit](docs/LIVE_INTEGRATION_AUDIT.md) records successful authentication/snapshot capture and the exceptional-settlement blocker. Live candidate approval remains disabled.
-
-[Current cycle report](docs/CURRENT_CYCLE_REPORT.md): settlement provenance/bounds and bounded discovery diagnostics. Reproduce historical overlap with `.venv/bin/python research/overlap_audit.py`; `--refresh-source` explicitly permits one new Owls snapshot. No live comparison is approved.
-
-Multisport research: `.venv/bin/kalshi-research record-owls-once --league MLB` records one source snapshot; `.venv/bin/python research/multisport_sample.py` uses existing discovery and enforces a bounded joint capture. It makes up to 30 setup/terms reads, at most 18 source snapshots, one WS connection and a 180s total timeout. Actual scope may be smaller. Revalidate dated mappings before reuse. Read [the multisport real-sample report](docs/MULTISPORT_RESEARCH_REPORT.md) for protocol correction, fees, exact replay and next steps.
-
-Offline episode/markout diagnostics: `.venv/bin/python research/analyze_multisport_sample.py` replays and analyzes the latest saved successful sample with zero external requests. [Observation analysis](docs/OBSERVATION_ANALYSIS_REPORT.md) explains repeated states, freshness exclusions and censored horizons.
+`docs/PAPER_DEMO_CONTRACT.md` (strategy rules), `docs/API_CONTRACT.md` (endpoints, units, CLV),
+`docs/ARCHITECTURE.md`, `docs/PERSISTENCE_AND_API_SPEC.md`, `docs/REMOTE_DEPLOYMENT.md`, and
+`docs/IMPROVEMENT_BACKLOG.md` (ranked next steps). Older cycle reports and prompts under
+`docs/` are historical research records, not current instructions.
