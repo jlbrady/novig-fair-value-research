@@ -6,7 +6,7 @@
   },
   "observations": 9,
   "opportunities": 5,
-  "schema_version": "2026-09-18-v1",
+  "schema_version": "2026-11-13-paper-v1.1",
   "service": "nfr-fair-value-research",
   "status": "ok",
   "trades": 5,

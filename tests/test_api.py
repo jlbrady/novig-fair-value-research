@@ -121,6 +121,10 @@ def test_trades_are_presented_as_simulated_and_read_only(client):
     assert trade["status"] == "won"
     assert trade["net_pnl"] == pytest.approx(96.0)  # 100 stake at 0.50, won, minus 0.02 x 200 fee
     assert trade["return_fraction"] == pytest.approx(0.96)
+    assert trade["settlement_status"] == "resolved"
+    assert trade["entry_source"] == "owls_insight"
+    assert trade["entry_observed_at"] == "2026-09-18T12:00:00Z"
+    assert trade["entry_fees_total"] == pytest.approx(4.0)
     assert "identity_key" not in trade
     assert trade["event"]["league"] == "MLB"
 

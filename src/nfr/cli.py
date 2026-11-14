@@ -39,14 +39,14 @@ def main():
         help="run bounded research cycles on an interval (restartable, budgeted)",
     )
     rs.add_argument("--cycles", type=int, default=None, help="stop after N cycles")
-    rs.add_argument("--interval", type=int, default=300, help="seconds between cycles")
+    rs.add_argument("--interval", type=int, default=60, help="seconds between cycles")
     rs.add_argument("--window-seconds", type=int, default=6 * 3600, help="budget window")
     rs.add_argument(
         "--worker",
         default=None,
         help=(
             "bounded worker command for one cycle, e.g. "
-            "'.venv/bin/python research/longer_window.py --rest-limit 40 --owls-limit 30'"
+            "'.venv/bin/python research/board_census.py --owls-limit 6 --rest-limit 40 --paper'"
         ),
     )
     rs.add_argument("--cycle-timeout", type=float, default=3600.0)

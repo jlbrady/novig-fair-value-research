@@ -49,7 +49,7 @@ def match(
         reason = "event/market semantics mismatch"
     elif (
         external.event.league
-        not in {"NFL", "MLB", "NBA", "NHL", "NCAAF", "EPL", "UCL", "ATP", "WTA"}
+        not in {"NFL", "MLB", "NBA", "NHL", "NCAAF", "NCAAB", "EPL", "UCL", "ATP", "WTA"}
         or external.market_type not in {"MONEY", "SPREAD", "TOTAL"}
         or external.period != "FULL_GAME"
         or external.event.period != "FULL_GAME"

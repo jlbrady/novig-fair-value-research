@@ -68,6 +68,12 @@ def trade_identity_key(opportunity_id, opened_at, strategy_id) -> str:
     )
 
 
+def paper_trade_identity_key(paper_key: str) -> str:
+    """One automated paper position per explicit strategy key, across polls and restarts."""
+
+    return "trd:" + _digest("paper", str(paper_key))
+
+
 def public_id(identity_key: str) -> str:
     prefix = {"evt": "evt_", "mkt": "mkt_", "opp": "opp_", "obs": "obs_", "trd": "trd_"}
     return prefix[identity_key[:3]] + identity_key.split(":", 1)[1][:32]

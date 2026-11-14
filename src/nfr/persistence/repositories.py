@@ -360,6 +360,9 @@ class ObservationRepository:
 
         return _get_or_create(self.session, ObservationRow, key, build)
 
+    def get(self, observation_id: str) -> ObservationRow | None:
+        return self.session.get(ObservationRow, observation_id)
+
     def latest(self, opportunity_id: str) -> ObservationRow | None:
         return self.session.scalars(
             select(ObservationRow)
@@ -458,14 +461,19 @@ class TradeRepository:
         self.session = session
 
     def upsert(self, record: DemoTradeRecord) -> tuple[DemoTradeRow, bool]:
-        key = identity.trade_identity_key(
-            record.opportunity_id, record.opened_at, record.strategy_id
+        key = (
+            identity.paper_trade_identity_key(record.paper_key)
+            if record.paper_key
+            else identity.trade_identity_key(
+                record.opportunity_id, record.opened_at, record.strategy_id
+            )
         )
 
         def build() -> DemoTradeRow:
             return DemoTradeRow(
                 demo_trade_id=identity.public_id(key),
                 identity_key=key,
+                paper_key=record.paper_key,
                 opportunity_id=record.opportunity_id,
                 event_id=record.event_id,
                 market_id=record.market_id,
@@ -482,6 +490,13 @@ class TradeRepository:
                 entry_probability_edge=record.entry_probability_edge,
                 entry_expected_return=record.entry_expected_return,
                 entry_fee_per_contract=record.entry_fee_per_contract,
+                entry_source=record.entry_source,
+                entry_observed_at=record.entry_observed_at,
+                entry_quote_age_seconds=record.entry_quote_age_seconds,
+                entry_available_liquidity=record.entry_available_liquidity,
+                entry_fees_total=record.entry_fees_total,
+                execution_assumption=record.execution_assumption,
+                settlement_status=record.settlement_status,
                 is_simulated=True,
                 data_environment=record.data_environment,
             )
@@ -490,6 +505,21 @@ class TradeRepository:
 
     def get(self, demo_trade_id: str) -> DemoTradeRow | None:
         return self.session.get(DemoTradeRow, demo_trade_id)
+
+    def by_paper_key(self, paper_key: str) -> DemoTradeRow | None:
+        return self.session.scalar(select(DemoTradeRow).where(DemoTradeRow.paper_key == paper_key))
+
+    def open_for_strategy(self, strategy_id: str) -> list[DemoTradeRow]:
+        return list(
+            self.session.scalars(
+                select(DemoTradeRow)
+                .where(
+                    DemoTradeRow.strategy_id == strategy_id,
+                    DemoTradeRow.status == "open",
+                )
+                .order_by(DemoTradeRow.opened_at)
+            ).all()
+        )
 
     def list(self, filters: TradeFilters, limit: int, offset: int):
         statement = (
@@ -530,5 +560,9 @@ class TradeRepository:
         row.net_pnl = settlement.net_pnl
         row.return_fraction = settlement.return_fraction
         row.closed_at = settlement.closed_at
+        row.settlement_status = settlement.settlement_status
+        row.settlement_source = settlement.settlement_source
+        row.settlement_observed_at = settlement.settlement_observed_at
+        row.settlement_note = settlement.settlement_note
         self.session.flush()
         return row

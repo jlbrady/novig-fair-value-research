@@ -71,6 +71,41 @@ def test_budget_ledger_refuses_a_different_limit_set(tmp_path):
         PersistentBudget(tmp_path / "b.json", {"owls": 3}, 3600, clock=clock)
 
 
+def test_deliberate_limit_migration_preserves_window_spend_and_totals(tmp_path):
+    clock = FakeClock()
+    path = tmp_path / "b.json"
+    budget = PersistentBudget(path, {"owls": 30, "kalshi_rest": 40}, 3600, clock=clock)
+    budget.reserve_amount("owls", 7)
+    budget.reserve_amount("kalshi_rest", 3)
+    original_window = budget.window_started_at
+
+    migrated = PersistentBudget(
+        path,
+        {"owls": 2_160, "kalshi_rest": 7_200},
+        3600,
+        clock=clock,
+        migrate_limits=True,
+    )
+
+    assert migrated.window_started_at == original_window
+    assert migrated.spent == {"owls": 7, "kalshi_rest": 3}
+    assert migrated.snapshot()["total_reserved"] == {"owls": 7, "kalshi_rest": 3}
+    assert migrated.snapshot()["migrated_from_limits"] == {"owls": 30, "kalshi_rest": 40}
+    assert migrated.remaining() == {"owls": 2_153, "kalshi_rest": 7_197}
+
+    reloaded = PersistentBudget(
+        path,
+        {"owls": 2_160, "kalshi_rest": 7_200},
+        3600,
+        clock=clock,
+        migrate_limits=True,
+    )
+    assert reloaded.snapshot()["migrated_from_limits"] == {
+        "owls": 30,
+        "kalshi_rest": 40,
+    }
+
+
 def test_budget_can_reserve_a_worker_block_and_refund_the_unused_part(tmp_path):
     clock = FakeClock()
     budget = PersistentBudget(tmp_path / "b.json", {"owls": 5, "kalshi_rest": 5}, 3600, clock=clock)
@@ -87,7 +122,7 @@ def test_budget_can_reserve_a_worker_block_and_refund_the_unused_part(tmp_path):
 
 def test_authorized_limits_may_be_lowered_but_not_raised(tmp_path):
     config = tmp_path / "runner.yaml"
-    config.write_text("limits:\n  owls: 99\n")
+    config.write_text("limits:\n  owls: 2161\n")
     with pytest.raises(ValueError, match="exceeds the authorized"):
         load_limits(config)
     config.write_text("limits:\n  owls: 5\n  unknown_line: 1\n")
@@ -113,6 +148,21 @@ def test_runner_runs_planned_cycles_and_writes_a_heartbeat(tmp_path):
     assert heartbeat["cycles_completed"] == 3
     assert heartbeat["budget_remaining"]["owls"] == 10
     assert status["stop_requested"] is False
+
+
+def test_cycles_are_paced_from_the_previous_cycle_start(tmp_path):
+    clock = FakeClock()
+    starts = []
+
+    def cycle(_key, _residual):
+        starts.append(clock.now)
+        clock.sleep(20)
+        return {"rows": 1}
+
+    status = make_runner(tmp_path, clock, cycle, interval_seconds=60, max_cycles=2).run()
+
+    assert status["status"] == "completed"
+    assert starts == [1_000.0, 1_060.0]
 
 
 def test_stop_request_halts_the_loop(tmp_path):
@@ -169,6 +219,48 @@ def test_supervised_runner_waits_for_the_next_budget_window(tmp_path):
     assert status["cycles_completed"] == 3
     assert status["budget"]["rollovers"] == 2
     assert status["budget"]["spent"]["owls"] == 1
+
+
+def test_waiting_status_exposes_provider_remaining_and_next_scan(tmp_path):
+    clock = FakeClock()
+    runner = make_runner(tmp_path, clock, lambda _key, _residual: {"ok": True})
+    runner._set_wait("interval", clock.now + 60)
+    runner._write_state()
+    status = runner.status()
+    heartbeat = json.loads((tmp_path / "runner" / "dryrun" / "heartbeat.json").read_text())
+
+    assert status["next_eligible_scan_at"] is not None
+    assert heartbeat["waiting"]["reason"] == "interval"
+    assert heartbeat["next_eligible_scan_at"] is not None
+    assert heartbeat["remaining_allowance"]["owls"] == 10
+
+
+def test_supervised_runner_waits_when_the_next_worker_block_does_not_fit(tmp_path):
+    clock = FakeClock()
+    calls = 0
+
+    def cycle(_key, _residual):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise BudgetExceeded("kalshi_rest has 18 remaining but the worker requested 36")
+        return {"ok": True}
+
+    runner = make_runner(
+        tmp_path,
+        clock,
+        cycle,
+        max_cycles=1,
+        supervise=True,
+        window_seconds=60,
+    )
+
+    status = runner.run()
+
+    assert status["status"] == "completed"
+    assert status["cycles_completed"] == 1
+    assert status["cycles_failed"] == 0
+    assert status["budget"]["rollovers"] == 1
 
 
 def test_restart_does_not_forget_spent_budget(tmp_path):
@@ -297,6 +389,23 @@ def test_second_runner_is_refused_while_another_process_is_active(tmp_path):
     other = make_runner(tmp_path, clock, lambda key, residual: {})
     with pytest.raises(RuntimeError, match="another runner is active"):
         other.start()
+
+
+def test_recreated_container_instance_recovers_a_stale_pid_one(tmp_path):
+    clock = FakeClock()
+    runner = make_runner(tmp_path, clock, lambda key, residual: {})
+    runner.start()
+    state_path = tmp_path / "runner" / "dryrun" / "state.json"
+    state = json.loads(state_path.read_text())
+    state["status"] = "running"
+    state["pid"] = 1
+    state["instance_id"] = "old-container-instance"
+    state_path.write_text(json.dumps(state))
+
+    replacement = make_runner(tmp_path, clock, lambda key, residual: {})
+    started = replacement.start()
+
+    assert started["instance_id"] == replacement.instance_id
 
 
 def test_stale_running_state_is_recovered(tmp_path):

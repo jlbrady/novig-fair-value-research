@@ -192,6 +192,9 @@ class DemoTradeRow(TimestampMixin, Base):
 
     demo_trade_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     identity_key: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    # Stable identity for an automated paper strategy. Nullable for explicit/legacy demo
+    # trades; the partial unique index still makes automated retries idempotent.
+    paper_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
     opportunity_id: Mapped[str] = mapped_column(
         ForeignKey("opportunities.opportunity_id"), index=True
     )
@@ -210,10 +213,20 @@ class DemoTradeRow(TimestampMixin, Base):
     entry_probability_edge: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
     entry_expected_return: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
     entry_fee_per_contract: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    entry_source: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    entry_observed_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    entry_quote_age_seconds: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    entry_available_liquidity: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    entry_fees_total: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    execution_assumption: Mapped[str | None] = mapped_column(String(80), nullable=True)
     settlement_price: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
     payout: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
     gross_pnl: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
     net_pnl: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
     return_fraction: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    settlement_status: Mapped[str] = mapped_column(String(16), default="pending")
+    settlement_source: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    settlement_observed_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    settlement_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
     data_environment: Mapped[str] = mapped_column(String(16), default="live", index=True)

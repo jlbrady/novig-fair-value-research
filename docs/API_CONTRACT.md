@@ -49,6 +49,13 @@ data_environment     live | synthetic        (query: live | synthetic | all, def
 `synthetic` rows are seed/demo data and are always separable; never present them as research
 results. Every `demo_trade` carries `is_simulated: true`.
 
+The additive paper-demo v1.1 trade fields (`entry_source`, `entry_observed_at`,
+`entry_quote_age_seconds`, `entry_available_liquidity`, `entry_fees_total`,
+`execution_assumption`, `settlement_status`, `settlement_source`, `settlement_observed_at` and
+`settlement_note`) distinguish an observed quote from an assumed fill and a pending/unresolved
+state from a venue-authoritative settlement. See
+[PAPER_DEMO_CONTRACT.md](PAPER_DEMO_CONTRACT.md) for exact semantics.
+
 ## Endpoints
 
 | Method | Path | Purpose |

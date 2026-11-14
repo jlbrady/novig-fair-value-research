@@ -1,0 +1,442 @@
+"""Bounded automated paper entries and authoritative Kalshi settlement.
+
+This module is deliberately separate from the quantitative scan and from the research
+candidate gate. It turns a scored diagnostic row into a simulated position only when the
+explicit ``ssd-paper-ev-v1`` rules in ``docs/PAPER_DEMO_CONTRACT.md`` pass. It never submits,
+cancels or reconciles a venue order.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from hashlib import sha256
+from typing import Any
+
+from nfr.budget import BudgetExceeded
+from nfr.persistence import db
+from nfr.persistence.models import DemoTradeRow, EventRow, MarketRow, OpportunityRow
+from nfr.persistence.repositories import TradeRepository
+from nfr.services import record, trading
+from nfr.sports import settlement_policy
+
+PAPER_STRATEGY_ID = "ssd-paper-ev-v1"
+PAPER_STRATEGY_VERSION = "1.0.0"
+PAPER_STAKE = Decimal("10.00")
+PAPER_MAX_OPEN = 20
+PAPER_MAX_SOURCE_AGE_SECONDS = Decimal(120)
+PAPER_MIN_NET_EDGE = Decimal("0.005")
+PAPER_EXECUTION_ASSUMPTION = "assumed_taker_fill_at_observed_ask"
+PAPER_UNRESOLVED_AFTER = timedelta(hours=48)
+
+
+def _decimal(value: Any) -> Decimal | None:
+    if value in (None, "", "UNSCORED"):
+        return None
+    try:
+        result = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    return result if result.is_finite() else None
+
+
+def _aware(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value if value.tzinfo is not None else None
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed.tzinfo is not None else None
+
+
+def paper_key(row: Mapping[str, Any]) -> str:
+    """Stable one-entry key independent of polling time and opportunity creation time."""
+
+    raw = "|".join(
+        [
+            str(row.get("kalshi_ticker") or ""),
+            str(row.get("side") or "").upper(),
+            PAPER_STRATEGY_ID,
+            PAPER_STRATEGY_VERSION,
+        ]
+    )
+    return "paper:" + sha256(raw.encode()).hexdigest()[:48]
+
+
+def required_net_edge(row: Mapping[str, Any]) -> Decimal:
+    value = _decimal(row.get("required_threshold"))
+    return value if value is not None else PAPER_MIN_NET_EDGE
+
+
+@dataclass(frozen=True)
+class PaperDecision:
+    qualified: bool
+    reason: str
+    ask: Decimal | None = None
+    quantity: Decimal | None = None
+    fee: Decimal | None = None
+    net_edge: Decimal | None = None
+    available_liquidity: Decimal | None = None
+    source_age_seconds: Decimal | None = None
+    observed_at: datetime | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            key: str(value) if isinstance(value, Decimal) else value
+            for key, value in asdict(self).items()
+        }
+
+
+def assess_row(
+    row: Mapping[str, Any],
+    *,
+    now: datetime | None = None,
+    open_positions: int = 0,
+) -> PaperDecision:
+    """Apply the frozen paper strategy rules without touching storage or the network."""
+
+    now = now or datetime.now(UTC)
+    ask = _decimal(row.get("ask"))
+    fee = _decimal(row.get("fee_per_contract"))
+    net_edge = _decimal(row.get("net_edge"))
+    liquidity = _decimal(row.get("ask_size_contracts"))
+    source_age = _decimal(row.get("source_age_seconds"))
+    scheduled_start = _aware(row.get("scheduled_start"))
+    observed_at = _aware(row.get("latest_quote_received_at") or row.get("received_at"))
+    quantity = PAPER_STAKE / ask if ask is not None and 0 < ask < 1 else None
+    market_type = str(row.get("market_type") or "").upper()
+    policy, lifecycle_gap = settlement_policy(row.get("league"), row.get("market_type"))
+
+    def rejection(reason: str) -> PaperDecision:
+        return PaperDecision(
+            qualified=False,
+            reason=reason,
+            ask=ask,
+            quantity=quantity,
+            fee=fee,
+            net_edge=net_edge,
+            available_liquidity=liquidity,
+            source_age_seconds=source_age,
+            observed_at=observed_at,
+        )
+
+    if str(row.get("data_environment") or "live") != "live":
+        return rejection("synthetic observations cannot enter the live paper record")
+    if row.get("settlement_supported") is False or policy is None:
+        return rejection(
+            f"paper settlement unsupported: "
+            f"{row.get('settlement_gap') or lifecycle_gap or 'unreviewed lifecycle'}"
+        )
+    if str(row.get("period") or "FULL_GAME").upper() != policy["period"]:
+        return rejection(f"period is unsupported for {row.get('league')} paper settlement")
+    if row.get("event_rules") and str(row["event_rules"]) != policy["rules"]:
+        return rejection(
+            f"event rules {row['event_rules']} do not match paper policy {policy['rules']}"
+        )
+    if market_type in {"SPREAD", "TOTAL"}:
+        strike = _decimal(row.get("strike"))
+        if strike is None or abs(strike) % 1 != Decimal("0.5"):
+            return rejection("integer/quarter or missing line has unsupported push/split lifecycle")
+    if open_positions >= PAPER_MAX_OPEN:
+        return rejection(f"paper strategy already has {PAPER_MAX_OPEN} open positions")
+    if scheduled_start is None or scheduled_start <= now:
+        return rejection("event start is missing, naive or not in the future")
+    if bool(row.get("is_live", False)):
+        return rejection("in-play markets are excluded by the paper strategy")
+    if row.get("fair_valid") is not True:
+        return rejection(f"source reference is not valid: {row.get('fair_reason') or 'unknown'}")
+    if row.get("scored_after_receipt") is not True:
+        return rejection("reference was not scored after receipt")
+    if observed_at is None or observed_at > now:
+        return rejection("quote observation time is missing or in the future")
+    if source_age is None or source_age < 0 or source_age > PAPER_MAX_SOURCE_AGE_SECONDS:
+        return rejection(
+            f"source age {source_age} exceeds {PAPER_MAX_SOURCE_AGE_SECONDS}s or is unavailable"
+        )
+    if ask is None or not 0 < ask < 1 or quantity is None:
+        return rejection("no executable ask was observed")
+    if liquidity is None or liquidity < quantity:
+        return rejection("displayed ask size does not cover the fixed-stake quantity")
+    if fee is None or fee < 0:
+        return rejection("fee evidence is unavailable or invalid")
+    threshold = required_net_edge(row)
+    if net_edge is None or net_edge <= 0 or net_edge < threshold:
+        return rejection(f"net edge {net_edge} does not clear the positive {threshold} requirement")
+    return PaperDecision(
+        qualified=True,
+        reason=(
+            "fresh, future, liquid observed ask clears fee, allowances and the paper threshold; "
+            "entry is an assumed taker fill, not a confirmed execution"
+        ),
+        ask=ask,
+        quantity=quantity,
+        fee=fee,
+        net_edge=net_edge,
+        available_liquidity=liquidity,
+        source_age_seconds=source_age,
+        observed_at=observed_at,
+    )
+
+
+def process_scan_rows(
+    rows: list[Mapping[str, Any]],
+    *,
+    scan_summary: Mapping[str, Any] | None = None,
+    database_url: str | None = None,
+    now: datetime | None = None,
+    session=None,
+) -> dict[str, Any]:
+    """Record one bounded scan and open at most its qualifying paper entries.
+
+    The store's own idempotent scan outcome is the source of opportunity ids. The paper key is
+    independent of ``opened_at`` and is protected by a partial unique index, so repeated polls,
+    retries and process restarts converge on the same position.
+    """
+
+    now = now or datetime.now(UTC)
+    materialized = [dict(row) for row in rows]
+
+    def run(scoped) -> dict[str, Any]:
+        summary = dict(scan_summary) if scan_summary is not None else None
+        if summary is None:
+            recorded = record.record_scan(materialized, session=scoped)
+            summary = recorded.model_dump(mode="json")
+        outcomes = summary.get("outcomes") or []
+        if len(outcomes) != len(materialized):
+            raise ValueError("scan summary outcomes do not align with the supplied rows")
+
+        trades = TradeRepository(scoped)
+        opened = duplicates = rejected = 0
+        decisions: list[dict[str, Any]] = []
+        for index, row in enumerate(materialized):
+            outcome = outcomes[index]
+            opportunity_id = outcome.get("opportunity_id")
+            if not opportunity_id:
+                rejected += 1
+                decisions.append(
+                    {
+                        "row": index,
+                        "qualified": False,
+                        "outcome": "rejected",
+                        "reason": "no positive raw-edge opportunity",
+                        "sport": row.get("sport"),
+                        "league": row.get("league"),
+                        "market_type": row.get("market_type"),
+                    }
+                )
+                continue
+            open_count = len(trades.open_for_strategy(PAPER_STRATEGY_ID))
+            decision = assess_row(row, now=now, open_positions=open_count)
+            key = paper_key(row)
+            if not decision.qualified:
+                rejected += 1
+                decisions.append(
+                    {
+                        "row": index,
+                        "paper_key": key,
+                        "outcome": "rejected",
+                        "sport": row.get("sport"),
+                        "league": row.get("league"),
+                        "market_type": row.get("market_type"),
+                        **decision.as_dict(),
+                    }
+                )
+                continue
+            existing = trades.by_paper_key(key)
+            trade = trading.open_demo_trade(
+                opportunity_id,
+                observation_id=outcome.get("observation_id"),
+                stake=PAPER_STAKE,
+                strategy_id=PAPER_STRATEGY_ID,
+                strategy_version=PAPER_STRATEGY_VERSION,
+                opened_at=now,
+                paper_key=key,
+                entry_source=str(row.get("source") or "owls_insight"),
+                execution_assumption=PAPER_EXECUTION_ASSUMPTION,
+                entry_observed_at=decision.observed_at,
+                entry_quote_age_seconds=decision.source_age_seconds,
+                entry_available_liquidity=decision.available_liquidity,
+                session=scoped,
+            )
+            if existing is None:
+                opened += 1
+            else:
+                duplicates += 1
+            decisions.append(
+                {
+                    "row": index,
+                    "paper_key": key,
+                    "opportunity_id": opportunity_id,
+                    "trade_id": trade.demo_trade_id,
+                    "sport": row.get("sport"),
+                    "league": row.get("league"),
+                    "market_type": row.get("market_type"),
+                    "outcome": "duplicate" if existing is not None else "opened",
+                    **decision.as_dict(),
+                }
+            )
+        return {
+            "strategy_id": PAPER_STRATEGY_ID,
+            "strategy_version": PAPER_STRATEGY_VERSION,
+            "rows": len(materialized),
+            "opened": opened,
+            "duplicates": duplicates,
+            "rejected": rejected,
+            "decisions": decisions,
+        }
+
+    if session is not None:
+        return run(session)
+    if database_url:
+        with db.session_scope(database_url) as scoped:
+            return run(scoped)
+    with db.session_scope() as scoped:
+        return run(scoped)
+
+
+def _market_payload(payload: Mapping[str, Any]) -> Mapping[str, Any]:
+    market = payload.get("market")
+    return market if isinstance(market, Mapping) else payload
+
+
+async def settle_open_paper_trades(
+    client,
+    *,
+    budget=None,
+    database_url: str | None = None,
+    max_markets: int = 10,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Poll a bounded set of started markets and settle only finalized yes/no results."""
+
+    now = now or datetime.now(UTC)
+    with db.session_scope(database_url) as scoped:
+        rows = TradeRepository(scoped).open_for_strategy(PAPER_STRATEGY_ID)
+        pending = []
+        for trade in rows:
+            event = scoped.get(EventRow, trade.event_id)
+            market = scoped.get(MarketRow, trade.market_id)
+            if event is not None and market is not None and event.scheduled_start <= now:
+                pending.append(
+                    {
+                        "trade_id": trade.demo_trade_id,
+                        "ticker": market.venue_ticker,
+                        "selection": trade.selection,
+                        "yes_side": market.yes_side,
+                        "started_at": event.scheduled_start,
+                    }
+                )
+
+    tickers = list(dict.fromkeys(item["ticker"] for item in pending if item["ticker"]))
+    settled = unresolved = pending_count = errors = requests_used = 0
+    details: list[dict[str, Any]] = []
+    for ticker in tickers[:max_markets]:
+        if budget is not None:
+            try:
+                budget.reserve("kalshi_rest")
+                requests_used += 1
+            except BudgetExceeded as error:
+                errors += 1
+                details.append({"ticker": ticker, "error": f"budget: {error}"})
+                break
+        try:
+            response = _market_payload(await client.market(ticker))
+        except Exception as error:  # noqa: BLE001 - a transient venue failure stays pending
+            errors += 1
+            details.append({"ticker": ticker, "error": f"{type(error).__name__}: {error}"})
+            continue
+
+        venue_result = str(response.get("result") or "").lower()
+        venue_status = str(response.get("status") or "").lower()
+        settlement_at = _aware(response.get("settlement_ts"))
+        if venue_status == "finalized" and venue_result in {"yes", "no"} and settlement_at:
+            for item in [entry for entry in pending if entry["ticker"] == ticker]:
+                yes_side = str(item["yes_side"] or "").upper()
+                selection = str(item["selection"]).upper()
+                # A reviewed binary market maps YES to its recorded canonical side. The other
+                # canonical side is NO. If the mapping is absent, refuse to infer settlement.
+                if not yes_side or selection not in {yes_side, _other_side(yes_side)}:
+                    trading.mark_demo_trade_unresolved(
+                        item["trade_id"],
+                        note="stored canonical selection does not map to the market YES/NO sides",
+                        observed_at=now,
+                    )
+                    unresolved += 1
+                    continue
+                selected_result = "yes" if selection == yes_side else "no"
+                won = selected_result == venue_result
+                trading.settle_demo_trade(
+                    item["trade_id"],
+                    result="won" if won else "lost",
+                    settlement_price=Decimal(1) if won else Decimal(0),
+                    closed_at=settlement_at,
+                    settlement_source="kalshi_market_result",
+                    settlement_observed_at=now,
+                    settlement_note=f"Kalshi finalized result={venue_result}",
+                )
+                with db.session_scope(database_url) as scoped:
+                    trade = scoped.get(DemoTradeRow, item["trade_id"])
+                    if trade is not None:
+                        event = scoped.get(EventRow, trade.event_id)
+                        opportunity = scoped.get(OpportunityRow, trade.opportunity_id)
+                        if event is not None:
+                            event.state = "final"
+                            event.result = venue_result
+                        if opportunity is not None:
+                            opportunity.current_status = "settled"
+                            opportunity.last_detected_at = max(
+                                opportunity.last_detected_at, settlement_at
+                            )
+                settled += 1
+                details.append(
+                    {
+                        "ticker": ticker,
+                        "trade_id": item["trade_id"],
+                        "status": "won" if won else "lost",
+                    }
+                )
+            continue
+
+        event_started = min(item["started_at"] for item in pending if item["ticker"] == ticker)
+        if venue_status in {"closed", "finalized"} and now - event_started > PAPER_UNRESOLVED_AFTER:
+            note = (
+                "venue market is closed without an authoritative finalized yes/no result "
+                "and settlement timestamp"
+            )
+            for item in [entry for entry in pending if entry["ticker"] == ticker]:
+                trading.mark_demo_trade_unresolved(item["trade_id"], note=note, observed_at=now)
+                unresolved += 1
+            details.append({"ticker": ticker, "status": "unresolved", "reason": note})
+        else:
+            pending_count += sum(1 for item in pending if item["ticker"] == ticker)
+
+    return {
+        "strategy_id": PAPER_STRATEGY_ID,
+        "requests_used": requests_used,
+        "settled": settled,
+        "unresolved": unresolved,
+        "pending": pending_count,
+        "errors": errors,
+        "details": details,
+    }
+
+
+def _other_side(side: str) -> str:
+    if side == "OVER":
+        return "UNDER"
+    if side == "UNDER":
+        return "OVER"
+    if side == "HOME":
+        return "AWAY"
+    if side == "AWAY":
+        return "HOME"
+    if side == "YES":
+        return "NO"
+    if side == "NO":
+        return "YES"
+    return "UNKNOWN"

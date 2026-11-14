@@ -36,7 +36,8 @@ never returned by any endpoint.
 ```
 
 Creates `events`, `markets`, `opportunities`, `observations`, `demo_trades` and
-`schema_migrations` (version `2026-09-18-v1`). Re-running is a no-op. Alembic is the
+`schema_migrations` (latest version `2026-11-13-paper-v1.1`). Re-running is a no-op and
+also applies the additive paper-trade provenance columns to an earlier v1 database. Alembic is the
 documented production migration path and is deliberately not installed yet; until then a
 schema change means a new migration row plus a deploy-time `create_all`.
 
@@ -146,14 +147,15 @@ or the stop flag ends the run. There is no live order path.
 # what is it doing right now?
 .venv/bin/kalshi-research runner-status
 
-# eight bounded cycles, five minutes apart, one recorder window per cycle
-.venv/bin/kalshi-research runner-start --cycles 8 --interval 300 \
-    --worker ".venv/bin/python research/longer_window.py \
-        --rest-limit 5 --owls-limit 3"
+# check every minute, rotating six league boards per cycle
+.venv/bin/kalshi-research runner-start --supervise --interval 60 \
+    --worker ".venv/bin/python -m research.board_census \
+        --polls 1 --owls-limit 6 --rest-limit 40 --max-minutes 5 --paper"
 
 # keep running across budget windows instead of exiting when one window is exhausted
 .venv/bin/kalshi-research runner-start --supervise \
-    --worker ".venv/bin/python research/longer_window.py --rest-limit 5 --owls-limit 3"
+    --worker ".venv/bin/python -m research.board_census \
+        --polls 1 --owls-limit 6 --rest-limit 40 --max-minutes 5 --paper"
 
 # stop cleanly after the current cycle (honoured during backoff too)
 .venv/bin/kalshi-research runner-stop
@@ -171,16 +173,25 @@ worker invocation by construction; it is not treated as a cumulative request cou
 
 `--supervise` changes budget exhaustion from a terminal state into `waiting_budget`: the
 runner sleeps in interruptible slices until the persistent window rolls, then resumes the
-cycle plan. `runner-stop` remains effective during that wait.
+cycle plan. `runner-stop` remains effective during that wait. `runner-status` and
+`/api/v1/monitoring` expose the blocking provider, remaining allowance and
+`next_eligible_scan_at` whenever the runner is waiting.
 
-The runner refreshes `heartbeat.json` every 30 seconds while a worker process is running,
-so a long capture is not misreported as stale merely because the worker has not exited.
+The scheduler paces from the previous cycle start, so a 60-second interval means a new
+checkpoint every minute rather than 60 seconds after a worker finishes. The runner refreshes
+`heartbeat.json` every 30 seconds while a worker process is running, so a long capture is not
+misreported as stale merely because the worker has not exited.
 
-Authorized limits come from the governing prompt — ≤30 Owls requests, ≤40 Kalshi REST GETs
-and one WebSocket per window. `config/runner.yaml` may lower them; a higher number is
-refused at load time rather than silently clamped. Two runners cannot share a ledger:
-`runner-start` refuses while a live pid holds the lock and recovers a lock whose process
-died.
+The purchased Owls MVP plan allows 300,000 REST requests/month and 400/minute. Six
+rotating league-board reads per minute have a raw upper bound of 8,640/day (267,840 in a
+31-day month), below that monthly allowance. Kalshi public REST allows 12 requests/second;
+discovery is paced at roughly one request/second and capped at 40 attempts per cycle, with
+three of those reserved for settlement. Every attempt, retry and page is reserved before it
+is sent. The persistent six-hour ceilings are therefore 2,160 Owls and 7,200 Kalshi REST
+attempts. `config/runner.yaml` may lower them; a higher number is refused. A deliberate
+ceiling change migrates the ledger in place and preserves its window, spend and lifetime
+totals. Two runners cannot share a ledger: `runner-start` refuses while a live pid holds the
+lock and recovers a lock whose process died.
 
 `--dry-run` exercises the same scheduling, persistence, exhaustion, backoff and stop paths
 against `data/runner/dryrun/` with no provider call at all. Its records are mechanics only

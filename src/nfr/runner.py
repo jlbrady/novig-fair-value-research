@@ -13,16 +13,18 @@ settlement — supplied by the caller. The runner:
   writes a heartbeat, and honours an explicit stop flag;
 * records what it did so ``runner-status`` can explain the current state.
 
-Authorized budget: the governing prompt fixes the recorder at <=30 Owls requests and
-<=40 Kalshi REST GETs plus one WebSocket per window. ``config/runner.yaml`` may *lower*
-those numbers; a higher number is refused, never silently clamped. There is no live order
-path here — paper execution only.
+The provider plan allows 300,000 Owls REST requests per month (400/minute) and Kalshi
+public REST reads at no more than 12 requests/second aggregate. The scheduler checks every
+minute and each cycle is capped at six rotated Owls league reads, which stays below the
+monthly average even if every minute runs. ``config/runner.yaml`` may lower the six-hour
+ceiling; a higher number is refused. There is no live order path here — paper only.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import socket
 import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -33,9 +35,14 @@ from typing import Any
 
 from nfr.budget import BudgetExceeded
 
-AUTHORIZED_LIMITS: dict[str, int] = {"owls": 30, "kalshi_rest": 40, "websocket": 1}
-DEFAULT_INTERVAL_SECONDS = 300
+AUTHORIZED_LIMITS: dict[str, int] = {"owls": 2_160, "kalshi_rest": 7_200, "websocket": 1}
+DEFAULT_INTERVAL_SECONDS = 60
 DEFAULT_WINDOW_SECONDS = 6 * 3600
+OWLS_MONTHLY_ALLOWANCE = 300_000
+OWLS_PER_MINUTE_ALLOWANCE = 400
+KALSHI_REST_PER_SECOND_ALLOWANCE = 12
+DEFAULT_OWLS_PER_CYCLE = 6
+DEFAULT_KALSHI_REST_PER_CYCLE = 40
 DEFAULT_STALE_AFTER_SECONDS = 600.0
 DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 30.0
 BACKOFF_BASE_SECONDS = 5
@@ -44,6 +51,12 @@ MAX_RECORDED_CYCLES = 20
 
 __all__ = [
     "AUTHORIZED_LIMITS",
+    "DEFAULT_INTERVAL_SECONDS",
+    "DEFAULT_KALSHI_REST_PER_CYCLE",
+    "DEFAULT_OWLS_PER_CYCLE",
+    "KALSHI_REST_PER_SECOND_ALLOWANCE",
+    "OWLS_MONTHLY_ALLOWANCE",
+    "OWLS_PER_MINUTE_ALLOWANCE",
     "BudgetExceeded",
     "PersistentBudget",
     "Runner",
@@ -101,6 +114,7 @@ class PersistentBudget:
         limits: Mapping[str, int],
         window_seconds: int = DEFAULT_WINDOW_SECONDS,
         clock: Callable[[], float] = time.time,
+        migrate_limits: bool = False,
     ) -> None:
         if window_seconds <= 0:
             raise ValueError("window must be positive")
@@ -114,6 +128,8 @@ class PersistentBudget:
         self.spent: dict[str, int] = dict.fromkeys(self.limits, 0)
         self.rollovers = 0
         self._total_reserved: dict[str, int] = dict.fromkeys(self.limits, 0)
+        self.migrate_limits = migrate_limits
+        self.migrated_from: dict[str, int] | None = None
         self._load()
 
     def _load(self) -> None:
@@ -125,13 +141,23 @@ class PersistentBudget:
         self.rollovers = int(payload.get("rollovers", 0))
         recorded = payload.get("limits") or {}
         if recorded and {k: int(v) for k, v in recorded.items()} != self.limits:
-            raise ValueError(
-                "budget ledger was written with different limits; refusing to reinterpret it"
-            )
+            if not self.migrate_limits:
+                raise ValueError(
+                    "budget ledger was written with different limits; refusing to reinterpret it"
+                )
+            # A deliberate configuration change is a new ceiling, not new spend. The
+            # exact window, current spend and lifetime totals are retained below.
+            self.migrated_from = {key: int(value) for key, value in recorded.items()}
+        elif isinstance(payload.get("migrated_from_limits"), dict):
+            self.migrated_from = {
+                key: int(value) for key, value in payload["migrated_from_limits"].items()
+            }
         spent = payload.get("spent") or {}
         self.spent = {key: int(spent.get(key, 0)) for key in self.limits}
         totals = payload.get("total_reserved") or {}
         self._total_reserved = {key: int(totals.get(key, self.spent[key])) for key in self.limits}
+        if self.migrated_from is not None:
+            self._persist()
 
     def _persist(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -144,6 +170,8 @@ class PersistentBudget:
             "total_reserved": self._total_reserved,
             "updated_at": _iso(self.clock()),
         }
+        if self.migrated_from is not None:
+            payload["migrated_from_limits"] = self.migrated_from
         temporary = self.path.with_suffix(self.path.suffix + ".tmp")
         temporary.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
         os.replace(temporary, self.path)
@@ -219,6 +247,7 @@ class PersistentBudget:
             "spent": dict(self.spent),
             "remaining": self.remaining(),
             "total_reserved": dict(self._total_reserved),
+            "migrated_from_limits": self.migrated_from,
         }
 
 
@@ -285,11 +314,13 @@ class Runner:
         self.backoff_max_seconds = max(0.0, float(backoff_max_seconds))
         self.clock = clock
         self.sleeper = sleeper
+        self.instance_id = socket.gethostname()
         self.budget = PersistentBudget(
             self.root / "budget.json",
             limits if limits is not None else AUTHORIZED_LIMITS,
             window_seconds,
             clock=clock,
+            migrate_limits=True,
         )
         self.state_path = self.root / "state.json"
         self.stop_path = self.root / "stop"
@@ -330,8 +361,10 @@ class Runner:
     def _write_heartbeat(self) -> None:
         self.state["updated_at"] = _iso(self.clock())
         self.state["last_heartbeat_at"] = self.state["updated_at"]
+        waiting = self.state.get("waiting") or {}
         heartbeat = {
             "status": self.state["status"],
+            "interval_seconds": self.state.get("interval_seconds", self.interval_seconds),
             "updated_at": self.state["updated_at"],
             "last_success_at": self.state.get("last_success_at"),
             "stale_after_seconds": self.stale_after_seconds,
@@ -340,6 +373,10 @@ class Runner:
             "consecutive_failures": self.state["consecutive_failures"],
             "dry_run": self.dry_run,
             "budget_remaining": self.budget.remaining(),
+            "waiting": waiting,
+            "blocking_provider": waiting.get("blocking_provider"),
+            "remaining_allowance": waiting.get("remaining_allowance"),
+            "next_eligible_scan_at": waiting.get("next_eligible_scan_at"),
         }
         self.heartbeat_path.write_text(json.dumps(heartbeat, indent=2, sort_keys=True) + "\n")
 
@@ -367,6 +404,7 @@ class Runner:
         if (
             self.state.get("status") == "running"
             and active
+            and self.state.get("instance_id") == self.instance_id
             and int(active) not in {0, os.getpid()}
             and _pid_alive(int(active))
         ):
@@ -374,6 +412,8 @@ class Runner:
         if self.stop_path.exists():
             self.stop_path.unlink()
         self.state["status"] = "running"
+        self.state["interval_seconds"] = self.interval_seconds
+        self.state["instance_id"] = self.instance_id
         self.state["started_at"] = _iso(self.clock())
         self.state["pid"] = os.getpid()
         self.state.setdefault("stop_requested", False)
@@ -382,6 +422,7 @@ class Runner:
 
     def status(self) -> dict[str, Any]:
         state = dict(self.state)
+        waiting = dict(state.get("waiting") or {})
         return {
             "status": state.get("status"),
             "dry_run": self.dry_run,
@@ -397,9 +438,14 @@ class Runner:
             "stale": self.stale(),
             "stale_after_seconds": self.stale_after_seconds,
             "pid": state.get("pid"),
-            "interval_seconds": self.interval_seconds,
+            "instance_id": state.get("instance_id", self.instance_id),
+            "interval_seconds": state.get("interval_seconds", self.interval_seconds),
             "max_cycles": self.max_cycles,
             "budget": self.budget.snapshot(),
+            "waiting": waiting,
+            "blocking_provider": waiting.get("blocking_provider"),
+            "remaining_allowance": waiting.get("remaining_allowance"),
+            "next_eligible_scan_at": waiting.get("next_eligible_scan_at"),
             "state_path": str(self.state_path),
             "recent_cycles": state.get("cycles", [])[-5:],
         }
@@ -463,6 +509,25 @@ class Runner:
             self.sleeper(slice_seconds)
             remaining -= slice_seconds
         return True
+
+    def _set_wait(self, reason: str, next_at: float, *, detail: str | None = None) -> None:
+        """Publish why the runner cannot scan yet and when it can try again."""
+
+        remaining = self.budget.remaining()
+        candidates = {
+            key: value for key, value in remaining.items() if key in {"owls", "kalshi_rest"}
+        }
+        blocking = min(candidates, key=candidates.get) if candidates else None
+        self.state["waiting"] = {
+            "reason": reason,
+            "blocking_provider": blocking if reason.startswith("budget") else None,
+            "remaining_allowance": remaining,
+            "next_eligible_scan_at": _iso(next_at),
+            "detail": detail,
+        }
+
+    def _clear_wait(self) -> None:
+        self.state.pop("waiting", None)
 
     # -- worker integration ----------------------------------------------------
 
@@ -635,17 +700,40 @@ class Runner:
             if self.budget.exhausted():
                 if not self.supervise or all(limit <= 0 for limit in self.budget.limits.values()):
                     self.state["status"] = "budget_exhausted"
+                    self._set_wait(
+                        "budget_exhausted",
+                        self.clock() + self.budget.seconds_until_roll(),
+                    )
                     break
                 self.state["status"] = "waiting_budget"
+                self._set_wait(
+                    "budget_exhausted",
+                    self.clock() + self.budget.seconds_until_roll(),
+                )
                 self._write_state()
                 if not self._sleep(self.budget.seconds_until_roll()):
                     self.state["status"] = "stopped"
                     break
                 self.budget.roll()
+                self._clear_wait()
                 continue
 
             key = self.window_key()
             outcome = self._run_one(key)
+            if self.supervise and not outcome.ok and outcome.error.startswith("budget:"):
+                self.state["status"] = "waiting_budget"
+                self._set_wait(
+                    "budget_reservation",
+                    self.clock() + self.budget.seconds_until_roll(),
+                    detail=outcome.error.removeprefix("budget: "),
+                )
+                self._write_state()
+                if not self._sleep(self.budget.seconds_until_roll()):
+                    self.state["status"] = "stopped"
+                    break
+                self.budget.roll()
+                self._clear_wait()
+                continue
             self._record(outcome)
             attempts = self.state["cycles_completed"] + self.state["cycles_failed"]
             if self.max_cycles is not None and attempts >= self.max_cycles:
@@ -661,9 +749,19 @@ class Runner:
                     self.state["status"] = "stopped"
                     break
                 continue
-            if not self._sleep(self.interval_seconds):
+            # Poll on a start-to-start cadence. A worker that takes 20 seconds still
+            # leaves only 40 seconds until the next minute checkpoint.
+            next_scan = outcome.started_at + self.interval_seconds
+            wait_seconds = max(0.0, next_scan - self.clock())
+            self.state["status"] = "waiting_interval"
+            self._set_wait("interval", next_scan)
+            self._write_state()
+            if wait_seconds and not self._sleep(wait_seconds):
                 self.state["status"] = "stopped"
                 break
+            self._clear_wait()
+            self.state["status"] = "running"
+            self._write_state()
 
         self._write_state()
         return self.status()
@@ -756,6 +854,7 @@ def read_status(data_dir: Path | str = Path("data"), *, now: float | None = None
         or state.get("stale_after_seconds")
         or DEFAULT_STALE_AFTER_SECONDS
     )
+    waiting = heartbeat.get("waiting") or state.get("waiting") or {}
     updated = heartbeat.get("updated_at") or state.get("updated_at")
     age: float | None = None
     if updated:
@@ -780,6 +879,18 @@ def read_status(data_dir: Path | str = Path("data"), *, now: float | None = None
         "cycles_failed": int(heartbeat.get("cycles_failed", state.get("cycles_failed", 0))),
         "consecutive_failures": int(heartbeat.get("consecutive_failures", 0)),
         "stop_requested": bool(state.get("stop_requested", False)),
+        "interval_seconds": int(
+            heartbeat.get("interval_seconds")
+            or state.get("interval_seconds")
+            or DEFAULT_INTERVAL_SECONDS
+        ),
+        "waiting": waiting,
+        "blocking_provider": heartbeat.get("blocking_provider") or waiting.get("blocking_provider"),
+        "remaining_allowance": heartbeat.get("remaining_allowance")
+        or waiting.get("remaining_allowance")
+        or remaining,
+        "next_eligible_scan_at": heartbeat.get("next_eligible_scan_at")
+        or waiting.get("next_eligible_scan_at"),
         "budget": {
             "limits": limits,
             "spent": spent,

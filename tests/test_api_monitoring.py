@@ -51,6 +51,7 @@ def test_monitoring_reports_an_unrun_system_honestly(client):
     runner = client.get("/api/v1/monitoring").json()["runner"]
     assert runner["status"] == "never_started"
     assert runner["stale"] is False
+    assert runner["interval_seconds"] == 60
     assert runner["last_success_at"] is None
     assert runner["heartbeat_age_seconds"] is None
     assert set(runner["budget"]["limits"]) == RUNNER_KEYS

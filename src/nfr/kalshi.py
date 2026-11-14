@@ -228,7 +228,24 @@ class KalshiClient:
         response = await self.http.get(url, params=params, headers=headers)
         received = datetime.now(UTC)
         self.store.raw(
-            "kalshi_rest", response.text, received, {"route": route, "status": response.status_code}
+            "kalshi_rest",
+            response.text,
+            received,
+            {
+                "route": route,
+                "status": response.status_code,
+                "rate_limit_headers": {
+                    key.lower(): value
+                    for key, value in response.headers.items()
+                    if key.lower()
+                    in {
+                        "retry-after",
+                        "x-ratelimit-limit",
+                        "x-ratelimit-remaining",
+                        "x-ratelimit-reset",
+                    }
+                },
+            },
         )
         if response.status_code != 200:
             raise RuntimeError(f"Kalshi read HTTP {response.status_code}; response retained")

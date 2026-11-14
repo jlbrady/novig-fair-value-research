@@ -297,7 +297,16 @@ def test_synthetic_rows_are_separable_from_live_research(store):
 
 
 def test_expire_silent_opportunities_transitions_without_deleting(store):
-    record.record_scan([scan_row(received_at="2026-09-18T12:00:00+00:00")])
+    # Keep the event unstarted relative to the real ingestion clock. Using a fixed 2026 date
+    # made this test fail once wall-clock time passed the event.
+    record.record_scan(
+        [
+            scan_row(
+                received_at="2026-09-18T12:00:00+00:00",
+                scheduled_start="2099-10-01T23:05:00+00:00",
+            )
+        ]
+    )
     changed = record.expire_silent_opportunities(
         datetime(2026, 9, 18, 12, 30, tzinfo=UTC), max_silence_seconds=600
     )
