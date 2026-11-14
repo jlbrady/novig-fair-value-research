@@ -24,14 +24,14 @@ cancels or reconciles a real order, and none should be added.
 | Open position | A paper entry whose event has not received a finalized Kalshi result. |
 | Realized P&L | Settled paper trades only: `quantity × settlement price − stake − fees`. Settlement uses only Kalshi's finalized `yes`/`no` result. Anything else stays `unresolved`. |
 | Closing-line value | `GET /api/v1/evaluation/closing-line` (`clv-v1`): for each candidate whose raw edge beat the fee, it reports whether the last valid pre-start Pinnacle price confirmed the edge. This is evidence about the method, not P&L. |
-| Synthetic | Seeded demo rows (`data_environment = synthetic`). The API defaults to `live` and never mixes the two unless asked (`environment=all`). |
+| Synthetic | Seeded demo rows (`data_environment = synthetic`), for local development and tests only. Production holds none: they were purged on 2026-11-14, and `scripts/purge_synthetic.py --apply` removes any that appear. |
 
-**Current evidence (2026-11-14).** Typical edges are small. Replayed over 2026-11-14's
-observations, v2 would have entered about 34 events, with a median expected profit of 0.45¢
-per contract (about 9¢ per $10 trade) and a maximum of 1.6¢. Edges this small are within
-reference-price noise, so the closing-line report, split into main and alternate lines, and
-the settled results are what will show whether they are real. A short winning streak proves
-nothing.
+**Current evidence (2026-11-14).** v2 opened 16 live paper positions in its first cycles. The
+edges are small: replayed over the day's observations, v2 would have entered about 34 events,
+with a median expected profit of 0.45¢ per contract (about 9¢ per $10 trade) and a maximum of
+1.6¢. Edges this small are within reference-price noise, so settled results and the
+closing-line report (split into main and alternate lines) are what will show whether they are
+real. A short winning streak proves nothing.
 
 ## How it fits together
 
@@ -60,12 +60,12 @@ cp .env.example .env               # fill in locally; never commit
 .venv/bin/pytest -q                # expected: all pass, ~5 skipped (they need local evidence files)
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
 .venv/bin/python scripts/init_db.py
-.venv/bin/python scripts/seed_demo_data.py          # optional labelled synthetic data
+.venv/bin/python scripts/seed_demo_data.py          # optional synthetic data, local only
 API_DEFAULT_ENVIRONMENT=all .venv/bin/python -m nfr.api.app   # http://127.0.0.1:8000/docs
 .venv/bin/python scripts/export_openapi.py          # after any API schema change (a test pins it)
 ```
 
-There is no CI. The checks above are the merge gate.
+CI runs these same checks on every PR (see the pipeline below).
 
 Environment variables (names only): `OWLS_INSIGHT_API_KEY`, `KALSHI_API_KEY_ID`,
 `KALSHI_PRIVATE_KEY_PATH`, `KALSHI_API_BASE`, `KALSHI_WS_URL`, `ODDS_API_KEY` (optional control
@@ -97,24 +97,33 @@ docker compose -f docker-compose.backend.yml stop runner          # stop the run
 docker compose -f docker-compose.backend.yml up -d api runner     # start or restart
 ```
 
-**Deploy** (from a merged `main`):
+## Build, CI and deploy pipeline
 
-```bash
-R=$(mktemp -d); git archive origin/main | tar -x -C "$R"; git rev-parse --short origin/main > "$R/DEPLOYED_COMMIT"
-ssh … 'cd /opt/sillysportsdash; T=$(date -u +%Y%m%dT%H%M%SZ);
-  sqlite3 data/research.db ".backup backups/research-pre-deploy-$T.db";
-  tar czf backups/runner-state-$T.tar.gz data/runner/live data/derived/paper_*_cursor.json;
-  tar czf backups/source-$T.tar.gz --exclude=./data --exclude=./backups --exclude=./secrets --exclude=./.env .'
-rsync -a --exclude data --exclude secrets --exclude .env --exclude backups "$R/" root@162.243.122.231:/opt/sillysportsdash/
-# rebuild while heartbeat status is waiting_interval (between cycles); api only if the runner is unaffected
-ssh … 'cd /opt/sillysportsdash && docker compose -f docker-compose.backend.yml up -d --build api runner'
-```
+1. **Branch and PR.** Work on a branch and open a PR to `main`.
+2. **CI** (`.github/workflows/ci.yml`, GitHub Actions) runs on every PR and every push to
+   `main`:
+   - `ruff check`, `ruff format --check` and `pytest`;
+   - a Docker build of the production image, with a `/api/v1/health` smoke test inside it.
+3. **Merge** once CI is green. If the API schema changed, regenerate first with
+   `scripts/export_openapi.py` and `scripts/export_examples.py`; a test fails if you forget.
+4. **Deploy** from your machine, which holds the server key: `scripts/deploy.sh`. It
+   - backs up the database, runner state and the current source to
+     `/opt/sillysportsdash/backups/`;
+   - rsyncs a clean `git archive` of `origin/main` (never `data/`, `secrets/` or `.env`) and
+     writes `DEPLOYED_COMMIT`;
+   - rebuilds while the runner is idle between cycles;
+   - fails unless the API is healthy, the runner completes two more cycles with no failures,
+     and exactly one runner container exists.
 
-After a deploy, confirm that `cycles_completed` advances at least twice with
-`consecutive_failures = 0`, and that `/api/v1/health` responds.
+   Use `SERVICES=api scripts/deploy.sh` for an API-only change, or
+   `scripts/deploy.sh <commit>` to deploy a specific commit.
+   `VERIFY_ONLY=1 scripts/deploy.sh` runs only the health checks.
 
-**Rollback.** Restore the matching `backups/source-*.tar.gz` into `/opt/sillysportsdash`, rebuild,
-and restart. Restore the database only if the release changed it: stop both services, copy
+Deploys are deliberately manual: the server key is not stored in GitHub. The frontend deploys
+itself, because Vercel builds `main` of `Sports-app-dash` on every merge.
+
+**Rollback.** Run `scripts/deploy.sh <previous-commit>`. `DEPLOYED_COMMIT` and the backup names
+record each previous version. You can also restore `backups/source-*.tar.gz` by hand and rebuild. Restore the database only if the release changed it: stop both services, copy
 `backups/research-*.db` to `data/research.db`, then start them again. Paper-trade and budget
 history are append-only, so never restore an older database over newer live records without
 taking a backup first.
