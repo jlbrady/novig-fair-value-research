@@ -71,6 +71,432 @@
         "title": "BudgetStatus",
         "type": "object"
       },
+      "ClosingLineCohortDTO": {
+        "additionalProperties": false,
+        "description": "Aggregates for one cohort. Means are null until a candidate has closed.",
+        "properties": {
+          "awaiting_close": {
+            "title": "Awaiting Close",
+            "type": "integer"
+          },
+          "candidates": {
+            "title": "Candidates",
+            "type": "integer"
+          },
+          "censored": {
+            "title": "Censored",
+            "type": "integer"
+          },
+          "closed": {
+            "title": "Closed",
+            "type": "integer"
+          },
+          "closed_events": {
+            "title": "Closed Events",
+            "type": "integer"
+          },
+          "mean_entry_raw_edge": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Entry Raw Edge"
+          },
+          "mean_fair_move": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Fair Move"
+          },
+          "mean_net_clv": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Net Clv"
+          },
+          "mean_net_clv_by_event": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Net Clv By Event"
+          },
+          "median_net_clv": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Net Clv"
+          },
+          "positive_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Positive Share"
+          },
+          "sample_sufficient": {
+            "title": "Sample Sufficient",
+            "type": "boolean"
+          },
+          "standard_error_by_event": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Standard Error By Event"
+          }
+        },
+        "required": [
+          "candidates",
+          "awaiting_close",
+          "censored",
+          "closed",
+          "closed_events",
+          "sample_sufficient"
+        ],
+        "title": "ClosingLineCohortDTO",
+        "type": "object"
+      },
+      "ClosingLineItemDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "close_ask": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Ask"
+          },
+          "close_fair_probability": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Fair Probability"
+          },
+          "close_minutes_before_start": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Minutes Before Start"
+          },
+          "close_observation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Observation Id"
+          },
+          "close_observed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Observed At"
+          },
+          "data_environment": {
+            "title": "Data Environment",
+            "type": "string"
+          },
+          "entry_ask": {
+            "title": "Entry Ask",
+            "type": "number"
+          },
+          "entry_fair_probability": {
+            "title": "Entry Fair Probability",
+            "type": "number"
+          },
+          "entry_fee_per_contract": {
+            "title": "Entry Fee Per Contract",
+            "type": "number"
+          },
+          "entry_net_edge": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Net Edge"
+          },
+          "entry_observation_id": {
+            "title": "Entry Observation Id",
+            "type": "string"
+          },
+          "entry_observed_at": {
+            "title": "Entry Observed At",
+            "type": "string"
+          },
+          "entry_raw_edge": {
+            "title": "Entry Raw Edge",
+            "type": "number"
+          },
+          "event_id": {
+            "title": "Event Id",
+            "type": "string"
+          },
+          "event_name": {
+            "title": "Event Name",
+            "type": "string"
+          },
+          "fair_move": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fair Move"
+          },
+          "gross_clv": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gross Clv"
+          },
+          "league": {
+            "title": "League",
+            "type": "string"
+          },
+          "market_id": {
+            "title": "Market Id",
+            "type": "string"
+          },
+          "market_type": {
+            "title": "Market Type",
+            "type": "string"
+          },
+          "net_clv": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Clv"
+          },
+          "opportunity_id": {
+            "title": "Opportunity Id",
+            "type": "string"
+          },
+          "scheduled_start": {
+            "title": "Scheduled Start",
+            "type": "string"
+          },
+          "selection": {
+            "title": "Selection",
+            "type": "string"
+          },
+          "sport": {
+            "title": "Sport",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "closed",
+              "awaiting_close",
+              "censored"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "strike": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strike"
+          },
+          "venue_move": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Venue Move"
+          },
+          "venue_ticker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Venue Ticker"
+          }
+        },
+        "required": [
+          "opportunity_id",
+          "event_id",
+          "market_id",
+          "event_name",
+          "sport",
+          "league",
+          "market_type",
+          "selection",
+          "scheduled_start",
+          "data_environment",
+          "status",
+          "entry_observation_id",
+          "entry_observed_at",
+          "entry_ask",
+          "entry_fee_per_contract",
+          "entry_fair_probability",
+          "entry_raw_edge"
+        ],
+        "title": "ClosingLineItemDTO",
+        "type": "object"
+      },
+      "ClosingLineReportDTO": {
+        "additionalProperties": false,
+        "description": "Closing-line value of fee-clearing candidates (methodology ``clv-v1``).\n\nEvidence about whether apparent edges are real, computed from stored observations\nonly. It is not a trade record and not realised profit.",
+        "properties": {
+          "by_family": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ClosingLineCohortDTO"
+            },
+            "title": "By Family",
+            "type": "object"
+          },
+          "by_league": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ClosingLineCohortDTO"
+            },
+            "title": "By League",
+            "type": "object"
+          },
+          "close_rule": {
+            "title": "Close Rule",
+            "type": "string"
+          },
+          "close_window_minutes": {
+            "title": "Close Window Minutes",
+            "type": "integer"
+          },
+          "entry_rule": {
+            "title": "Entry Rule",
+            "type": "string"
+          },
+          "environment": {
+            "title": "Environment",
+            "type": "string"
+          },
+          "generated_at": {
+            "title": "Generated At",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ClosingLineItemDTO"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "lookback_days": {
+            "title": "Lookback Days",
+            "type": "integer"
+          },
+          "methodology_version": {
+            "title": "Methodology Version",
+            "type": "string"
+          },
+          "min_events_for_evidence": {
+            "title": "Min Events For Evidence",
+            "type": "integer"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/ClosingLineCohortDTO"
+          }
+        },
+        "required": [
+          "methodology_version",
+          "generated_at",
+          "environment",
+          "lookback_days",
+          "close_window_minutes",
+          "min_events_for_evidence",
+          "entry_rule",
+          "close_rule",
+          "summary",
+          "by_league",
+          "by_family",
+          "items"
+        ],
+        "title": "ClosingLineReportDTO",
+        "type": "object"
+      },
       "EventSummary": {
         "additionalProperties": false,
         "properties": {
@@ -2233,6 +2659,89 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/evaluation/closing-line": {
+      "get": {
+        "description": "Closing-line value of fee-clearing candidates (``clv-v1``), from stored observations.\n\nAnswers whether apparent edges that beat the fee were confirmed by the reference price\nat the close. It reads no provider and is evidence about the method, not realised P&L.",
+        "operationId": "closing_line_report_api_v1_evaluation_closing_line_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "environment",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lookback_days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 90,
+              "minimum": 1,
+              "title": "Lookback Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "close_window_minutes",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 180,
+              "minimum": 1,
+              "title": "Close Window Minutes",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClosingLineReportDTO"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Closing Line Report"
+      }
+    },
     "/api/v1/health": {
       "get": {
         "operationId": "health_api_v1_health_get",

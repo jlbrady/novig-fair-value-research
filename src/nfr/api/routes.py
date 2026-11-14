@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Annotated, Literal
 
@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from nfr.api.monitoring import MonitoringDTO, monitoring_state
 from nfr.api.schemas import (
+    ClosingLineReportDTO,
     EventSummary,
     HealthDTO,
     MarketSummary,
@@ -43,7 +44,7 @@ from nfr.persistence.repositories import (
     OpportunityRepository,
     TradeRepository,
 )
-from nfr.services import performance
+from nfr.services import closing_line, performance
 
 router = APIRouter()
 API_VERSION = "1.0.0"
@@ -511,6 +512,31 @@ def performance_series(
             session=session,
         )
     ]
+
+
+@router.get("/evaluation/closing-line", response_model=ClosingLineReportDTO)
+def closing_line_report(
+    session: SessionDep,
+    environment: str | None = None,
+    lookback_days: Annotated[int, Query(ge=1, le=90)] = 30,
+    close_window_minutes: Annotated[int, Query(ge=1, le=180)] = 30,
+    limit: Limit = 100,
+) -> ClosingLineReportDTO:
+    """Closing-line value of fee-clearing candidates (``clv-v1``), from stored observations.
+
+    Answers whether apparent edges that beat the fee were confirmed by the reference price
+    at the close. It reads no provider and is evidence about the method, not realised P&L.
+    """
+
+    return ClosingLineReportDTO.model_validate(
+        closing_line.report(
+            environment=_environment(environment or default_environment()),
+            lookback=timedelta(days=lookback_days),
+            close_window=timedelta(minutes=close_window_minutes),
+            limit=limit,
+            session=session,
+        )
+    )
 
 
 @router.get("/monitoring", response_model=MonitoringDTO)
