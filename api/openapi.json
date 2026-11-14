@@ -1666,6 +1666,17 @@
             ],
             "title": "Heartbeat Age Seconds"
           },
+          "interval_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval Seconds"
+          },
           "last_failure": {
             "anyOf": [
               {

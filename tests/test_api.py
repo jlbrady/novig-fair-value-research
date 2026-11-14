@@ -19,11 +19,19 @@ from tests.test_services import scan_row
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'api.db'}")
     db.init_db()
+
+    # Start times are far in the future: status is derived from the wall clock, so a fixed
+    # near-term date silently turns every "active" fixture into "event_started" once it passes.
+    def future(index):
+        return {"scheduled_start": f"2099-10-{index + 1:02d}T23:05:00+00:00"}
+
     rows = [
-        scan_row(0),  # live, positive edge -> opportunity
-        scan_row(0, side="AWAY"),  # same market, other side
-        scan_row(1, raw_edge="-0.02", fair_probability="0.40", ask="0.42"),  # census only
-        scan_row(2, data_environment="synthetic"),  # synthetic, separable
+        scan_row(0, **future(0)),  # live, positive edge -> opportunity
+        scan_row(0, side="AWAY", **future(0)),  # same market, other side
+        scan_row(
+            1, raw_edge="-0.02", fair_probability="0.40", ask="0.42", **future(1)
+        ),  # census only
+        scan_row(2, data_environment="synthetic", **future(2)),  # synthetic, separable
     ]
     record.record_scan(rows)
     with db.session_scope() as session:

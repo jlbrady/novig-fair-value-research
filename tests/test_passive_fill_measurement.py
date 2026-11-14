@@ -7,6 +7,7 @@ from decimal import InvalidOperation as DecimalError
 import pytest
 
 from research.passive_fill_measurement import (
+    EvidenceMissing,
     allowance_components,
     allowance_power,
     allowance_total,
@@ -123,7 +124,12 @@ def test_allowance_power_is_a_conservative_sample_requirement():
 
 def test_main_writes_artifact_from_saved_evidence(tmp_path):
     out = tmp_path / "passive.json"
-    main(out=out)
+    try:
+        main(out=out)
+    except EvidenceMissing as missing:
+        # The saved evidence lives under git-ignored data/derived/, so a clean checkout or CI
+        # cannot reproduce it. Skip visibly instead of failing on absent local artifacts.
+        pytest.skip(f"local research evidence not present: {missing}")
     result = json.loads(out.read_text())
     assert result["allowance_stack_total"] == "0.045"
     assert result["fee_basis"]["maker_fee_formula"].startswith("round up(M x 0.0175")
