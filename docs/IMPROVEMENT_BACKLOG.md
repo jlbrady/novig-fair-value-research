@@ -4,18 +4,21 @@ Work that is valuable but blocked, premature or larger than one cycle. Prioritie
 **important** (do next), **worthwhile** (soon), **future** (only if evidence demands).
 Anything requiring user authorisation is marked as such.
 
-## Ranked next steps (2026-11-14 review)
+## Ranked next steps (updated 2026-11-14 evening)
 
-The API is deployed, the frontend reads it, and the runner polls every minute. The binding
-question is no longer infrastructure. It is whether any edge survives costs.
+Done today: strict-profit strategy with a real-size fee (`ssd-paper-ev` 2.0.0), then robust
+de-vig (2.1.0); per-event cap; main/alternate split everywhere; closing-line report;
+settlement rotation and scalar payouts; synthetic rows purged; CI and `scripts/deploy.sh`.
 
 | Rank | Item | Evidence / reason |
 | --- | --- | --- |
-| 1 | Read `/api/v1/evaluation/closing-line` once ≥30 events have closed | 38 fee-clearing candidates were awaiting their close on 2026-11-14. A sustained positive event-clustered net CLV above its standard error is the only basis for a new strategy version with a smaller allowance stack. A CLV near zero or negative says the stack is justified and the Pinnacle-vs-Kalshi pregame approach has no edge. |
-| 2 | Compute the fee at the simulated quantity | The census computes the fee for a 1-contract order (the cent-rounding worst case), but paper entries are about $10, or about 20 contracts. At a 0.41 ask that overstates the fee by about 0.3¢ per contract, and paper P&L inherits the overstatement. Store the fee basis with each observation so old and new definitions never mix in one column. |
-| 3 | Near-start coverage for CLV | NHL produced 4,562 of 5,380 stale rejections on 2026-11-14 (Pinnacle event refresh older than 120 s). Check how many candidates end `censored` and, if it is common, give leagues with events starting within 45 minutes extra Owls slots within the 6/minute budget. |
-| 4 | Alternate-line de-vig | Many top candidates are Kalshi alternate totals matched to Pinnacle alternate lines, whose vig is higher and less symmetric. Report CLV split by `main` versus `alternate` before trusting them. |
-| 5 | Tennis retirement and NFL tie rules | Kalshi and Pinnacle may settle a retirement or a tie differently. This is rare, but the difference is an unmodelled settlement gap. |
+| 1 | Evaluate the first settled results by version | The 27 `2.0.0` positions (proportional de-vig, mostly 8–28¢ longshots) are a control group against `2.1.0`. Compare realized P&L to `settled_expected_net_pnl`, by version and by line source. Twenty-seven correlated-by-slate bets prove nothing either way; read them together with closing-line value. |
+| 2 | Closing-line value once 30 or more events have closed | `/evaluation/closing-line` with `by_line_source`. Alternate-line candidates dominate: Pinnacle prices its alternate-total ladder formulaically, giving identical prices across games (for example Over at 0.4417 on two different NCAAF games). Trust `main` results first. |
+| 3 | Near-start coverage | Check the share of candidates that end `censored`. NHL contributes most stale-reference rejections. If censoring is common, give leagues with an event starting within 45 minutes extra Owls slots. |
+| 4 | Monthly Owls guard | Owls reports `x-ratelimit-remaining-month` (299,137 on 2026-11-14, about 34 days at the current 6/min). The runner budgets only 6-hour windows. Throttle to one read per cycle when the remaining count would not last to the reset. Exhaustion stops data collection; it would not incur charges, because overage is not enabled. |
+| 5 | Deploy downtime | `scripts/deploy.sh` recreates the API container even for runner-only changes, which causes about 10 s of 502s, covered by the frontend's retry. Build first, then recreate only the services whose image changed. |
+| 6 | Tennis retirement and NFL tie semantics against Pinnacle | Kalshi pays scalar on a retirement (now settled correctly). Pinnacle's reference price assumes its own rules, so the fair value of such matches is slightly mis-specified. |
+| 7 | Frontend | `origin/codex-customizable-dashboard-preview` (2 unmerged commits, home board) needs an owner decision. NBA logos from cdn.nba.com fail, and that predates this work. |
 
 ## Blocked — needs the user
 
