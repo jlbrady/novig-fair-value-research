@@ -1,5 +1,9 @@
 # Remote paper-demo deployment
 
+> **Current procedure:** the root [README](../README.md) is the canonical guide to production
+> operations, the CI/deploy pipeline (`scripts/deploy.sh`), backup and rollback. This document
+> keeps supporting detail; where the two differ, the README wins.
+
 Verified 2026-11-14.
 
 ## Public endpoints

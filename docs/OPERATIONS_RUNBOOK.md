@@ -1,5 +1,9 @@
 # Operations runbook
 
+> **Current procedure:** the root [README](../README.md) is the canonical guide to production
+> operations, the CI/deploy pipeline (`scripts/deploy.sh`), backup and rollback. This document
+> keeps supporting detail; where the two differ, the README wins.
+
 Clean checkout to a served API. Every command in sections 3–6, 8 and 9 was executed as written
 while this document was written; section 7 is the networked research instrument, documented
 from its CLI and covered by tests rather than run here because it spends provider quota.
