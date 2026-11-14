@@ -23,9 +23,12 @@ from nfr.services import record, trading
 from nfr.sports import settlement_policy
 
 PAPER_STRATEGY_ID = "ssd-paper-ev-v1"
-PAPER_STRATEGY_VERSION = "1.0.0"
+# 1.1.0 (2026-11-14): at most one open position per event. Lines on one game (for example
+# four alternate totals on the same match) are one correlated bet, not four experiments.
+PAPER_STRATEGY_VERSION = "1.1.0"
 PAPER_STAKE = Decimal("10.00")
 PAPER_MAX_OPEN = 20
+PAPER_MAX_OPEN_PER_EVENT = 1
 PAPER_MAX_SOURCE_AGE_SECONDS = Decimal(120)
 PAPER_MIN_NET_EDGE = Decimal("0.005")
 PAPER_EXECUTION_ASSUMPTION = "assumed_taker_fill_at_observed_ask"
@@ -97,6 +100,7 @@ def assess_row(
     *,
     now: datetime | None = None,
     open_positions: int = 0,
+    event_open_positions: int = 0,
 ) -> PaperDecision:
     """Apply the frozen paper strategy rules without touching storage or the network."""
 
@@ -144,6 +148,12 @@ def assess_row(
             return rejection("integer/quarter or missing line has unsupported push/split lifecycle")
     if open_positions >= PAPER_MAX_OPEN:
         return rejection(f"paper strategy already has {PAPER_MAX_OPEN} open positions")
+    if event_open_positions >= PAPER_MAX_OPEN_PER_EVENT:
+        return rejection(
+            f"correlated exposure: the paper strategy already holds "
+            f"{event_open_positions} open position(s) on this event "
+            f"(limit {PAPER_MAX_OPEN_PER_EVENT})"
+        )
     if scheduled_start is None or scheduled_start <= now:
         return rejection("event start is missing, naive or not in the future")
     if bool(row.get("is_live", False)):
@@ -230,9 +240,29 @@ def process_scan_rows(
                     }
                 )
                 continue
-            open_count = len(trades.open_for_strategy(PAPER_STRATEGY_ID))
-            decision = assess_row(row, now=now, open_positions=open_count)
             key = paper_key(row)
+            existing = trades.by_paper_key(key)
+            open_trades = trades.open_for_strategy(PAPER_STRATEGY_ID)
+            opportunity = scoped.get(OpportunityRow, opportunity_id)
+            event_id = opportunity.event_id if opportunity is not None else None
+            # A re-observation of the position already held is a duplicate, not new exposure;
+            # the cap counts every open position of the strategy, whatever its version.
+            event_open = sum(
+                1
+                for trade in open_trades
+                if trade.event_id == event_id
+                and (existing is None or trade.demo_trade_id != existing.demo_trade_id)
+            )
+            decision = assess_row(
+                row,
+                now=now,
+                open_positions=sum(
+                    1
+                    for trade in open_trades
+                    if existing is None or trade.demo_trade_id != existing.demo_trade_id
+                ),
+                event_open_positions=event_open,
+            )
             if not decision.qualified:
                 rejected += 1
                 decisions.append(
@@ -247,7 +277,6 @@ def process_scan_rows(
                     }
                 )
                 continue
-            existing = trades.by_paper_key(key)
             trade = trading.open_demo_trade(
                 opportunity_id,
                 observation_id=outcome.get("observation_id"),

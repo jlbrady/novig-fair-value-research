@@ -185,3 +185,52 @@ async def test_active_market_remains_pending(paper_store):
         assert trade.status == "open"
         assert trade.settlement_status == "pending"
         assert trade.net_pnl is None
+
+
+def _totals_line(strike, ticker_suffix):
+    return qualifying_row(
+        market_type="TOTAL",
+        strike=strike,
+        side="OVER",
+        yes_side="OVER",
+        kalshi_ticker=f"KXMLBTOTAL-26OCT01HOM0AWY0-{ticker_suffix}",
+    )
+
+
+def test_correlated_lines_on_one_event_open_a_single_position(paper_store):
+    # Production saw four fee-clearing alternate totals on one game at once. They are one
+    # correlated bet: only the first may open, the rest are rejected with an explicit reason.
+    rows = [qualifying_row(), _totals_line("8.5", "8"), _totals_line("9.5", "9")]
+
+    result = process_scan_rows(rows, now=NOW)
+
+    assert result["opened"] == 1
+    rejected = [d for d in result["decisions"] if d["outcome"] == "rejected"]
+    assert len(rejected) == 2
+    assert all(d["reason"].startswith("correlated exposure") for d in rejected)
+    with db.session_scope() as session:
+        assert len(session.scalars(select(DemoTradeRow)).all()) == 1
+
+
+def test_held_position_is_a_duplicate_not_a_correlated_rejection(paper_store):
+    process_scan_rows([qualifying_row()], now=NOW)
+
+    again = process_scan_rows(
+        [qualifying_row(), _totals_line("8.5", "8")], now=NOW + timedelta(minutes=1)
+    )
+
+    outcomes = [d["outcome"] for d in again["decisions"]]
+    assert outcomes == ["duplicate", "rejected"]
+
+
+def test_separate_events_are_not_limited_by_the_event_cap(paper_store):
+    result = process_scan_rows([qualifying_row(), qualifying_row(index=1)], now=NOW)
+
+    assert result["opened"] == 2
+
+
+def test_event_cap_reason_is_reported_by_assess_row():
+    decision = assess_row(qualifying_row(), now=NOW, event_open_positions=1)
+
+    assert decision.qualified is False
+    assert "correlated exposure" in decision.reason
