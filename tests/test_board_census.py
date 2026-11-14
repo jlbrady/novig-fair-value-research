@@ -209,8 +209,13 @@ def test_rows_carry_ask_fair_fee_allowance_and_stay_diagnostic():
         assert row["fee_per_contract"] is not None
         # Scoring v2: net_edge is the strict expected profit after the fee; the allowance
         # stack survives only as a separate diagnostic.
-        assert row["scoring_version"] == "v2-strict-ev"
-        assert row["net_edge"] == str(Decimal(row["raw_edge"]) - Decimal(row["fee_per_contract"]))
+        assert row["scoring_version"] == "v3-robust-devig"
+        robust = Decimal(row["robust_fair_probability"])
+        assert robust == min(Decimal(v) for v in row["devig_probabilities"].values())
+        assert robust <= Decimal(row["fair_probability"]) + Decimal("1e-12")
+        assert row["net_edge"] == str(
+            robust - Decimal(row["ask"]) - Decimal(row["fee_per_contract"])
+        )
         assert row["allowance_adjusted_edge"] == str(
             Decimal(row["net_edge"]) - Decimal(row["allowance"])
         )

@@ -29,15 +29,18 @@ from nfr.sports import settlement_policy
 #                        profit fair - ask - fee is above zero, with the fee computed at the
 #                        real simulated quantity; best line per event; 50 open. No live
 #                        position existed under v1, so no historical result changes.
+# ssd-paper-ev    2.1.0  (2026-11-14) the fair probability in that rule is the least
+#                        favourable of proportional, power and Shin de-vig. 2.0.0 trades
+#                        (almost all longshots) keep their version and settle unchanged.
 PAPER_STRATEGY_ID = "ssd-paper-ev"
-PAPER_STRATEGY_VERSION = "2.0.0"
+PAPER_STRATEGY_VERSION = "2.1.0"
 PAPER_STAKE = Decimal("10.00")
 PAPER_MAX_OPEN = 50
 PAPER_MAX_OPEN_PER_EVENT = 1
 PAPER_MAX_SOURCE_AGE_SECONDS = Decimal(120)
 # Strictly positive expected profit per contract after fees; no allowance stack.
 PAPER_MIN_NET_EDGE = Decimal(0)
-REQUIRED_SCORING_VERSION = "v2-strict-ev"
+REQUIRED_SCORING_VERSION = "v3-robust-devig"
 PAPER_EXECUTION_ASSUMPTION = "assumed_taker_fill_at_observed_ask"
 PAPER_UNRESOLVED_AFTER = timedelta(hours=48)
 
@@ -79,9 +82,9 @@ def paper_key(row: Mapping[str, Any]) -> str:
 
 
 def expected_profit_per_contract(row: Mapping[str, Any]) -> Decimal | None:
-    """Strict expected profit of one $1-payout contract: fair - ask - fee at real quantity."""
+    """Strict expected profit of one $1-payout contract: robust fair - ask - fee."""
 
-    fair = _decimal(row.get("fair_probability"))
+    fair = _decimal(row.get("robust_fair_probability"))
     ask = _decimal(row.get("ask"))
     fee = _decimal(row.get("fee_per_contract"))
     if fair is None or ask is None or fee is None:
@@ -144,8 +147,8 @@ def assess_row(
 
     if row.get("scoring_version") != REQUIRED_SCORING_VERSION:
         return rejection(
-            f"row was scored under {row.get('scoring_version') or 'v1'}; the fee must be "
-            f"evaluated at the simulated quantity ({REQUIRED_SCORING_VERSION})"
+            f"row was scored under {row.get('scoring_version') or 'v1'}; the strategy needs "
+            f"{REQUIRED_SCORING_VERSION} (real-size fee, robust de-vig)"
         )
     if str(row.get("data_environment") or "live") != "live":
         return rejection("synthetic observations cannot enter the live paper record")
@@ -193,7 +196,10 @@ def assess_row(
     if fee is None or fee < 0:
         return rejection("fee evidence is unavailable or invalid")
     if net_edge is None or net_edge <= PAPER_MIN_NET_EDGE:
-        return rejection(f"expected profit {net_edge} per contract after the fee is not above zero")
+        return rejection(
+            f"expected profit {net_edge} per contract after the fee is not above zero "
+            "under the least favourable de-vig"
+        )
     return PaperDecision(
         qualified=True,
         reason=(

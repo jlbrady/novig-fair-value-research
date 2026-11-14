@@ -40,13 +40,14 @@ def multi_sport_row(index, league="NBA", **overrides):
         "raw_edge": "0.0600",
         "net_edge": "0.0400",
         "required_threshold": "0",
-        "scoring_version": "v2-strict-ev",
+        "scoring_version": "v3-robust-devig",
         "settlement_supported": True,
         "event_rules": PROFILES[league][3],
         "league": league,
         "sport": PROFILES[league][2],
     }
     values.update(overrides)
+    values.setdefault("robust_fair_probability", values.get("fair_probability", "0.5600"))
     return scan_row(index, **values)
 
 

@@ -41,11 +41,12 @@ def qualifying_row(**overrides):
         "raw_edge": "0.0600",
         "net_edge": "0.0400",
         "required_threshold": "0",
-        "scoring_version": "v2-strict-ev",
+        "scoring_version": "v3-robust-devig",
         "settlement_supported": True,
         "decision": "DIAGNOSTIC_ONLY",
     }
     values.update(overrides)
+    values.setdefault("robust_fair_probability", values.get("fair_probability", "0.5600"))
     return scan_row(**values)
 
 

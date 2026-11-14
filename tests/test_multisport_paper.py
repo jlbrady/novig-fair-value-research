@@ -45,10 +45,11 @@ def paper_row(league, ticker, sport, **overrides):
         source_age_seconds="5",
         net_edge="0.0400",
         required_threshold="0",
-        scoring_version="v2-strict-ev",
+        scoring_version="v3-robust-devig",
         settlement_supported=True,
     )
     row.update(overrides)
+    row.setdefault("robust_fair_probability", row["fair_probability"])
     return row
 
 
