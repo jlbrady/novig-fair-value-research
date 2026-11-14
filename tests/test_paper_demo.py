@@ -312,3 +312,22 @@ def test_existing_store_gains_trade_provenance_columns_on_restart(tmp_path, monk
 
     columns = {column["name"] for column in inspect(create_engine(url)).get_columns("demo_trades")}
     assert {"entry_line_source", "entry_observation_id"} <= columns
+
+
+@pytest.mark.asyncio
+async def test_settlement_reads_rotate_so_no_open_position_starves(paper_store, tmp_path):
+    # Three started positions, two reads per cycle, every game still in progress. Before the
+    # fix the first two tickers were re-read forever and the third was never polled.
+    process_scan_rows([qualifying_row(index=i) for i in range(3)], now=NOW)
+    client = FinalizedClient(result="", status="active")
+    cursor = tmp_path / "settlement-cursor.json"
+    later = datetime(2026, 10, 10, tzinfo=UTC)
+
+    first = await settle_open_paper_trades(client, now=later, max_markets=2, cursor_path=cursor)
+    polled_first = list(client.calls)
+    await settle_open_paper_trades(client, now=later, max_markets=2, cursor_path=cursor)
+
+    assert first["pending"] == 2
+    assert len(set(client.calls)) == 3
+    # Earliest start is read first.
+    assert polled_first[0].startswith("KXMLBGAME-26OCT01")
