@@ -331,3 +331,52 @@ async def test_settlement_reads_rotate_so_no_open_position_starves(paper_store, 
     assert len(set(client.calls)) == 3
     # Earliest start is read first.
     assert polled_first[0].startswith("KXMLBGAME-26OCT01")
+
+
+class ScalarClient(FinalizedClient):
+    def __init__(self, value):
+        super().__init__(result="scalar", status="finalized")
+        self.value = value
+
+    async def market(self, ticker):
+        payload = await super().market(ticker)
+        payload["market"]["settlement_value"] = self.value
+        return payload
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "side, expected_price",
+    [("HOME", Decimal("0.82")), ("AWAY", Decimal("0.18"))],
+)
+async def test_scalar_settlement_pays_the_recorded_fraction(paper_store, side, expected_price):
+    # Real Kalshi history: a WTA retirement settled KXWTAMATCH-26JUL14PUTJEA-PUT at 0.82.
+    process_scan_rows([qualifying_row(side=side)], now=NOW)
+
+    result = await settle_open_paper_trades(
+        ScalarClient("0.8200"), now=datetime(2026, 10, 2, 3, tzinfo=UTC)
+    )
+
+    assert result["settled"] == 1
+    with db.session_scope() as session:
+        trade = session.scalars(select(DemoTradeRow)).one()
+        assert trade.status == "closed"
+        assert trade.settlement_status == "resolved"
+        assert trade.settlement_price == expected_price
+        # 20 contracts x price - $10 stake - 20 x $0.02 fee
+        assert trade.net_pnl == Decimal(20) * expected_price - Decimal("10.4")
+        assert "scalar" in trade.settlement_note
+
+
+@pytest.mark.asyncio
+async def test_out_of_range_scalar_value_is_never_guessed(paper_store):
+    process_scan_rows([qualifying_row()], now=NOW)
+
+    result = await settle_open_paper_trades(
+        ScalarClient("82"), now=datetime(2026, 10, 2, 3, tzinfo=UTC)
+    )
+
+    assert result["settled"] == 0
+    with db.session_scope() as session:
+        trade = session.scalars(select(DemoTradeRow)).one()
+        assert trade.status == "open" and trade.net_pnl is None

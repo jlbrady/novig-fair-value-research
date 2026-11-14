@@ -431,7 +431,8 @@ async def settle_open_paper_trades(
         venue_result = str(response.get("result") or "").lower()
         venue_status = str(response.get("status") or "").lower()
         settlement_at = _aware(response.get("settlement_ts"))
-        if venue_status == "finalized" and venue_result in {"yes", "no"} and settlement_at:
+        yes_payout = _yes_payout(response, venue_result)
+        if venue_status == "finalized" and yes_payout is not None and settlement_at:
             for item in [entry for entry in pending if entry["ticker"] == ticker]:
                 yes_side = str(item["yes_side"] or "").upper()
                 selection = str(item["selection"]).upper()
@@ -445,16 +446,21 @@ async def settle_open_paper_trades(
                     )
                     unresolved += 1
                     continue
-                selected_result = "yes" if selection == yes_side else "no"
-                won = selected_result == venue_result
+                payout = yes_payout if selection == yes_side else Decimal(1) - yes_payout
+                # A scalar settlement (e.g. a tennis retirement) pays a fraction of $1; it is
+                # an authoritative venue payout, recorded as "closed" at that price.
+                outcome = "won" if payout == 1 else "lost" if payout == 0 else "closed"
                 trading.settle_demo_trade(
                     item["trade_id"],
-                    result="won" if won else "lost",
-                    settlement_price=Decimal(1) if won else Decimal(0),
+                    result=outcome,
+                    settlement_price=payout,
                     closed_at=settlement_at,
                     settlement_source="kalshi_market_result",
                     settlement_observed_at=now,
-                    settlement_note=f"Kalshi finalized result={venue_result}",
+                    settlement_note=(
+                        f"Kalshi finalized result={venue_result}"
+                        + (f" yes_payout={yes_payout}" if venue_result == "scalar" else "")
+                    ),
                 )
                 with db.session_scope(database_url) as scoped:
                     trade = scoped.get(DemoTradeRow, item["trade_id"])
@@ -474,7 +480,7 @@ async def settle_open_paper_trades(
                     {
                         "ticker": ticker,
                         "trade_id": item["trade_id"],
-                        "status": "won" if won else "lost",
+                        "status": outcome,
                     }
                 )
             continue
@@ -501,6 +507,26 @@ async def settle_open_paper_trades(
         "errors": errors,
         "details": details,
     }
+
+
+def _yes_payout(market: Mapping[str, Any], result: str) -> Decimal | None:
+    """Dollar payout of one YES contract from a finalized venue record, or ``None``.
+
+    ``yes``/``no`` pay 1/0. ``scalar`` pays the recorded settlement value, which must be a
+    dollar price in [0, 1]; anything else is left unresolved rather than guessed.
+    """
+
+    if result == "yes":
+        return Decimal(1)
+    if result == "no":
+        return Decimal(0)
+    if result != "scalar":
+        return None
+    for key in ("settlement_value_dollars", "settlement_value"):
+        value = _decimal(market.get(key))
+        if value is not None:
+            return value if 0 <= value <= 1 else None
+    return None
 
 
 def _read_cursor(path) -> int:

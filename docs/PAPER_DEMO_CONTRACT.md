@@ -98,8 +98,13 @@ are populated only when `settlement_status = "resolved"`.
 
 The only automated settlement source in this phase is the public Kalshi market record:
 
-1. poll `/markets/{venue_ticker}` after the scheduled event start;
-2. require `status = "finalized"`, a `result` of `yes` or `no`, and `settlement_ts`;
+1. poll `/markets/{venue_ticker}` after the scheduled event start, earliest start first and
+   rotated by a durable cursor (`data/derived/paper_settlement_cursor.json`), so every open
+   position is read within `ceil(open / 10)` cycles;
+2. require `status = "finalized"`, `settlement_ts`, and a `result` of `yes` (YES pays $1), `no`
+   (YES pays $0) or `scalar` (YES pays `settlement_value`, which must lie in [0, 1]; for example
+   a tennis retirement, about 1.1% of historical tennis events). The NO side receives $1 minus
+   the YES payout;
 3. derive the selected contract value from the stored `yes_side`, the selected canonical side
    and the venue result;
 4. record `settlement_source = "kalshi_market_result"` and the settlement timestamp;
@@ -108,8 +113,8 @@ The only automated settlement source in this phase is the public Kalshi market r
 If the market is still active or closed, the trade remains `open` with
 `settlement_status = "pending"`. If a closed event has no authoritative result for more than 48
 hours, it remains `open` but is marked `settlement_status = "unresolved"` with a reason. A
-partial or exceptional settlement is unresolved unless its authoritative result semantics are
-implemented and tested.
+scalar payout is recorded as `status = "closed"` at that price. Any other result, or a scalar
+value outside [0, 1], is left unresolved and never guessed.
 
 ## Frontend presentation
 
