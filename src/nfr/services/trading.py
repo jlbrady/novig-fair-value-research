@@ -22,7 +22,17 @@ from nfr.persistence.repositories import (
 SETTLEMENT_RESULTS = frozenset({"won", "lost", "push", "void", "closed"})
 
 
-def _settle(row, *, result: str, settlement_price: Decimal | None, closed_at: datetime | None):
+def _settle(
+    row,
+    *,
+    result: str,
+    settlement_price: Decimal | None,
+    closed_at: datetime | None,
+    settlement_status: str = "resolved",
+    settlement_source: str | None = None,
+    settlement_observed_at: datetime | None = None,
+    settlement_note: str | None = None,
+):
     if result not in SETTLEMENT_RESULTS:
         raise ValueError(f"unknown settlement result {result!r}")
     closed_at = closed_at or datetime.now(UTC)
@@ -50,16 +60,27 @@ def _settle(row, *, result: str, settlement_price: Decimal | None, closed_at: da
         net_pnl=net_pnl,
         return_fraction=net_pnl / stake if stake else Decimal(0),
         closed_at=closed_at,
+        settlement_status=settlement_status,
+        settlement_source=settlement_source,
+        settlement_observed_at=settlement_observed_at or closed_at,
+        settlement_note=settlement_note,
     )
 
 
 def open_demo_trade(
     opportunity_id: str,
     *,
+    observation_id: str | None = None,
     stake: Decimal,
     strategy_id: str,
     strategy_version: str = "unversioned",
     opened_at: datetime | None = None,
+    paper_key: str | None = None,
+    entry_source: str | None = None,
+    execution_assumption: str | None = None,
+    entry_observed_at: datetime | None = None,
+    entry_quote_age_seconds: Decimal | None = None,
+    entry_available_liquidity: Decimal | None = None,
     session=None,
 ) -> object:
     """Open a simulated position at the opportunity's latest observed price."""
@@ -74,9 +95,15 @@ def open_demo_trade(
         opportunity = OpportunityRepository(scoped).get(opportunity_id)
         if opportunity is None:
             raise KeyError(opportunity_id)
-        observation = ObservationRepository(scoped).latest(opportunity_id)
+        observation = (
+            ObservationRepository(scoped).get(observation_id)
+            if observation_id
+            else ObservationRepository(scoped).latest(opportunity_id)
+        )
         if observation is None or observation.market_price is None:
             raise ValueError("opportunity has no priced observation to trade against")
+        if observation.opportunity_id != opportunity.opportunity_id:
+            raise ValueError("the supplied observation does not belong to the opportunity")
         entry_price = Decimal(observation.market_price)
         if not (0 < entry_price < 1):
             raise ValueError("entry price must be a contract price in (0, 1)")
@@ -90,6 +117,7 @@ def open_demo_trade(
                 strategy_version=strategy_version,
                 status="open",
                 opened_at=opened_at,
+                paper_key=paper_key,
                 stake=stake,
                 quantity=stake / entry_price,
                 entry_price=entry_price,
@@ -97,6 +125,23 @@ def open_demo_trade(
                 entry_probability_edge=observation.probability_edge,
                 entry_expected_return=observation.expected_return,
                 entry_fee_per_contract=observation.fee_per_contract,
+                entry_source=entry_source or observation.source,
+                entry_observed_at=entry_observed_at or observation.observed_at,
+                entry_quote_age_seconds=(
+                    entry_quote_age_seconds
+                    if entry_quote_age_seconds is not None
+                    else observation.quote_age_seconds
+                ),
+                entry_available_liquidity=(
+                    entry_available_liquidity
+                    if entry_available_liquidity is not None
+                    else observation.available_liquidity
+                ),
+                entry_fees_total=(
+                    Decimal(observation.fee_per_contract or 0) * (stake / entry_price)
+                ),
+                execution_assumption=execution_assumption,
+                settlement_status="pending",
                 data_environment=opportunity.data_environment,
             )
         )
@@ -114,6 +159,9 @@ def settle_demo_trade(
     result: str,
     settlement_price: Decimal | None = None,
     closed_at: datetime | None = None,
+    settlement_source: str | None = None,
+    settlement_observed_at: datetime | None = None,
+    settlement_note: str | None = None,
     session=None,
 ) -> object:
     """Settle a simulated position: ``won``/``lost``/``push``/``void``/``closed``."""
@@ -127,8 +175,47 @@ def settle_demo_trade(
             raise ValueError(f"trade is already {row.status}")
         return trades.apply_settlement(
             demo_trade_id,
-            _settle(row, result=result, settlement_price=settlement_price, closed_at=closed_at),
+            _settle(
+                row,
+                result=result,
+                settlement_price=settlement_price,
+                closed_at=closed_at,
+                settlement_source=settlement_source,
+                settlement_observed_at=settlement_observed_at,
+                settlement_note=settlement_note,
+            ),
         )
+
+    if session is not None:
+        return run(session)
+    with db.session_scope() as scoped:
+        return run(scoped)
+
+
+def mark_demo_trade_unresolved(
+    demo_trade_id: str,
+    *,
+    note: str,
+    observed_at: datetime | None = None,
+    session=None,
+) -> object:
+    """Mark a still-open paper trade unresolved without fabricating an outcome."""
+
+    observed_at = observed_at or datetime.now(UTC)
+    if observed_at.tzinfo is None:
+        raise ValueError("naive datetime refused")
+
+    def run(scoped):
+        row = TradeRepository(scoped).get(demo_trade_id)
+        if row is None:
+            raise KeyError(demo_trade_id)
+        if row.status != "open":
+            raise ValueError(f"trade is already {row.status}")
+        row.settlement_status = "unresolved"
+        row.settlement_observed_at = observed_at
+        row.settlement_note = note
+        scoped.flush()
+        return row
 
     if session is not None:
         return run(session)

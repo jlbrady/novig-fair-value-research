@@ -24,7 +24,7 @@ PROFILES = {
         "INCLUDING_EXTRA_INNINGS",
         "MLB",
         None,
-        ("h2h", "totals"),
+        ("h2h", "spreads", "totals"),
         "KXMLBGAME",
     ),
     "EPL": (
@@ -56,7 +56,7 @@ PROFILES = {
         "INCLUDING_OVERTIME",
         "NBA",
         None,
-        ("h2h",),
+        ("h2h", "spreads", "totals"),
         "KXNBAGAME",
     ),
     "NHL": (
@@ -66,7 +66,7 @@ PROFILES = {
         "INCLUDING_OVERTIME_SHOOTOUT",
         "NHL",
         None,
-        ("h2h",),
+        ("h2h", "spreads", "totals"),
         "KXNHLGAME",
     ),
     "NCAAF": (
@@ -76,10 +76,63 @@ PROFILES = {
         "INCLUDING_OVERTIME",
         "NCAA",
         None,
-        ("h2h",),
+        ("h2h", "spreads", "totals"),
         "KXNCAAFGAME",
     ),
+    "NCAAB": (
+        "ncaab",
+        "basketball_ncaab",
+        "basketball",
+        "INCLUDING_OVERTIME",
+        "NCAAB",
+        None,
+        ("h2h", "spreads", "totals"),
+        "KXNCAAMBGAME",
+    ),
 }
+
+# Hockey and basketball lead the demo rotation. The remaining configured routes follow so one
+# league cannot consume the whole allowance merely by appearing first.
+PAPER_LEAGUE_PRIORITY = ("NHL", "NBA", "NCAAB", "NFL", "MLB", "NCAAF", "EPL", "UCL", "ATP", "WTA")
+
+# Paper entries require a full-game binary Kalshi contract whose normal result can be read from the
+# public market record. Exceptional/void/scalar outcomes are never guessed: they remain unresolved.
+SETTLEMENT_POLICIES = {
+    league: {
+        "market_types": ("MONEY", "SPREAD", "TOTAL"),
+        "rules": PROFILES[league][3],
+        "period": "FULL_GAME",
+        "normal_result": "yes_or_no",
+        "exceptional_result": "unresolved",
+        "push": "not_applicable_to_half_point_binary",
+        "void": "unresolved_without_authoritative_venue_disposition",
+        "paper_supported": True,
+    }
+    for league in PAPER_LEAGUE_PRIORITY
+    if league not in {"EPL", "UCL"}
+}
+SETTLEMENT_POLICIES["EPL"] = {
+    "market_types": ("TOTAL",),
+    "rules": "REGULATION_ONLY",
+    "period": "FULL_GAME",
+    "normal_result": "yes_or_no",
+    "exceptional_result": "unresolved",
+    "push": "not_applicable_to_half_point_binary",
+    "void": "unresolved_without_authoritative_venue_disposition",
+    "paper_supported": True,
+}
+SETTLEMENT_POLICIES["UCL"] = {
+    "market_types": ("TOTAL",),
+    "rules": "REGULATION_ONLY",
+    "period": "FULL_GAME",
+    "normal_result": "yes_or_no",
+    "exceptional_result": "unresolved",
+    "push": "not_applicable_to_half_point_binary",
+    "void": "unresolved_without_authoritative_venue_disposition",
+    "paper_supported": True,
+}
+for tennis_league in ("ATP", "WTA"):
+    SETTLEMENT_POLICIES[tennis_league]["market_types"] = ("MONEY",)
 
 ALIASES = {
     "MLB": {
@@ -110,6 +163,72 @@ ALIASES = {
         "New England Patriots": "New England",
         "Pittsburgh Steelers": "Pittsburgh",
     },
+    "NBA": {
+        "Atlanta Hawks": "Atlanta",
+        "Boston Celtics": "Boston",
+        "Brooklyn Nets": "Brooklyn",
+        "Charlotte Hornets": "Charlotte",
+        "Chicago Bulls": "Chicago",
+        "Cleveland Cavaliers": "Cleveland",
+        "Dallas Mavericks": "Dallas",
+        "Denver Nuggets": "Denver",
+        "Detroit Pistons": "Detroit",
+        "Golden State Warriors": "Golden State",
+        "Houston Rockets": "Houston",
+        "Indiana Pacers": "Indiana",
+        "Los Angeles Clippers": "Los Angeles C",
+        "Los Angeles Lakers": "Los Angeles L",
+        "Memphis Grizzlies": "Memphis",
+        "Miami Heat": "Miami",
+        "Milwaukee Bucks": "Milwaukee",
+        "Minnesota Timberwolves": "Minnesota",
+        "New Orleans Pelicans": "New Orleans",
+        "New York Knicks": "New York",
+        "Oklahoma City Thunder": "Oklahoma City",
+        "Orlando Magic": "Orlando",
+        "Philadelphia 76ers": "Philadelphia",
+        "Phoenix Suns": "Phoenix",
+        "Portland Trail Blazers": "Portland",
+        "Sacramento Kings": "Sacramento",
+        "San Antonio Spurs": "San Antonio",
+        "Toronto Raptors": "Toronto",
+        "Utah Jazz": "Utah",
+        "Washington Wizards": "Washington",
+    },
+    "NHL": {
+        "Anaheim Ducks": "Anaheim",
+        "Boston Bruins": "Boston",
+        "Buffalo Sabres": "Buffalo",
+        "Calgary Flames": "Calgary",
+        "Carolina Hurricanes": "Carolina",
+        "Chicago Blackhawks": "Chicago",
+        "Colorado Avalanche": "Colorado",
+        "Columbus Blue Jackets": "Columbus",
+        "Dallas Stars": "Dallas",
+        "Detroit Red Wings": "Detroit",
+        "Edmonton Oilers": "Edmonton",
+        "Florida Panthers": "Florida",
+        "Los Angeles Kings": "Los Angeles",
+        "Minnesota Wild": "Minnesota",
+        "Montreal Canadiens": "Montreal",
+        "Nashville Predators": "Nashville",
+        "New Jersey Devils": "New Jersey",
+        "New York Islanders": "New York I",
+        "New York Rangers": "New York R",
+        "Ottawa Senators": "Ottawa",
+        "Philadelphia Flyers": "Philadelphia",
+        "Pittsburgh Penguins": "Pittsburgh",
+        "San Jose Sharks": "San Jose",
+        "Seattle Kraken": "Seattle",
+        "St. Louis Blues": "St. Louis",
+        "Tampa Bay Lightning": "Tampa Bay",
+        "Toronto Maple Leafs": "Toronto",
+        "Utah Mammoth": "Utah",
+        "Vancouver Canucks": "Vancouver",
+        "Vegas Golden Knights": "Vegas",
+        "Washington Capitals": "Washington",
+        "Winnipeg Jets": "Winnipeg",
+    },
     "EPL": {
         "Tottenham Hotspur": "Tottenham",
         "Wolverhampton Wanderers": "Wolverhampton",
@@ -133,6 +252,18 @@ def profile(league):
         rules_confirmed=True,
         event_refresh_policy=True,
     )
+
+
+def settlement_policy(league, market_type):
+    """Explicit lifecycle support for a paper entry, or why it must remain out of scope."""
+
+    policy = SETTLEMENT_POLICIES.get(str(league).upper())
+    normalized = str(market_type).upper()
+    if policy is None:
+        return None, "league has no reviewed paper settlement policy"
+    if normalized not in policy["market_types"]:
+        return None, f"{normalized} lifecycle is unsupported for {league}"
+    return policy, None
 
 
 # Venue ``occurrence_datetime`` is the expected end of the event, not its start: for the
@@ -160,12 +291,34 @@ def start_matches(scheduled_start, market, window_seconds=START_WINDOW_SECONDS):
     return offset is not None and offset <= window_seconds
 
 
+def _team_variants(team, league):
+    """Exact naming variants observed for provider venues, never a fuzzy comparison."""
+
+    aliases = ALIASES.get(league, {})
+    variants = {team, aliases.get(team, team)}
+    words = team.split()
+    variants.update(" ".join(words[:index]) for index in range(1, len(words) + 1))
+    return variants
+
+
+def _event_rule_matches(text, home, away, league):
+    homes = _team_variants(home, league)
+    aways = _team_variants(away, league)
+    return any(
+        f"{first} vs {second}" in text for first, second in ((h, a) for h in homes for a in aways)
+    ) or any(
+        f"{first} vs {second}" in text for first, second in ((a, h) for h in homes for a in aways)
+    )
+
+
 def proposals(quotes, markets):
-    """Only exact aliases/participant sets, main lines and a temporally consistent event.
+    """Only exact aliases/rule subjects, main lines and a temporally consistent event.
 
     No fuzzy matching and no approval. A candidate whose venue occurrence time is missing or
     further than ``START_WINDOW_SECONDS`` from the provider's scheduled start is dropped: a
-    missed opportunity is preferable to a false semantic match.
+    missed opportunity is preferable to a false semantic match. When the venue abbreviates
+    ``yes_sub_title`` (for example NBA city names), the subject of its generated "If X wins..."
+    rule must uniquely prefix one of the provider's full participant names.
     """
     groups = defaultdict(list)
     for m in markets:
@@ -185,12 +338,53 @@ def proposals(quotes, markets):
             if not candidates:
                 continue
             if market.market_type == "MONEY":
-                if {m.get("yes_sub_title") for m in candidates} != {home, away}:
+                # Venue rules name the full participant even when yes_sub_title is an
+                # abbreviated city/team label. Prefer that exact rule reference before the
+                # finite alias table so NBA, NHL and NCAAB do not require speculative aliases.
+                def rule_subject(candidate):
+                    text = (candidate.get("rules_primary") or "").strip()
+                    if text.startswith("If ") and " wins " in text:
+                        return text[3:].split(" wins ", 1)[0].strip().casefold()
+                    return None
+
+                home_rules = [
+                    m
+                    for m in candidates
+                    if (
+                        (
+                            home in (m.get("rules_primary") or "")
+                            and away not in (m.get("rules_primary") or "")
+                        )
+                        or (
+                            rule_subject(m)
+                            and home.casefold().startswith(rule_subject(m))
+                            and not away.casefold().startswith(rule_subject(m))
+                        )
+                    )
+                ]
+                away_rules = [
+                    m
+                    for m in candidates
+                    if (
+                        (
+                            away in (m.get("rules_primary") or "")
+                            and home not in (m.get("rules_primary") or "")
+                        )
+                        or (
+                            rule_subject(m)
+                            and away.casefold().startswith(rule_subject(m))
+                            and not home.casefold().startswith(rule_subject(m))
+                        )
+                    )
+                ]
+                if len(home_rules) == 1 and len(away_rules) == 1:
+                    chosen = home_rules[0]
+                elif {m.get("yes_sub_title") for m in candidates} == {home, away}:
+                    chosen = next(m for m in candidates if m["yes_sub_title"] == home)
+                else:
                     continue
-                chosen = next(m for m in candidates if m["yes_sub_title"] == home)
                 side = "HOME"
             else:
-                pair = (f"{home} vs {away}", f"{away} vs {home}")
                 line = abs(market.strike) if market.market_type == "SPREAD" else market.strike
                 matches = [
                     m
@@ -198,14 +392,24 @@ def proposals(quotes, markets):
                     if m.get("floor_strike") is not None
                     and Decimal(str(m["floor_strike"])) == line
                     and m.get("strike_type") == "greater"
-                    and any(p in m.get("rules_primary", "") for p in pair)
+                    and _event_rule_matches(
+                        m.get("rules_primary", ""),
+                        event.home_team,
+                        event.away_team,
+                        event.league,
+                    )
                 ]
                 if market.market_type == "SPREAD":
                     favored = home if market.strike < 0 else away
                     matches = [
                         m
                         for m in matches
-                        if m.get("yes_sub_title") == f"{favored} wins by over {line} points"
+                        # Venue titles use sport-specific units ("points", "goals", ...). The
+                        # participant and exact half-point line are the semantic anchors.
+                        if any(
+                            m.get("yes_sub_title", "").startswith(f"{variant} wins by over {line}")
+                            for variant in _team_variants(favored, event.league)
+                        )
                     ]
                     side = "HOME" if market.strike < 0 else "AWAY"
                 else:

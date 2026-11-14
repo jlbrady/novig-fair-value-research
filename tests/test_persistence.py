@@ -86,11 +86,11 @@ def test_schema_records_its_version_and_enforces_foreign_keys(session):
             "select name from sqlite_master where type='table'"
         )
     }
-    version = session.execute(text("select version from schema_migrations")).scalar()
+    version = session.execute(text("select max(version) from schema_migrations")).scalar()
     pragma = session.connection().exec_driver_sql("PRAGMA foreign_keys").scalar()
 
     assert {"events", "markets", "opportunities", "observations", "demo_trades"} <= tables
-    assert version == "2026-09-18-v1"
+    assert version == "2026-11-13-paper-v1.1"
     assert pragma == 1
     assert set(Base.metadata.tables) >= {"events", "markets", "opportunities", "observations"}
 

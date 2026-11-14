@@ -273,7 +273,7 @@ def normalize(
                         )
                     quotes.extend(pair)
         except (ValueError, KeyError, TypeError, InvalidOperation) as exc:
-            failures.append({"event_id": event.get("id"), "reason": type(exc).__name__})
+            failures.append({"event_id": event.get("id"), "reason": str(exc) or type(exc).__name__})
     return quotes, failures
 
 

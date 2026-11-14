@@ -12,23 +12,36 @@ from pydantic import ValidationError
 
 from nfr.providers import normalize
 
+SUPPORTED_REALTIME_SPORTS = frozenset(
+    {"nfl", "mlb", "nba", "ncaab", "nhl", "ncaaf", "soccer", "tennis"}
+)
+RATE_LIMIT_HEADERS = frozenset(
+    {
+        "retry-after",
+        "x-ratelimit-remaining",
+        "x-ratelimit-limit",
+        "x-ratelimit-remaining-minute",
+        "x-ratelimit-remaining-month",
+        "x-ratelimit-limit-minute",
+        "x-ratelimit-limit-month",
+    }
+)
+
 
 class OwlsInsight:
     def __init__(self, api_key, config, store, transport=None):
         self.api_key, self.config, self.store, self.transport = api_key, config, store, transport
+        self.last_provider_events = 0
+        self.last_failures: list[dict] = []
+        self.last_rate_limit: dict[str, str] = {}
 
     async def record_once(self):
+        self.last_rate_limit = {}
         if not self.api_key:
             raise ValueError("OWLS_INSIGHT_API_KEY required")
-        if self.config.owls_sport not in {
-            "nfl",
-            "mlb",
-            "nba",
-            "nhl",
-            "ncaaf",
-            "soccer",
-            "tennis",
-        } or self.config.bookmakers != ("pinnacle",):
+        if self.config.owls_sport not in SUPPORTED_REALTIME_SPORTS or self.config.bookmakers != (
+            "pinnacle",
+        ):
             raise ValueError("supported sport and Pinnacle source required")
         start = monotonic_ns()
         capture = {}
@@ -46,10 +59,11 @@ class OwlsInsight:
                 "request_duration_ns": receipt_ns - start,
                 "route": f"/api/v1/{self.config.owls_sport}/realtime",
                 "headers": {
-                    k: v
-                    for k, v in response.headers.items()
-                    if k.lower() in {"retry-after", "x-ratelimit-remaining", "x-ratelimit-limit"}
+                    k: v for k, v in response.headers.items() if k.lower() in RATE_LIMIT_HEADERS
                 },
+            }
+            self.last_rate_limit = {
+                k.lower(): v for k, v in response.headers.items() if k.lower() in RATE_LIMIT_HEADERS
             }
             raw_id = self.store.raw("owls_insight", response.text, received, metadata)
             capture.update(
@@ -91,6 +105,8 @@ class OwlsInsight:
                     "Owls request/schema failure; raw response retained if received"
                 ) from None
         payload = json.loads(capture["text"])
+        self.last_provider_events = len(payload.get("data") or [])
+        self.last_failures = []
         meta = payload.get("meta") or {}
         fresh = meta.get("freshness") or {}
         age = fresh.get("ageSeconds")
@@ -124,6 +140,7 @@ class OwlsInsight:
             metadata=meta,
             received_monotonic_ns=capture["receipt_ns"],
         )
+        self.last_failures = list(failures)
         for q in quotes:
             self.store.append("normalized/quotes", q)
         for f in failures:

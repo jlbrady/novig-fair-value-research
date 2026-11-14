@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, PlainSerializer
+from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
 
 
 def _iso_z(value: datetime) -> str:
@@ -99,6 +99,20 @@ class ObservationDTO(DTO):
     data_environment: Environment
 
 
+class ObservationListItem(ObservationDTO):
+    """A census/rejection row enriched with the event and market it belongs to."""
+
+    event: EventSummary
+    market: MarketSummary
+
+
+class ObservationListPage(DTO):
+    items: list[ObservationListItem]
+    total: int
+    limit: int
+    offset: int
+
+
 class OpportunityDTO(DTO):
     opportunity_id: str
     status: OpportunityStatus
@@ -142,11 +156,21 @@ class TradeDTO(DTO):
     entry_probability_edge: OptionalNumber = None
     entry_expected_return: OptionalNumber = None
     entry_fee_per_contract: OptionalNumber = None
+    entry_source: str | None = None
+    entry_observed_at: Timestamp | None = None
+    entry_quote_age_seconds: OptionalNumber = None
+    entry_available_liquidity: OptionalNumber = None
+    entry_fees_total: OptionalNumber = None
+    execution_assumption: str | None = None
     settlement_price: OptionalNumber = None
     payout: OptionalNumber = None
     gross_pnl: OptionalNumber = None
     net_pnl: OptionalNumber = None
     return_fraction: OptionalNumber = None
+    settlement_status: Literal["pending", "resolved", "unresolved"] = "pending"
+    settlement_source: str | None = None
+    settlement_observed_at: Timestamp | None = None
+    settlement_note: str | None = None
     is_simulated: bool
     data_environment: Environment
     # One event shape for the whole contract: trades embed the same EventSummary as
@@ -176,6 +200,21 @@ class TradePage(DTO):
     offset: int
 
 
+class LeaguePerformanceDTO(DTO):
+    sport: str
+    league: str
+    total_trades: int
+    open_trades: int
+    closed_trades: int
+    wins: int
+    losses: int
+    pushes: int
+    voids: int
+    total_staked: Number
+    realized_net_pnl: Number
+    realized_return_fraction: Number
+
+
 class PerformanceSummaryDTO(DTO):
     environment: str
     strategy_id: str | None = None
@@ -198,6 +237,7 @@ class PerformanceSummaryDTO(DTO):
     # R-6: the window the aggregates cover.
     since: str | None = None
     until: str | None = None
+    breakdown_by_league: list[LeaguePerformanceDTO] = Field(default_factory=list)
 
 
 class PerformancePointDTO(DTO):

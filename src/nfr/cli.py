@@ -1,5 +1,7 @@
 import argparse
 import asyncio
+import json
+import shlex
 from pathlib import Path
 
 import httpx
@@ -8,8 +10,11 @@ from nfr.config import Settings, load_config
 from nfr.kalshi import KalshiClient
 from nfr.monitoring import configure_logging
 from nfr.owls import OwlsInsight
+from nfr.prospective import ProspectiveLedger, summarise
 from nfr.providers import OddsAPI
 from nfr.replay import replay
+from nfr.research_memory import Experiment, ResearchMemory
+from nfr.runner import Runner, load_limits
 from nfr.sports import PROFILES, profile
 from nfr.storage import Store, dumps
 
@@ -29,8 +34,103 @@ def main():
     )
     k = sub.add_parser("record-kalshi-once")
     k.add_argument("--series-ticker", required=True)
+    rs = sub.add_parser(
+        "runner-start",
+        help="run bounded research cycles on an interval (restartable, budgeted)",
+    )
+    rs.add_argument("--cycles", type=int, default=None, help="stop after N cycles")
+    rs.add_argument("--interval", type=int, default=60, help="seconds between cycles")
+    rs.add_argument("--window-seconds", type=int, default=6 * 3600, help="budget window")
+    rs.add_argument(
+        "--worker",
+        default=None,
+        help=(
+            "bounded worker command for one cycle, e.g. "
+            "'.venv/bin/python research/board_census.py --owls-limit 6 --rest-limit 40 --paper'"
+        ),
+    )
+    rs.add_argument("--cycle-timeout", type=float, default=3600.0)
+    rs.add_argument(
+        "--supervise",
+        action="store_true",
+        help="wait for the next persistent budget window instead of exiting when exhausted",
+    )
+    rs.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="mechanics only: separate ledger, no provider calls, no spend",
+    )
+    sub.add_parser(
+        "prospective-status", help="summarise the prospective paper ledger and realized P/L"
+    )
+    sub.add_parser("memory-status", help="what has been tested, what failed, what is next")
+    mr = sub.add_parser("memory-record", help="record experiment results from a JSON file")
+    mr.add_argument("--file", type=Path, required=True)
+    for name, purpose in (
+        ("runner-status", "print runner state, heartbeat and budget"),
+        ("runner-stop", "request a clean stop after the current cycle"),
+    ):
+        control = sub.add_parser(name, help=purpose)
+        control.add_argument(
+            "--dry-run", action="store_true", help="control the mechanics-only ledger"
+        )
     args = parser.parse_args()
     configure_logging()
+    if args.command == "prospective-status":
+        settings = Settings()
+        print(dumps(summarise(ProspectiveLedger(settings.data_dir / "prospective"))))
+        return
+    if args.command == "memory-status":
+        print(dumps(ResearchMemory().summary()))
+        return
+    if args.command == "memory-record":
+        payload = json.loads(args.file.read_text(encoding="utf-8"))
+        records = payload if isinstance(payload, list) else [payload]
+        memory = ResearchMemory()
+        for record in records:
+            memory.record(Experiment(**record))
+        print(dumps({"recorded": len(records), "summary": memory.summary()["by_status"]}))
+        return
+    if args.command in {"runner-status", "runner-stop"}:
+        settings = Settings()
+        control = Runner(settings.data_dir, dry_run=args.dry_run)
+        if args.command == "runner-status":
+            print(dumps(control.status()))
+        else:
+            print(dumps(control.request_stop()))
+        return
+    elif args.command == "runner-start":
+        settings = Settings()
+        limits = load_limits(Path("config") / "runner.yaml")
+        if args.dry_run:
+            runner = Runner(
+                settings.data_dir,
+                limits=limits,
+                interval_seconds=args.interval,
+                window_seconds=args.window_seconds,
+                max_cycles=args.cycles,
+                supervise=args.supervise,
+                dry_run=True,
+            )
+            runner.cycle = runner.offline_cycle
+        else:
+            if not args.worker:
+                parser.error("--worker is required unless --dry-run is set")
+            runner = Runner(
+                settings.data_dir,
+                limits=limits,
+                interval_seconds=args.interval,
+                window_seconds=args.window_seconds,
+                max_cycles=args.cycles,
+                supervise=args.supervise,
+            )
+            runner.cycle = runner.worker_cycle(
+                shlex.split(args.worker),
+                cwd=Path.cwd(),
+                timeout=args.cycle_timeout,
+            )
+        print(dumps(runner.run()))
+        return
     if args.command == "replay":
         records = replay(args.fixture, Store(args.data_dir))
         print(

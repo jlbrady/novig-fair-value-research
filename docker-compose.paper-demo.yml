@@ -1,0 +1,55 @@
+services:
+  web:
+    build:
+      context: ../silly-sports-dash/Sports-app-dash
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      RESEARCH_API_BASE_URL: http://api:8000
+      RESEARCH_API_ENVIRONMENT: live
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - api
+
+  api:
+    build:
+      context: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      API_ALLOWED_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+      API_DEFAULT_ENVIRONMENT: live
+      API_HOST: 0.0.0.0
+      API_PORT: "8000"
+      DATA_DIR: /data
+      DATABASE_URL: sqlite:////data/research.db
+      PAPER_ARTIFACT_DIR: /data/derived
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./data:/data
+      - ./secrets:/app/secrets:ro
+
+  runner:
+    build:
+      context: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATA_DIR: /data
+      DATABASE_URL: sqlite:////data/research.db
+      PAPER_ARTIFACT_DIR: /data/derived
+    volumes:
+      - ./data:/data
+      - ./secrets:/app/secrets:ro
+    command:
+      - /bin/sh
+      - -lc
+      - >-
+        python scripts/init_db.py &&
+        exec kalshi-research runner-start --supervise --interval 60
+        --worker "python -m research.board_census
+        --polls 1 --owls-limit 6 --rest-limit 40 --max-minutes 5 --paper"

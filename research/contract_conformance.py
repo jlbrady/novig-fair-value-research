@@ -60,11 +60,18 @@ INTERFACE_TO_SCHEMA: dict[str, str] = {
     "EventDto": "EventSummary",
     "MarketDto": "MarketSummary",
     "ObservationDto": "ObservationDTO",
+    "ObservationListItemDto": "ObservationListItem",
     "OpportunityDto": "OpportunityDTO",
     "DemoTradeDto": "TradeDTO",
     "PerformanceSummaryDto": "PerformanceSummaryDTO",
     "PerformancePointDto": "PerformancePointDTO",
     "HealthDto": "HealthDTO",
+    # Operational monitoring surface (additive to v1): runner health, budget and paper record.
+    "MonitoringDto": "MonitoringDTO",
+    "RunnerHealthDto": "RunnerHealth",
+    "ProspectiveSummaryDto": "ProspectiveSummary",
+    "ProspectiveDecisionDto": "ProspectiveDecision",
+    "BudgetStatusDto": "BudgetStatus",
 }
 
 # The generic list envelope is satisfied by every page schema (same four fields).
@@ -80,6 +87,10 @@ NON_CONTRACT_INTERFACES = {
     "PerformanceView": "frontend view model, rendered by components",
     "HealthView": "frontend view model, rendered by components",
     "OpportunityFilters": "frontend-only filter state",
+    "MonitoringView": "frontend view model, rendered by components",
+    "BudgetRowView": "frontend view model, rendered by components",
+    "ObservationListItemView": "frontend view model, rendered by components",
+    "ProspectiveDecisionView": "frontend view model, rendered by components",
 }
 
 # Local type aliases (string unions etc.) that may appear as field types.
@@ -167,6 +178,7 @@ class FrontendField:
 @dataclass
 class FrontendInterface:
     name: str
+    extends: list[str] = dataclass_field(default_factory=list)
     fields: dict[str, FrontendField] = dataclass_field(default_factory=dict)
 
 
@@ -315,16 +327,30 @@ def parse_ts_aliases(text: str) -> dict[str, TypeSpec]:
 def resolve_ts_aliases(
     interfaces: dict[str, FrontendInterface], aliases: dict[str, TypeSpec]
 ) -> dict[str, FrontendInterface]:
-    """Replace ref-to-local-alias field types with the alias' own type spec."""
+    """Merge interface inheritance and replace local aliases with their type specs."""
+
+    def inherited_fields(name: str, seen: set[str]) -> dict[str, FrontendField]:
+        interface = interfaces[name]
+        if name in seen:
+            return {}
+        merged: dict[str, FrontendField] = {}
+        for parent in interface.extends:
+            if parent in interfaces:
+                merged.update(inherited_fields(parent, seen | {name}))
+        merged.update(interface.fields)
+        return merged
+
     resolved: dict[str, FrontendInterface] = {}
     for name, interface in interfaces.items():
         fields: dict[str, FrontendField] = {}
-        for field_name, field in interface.fields.items():
+        for field_name, field in inherited_fields(name, set()).items():
             spec = field.spec
             if spec is not None and spec.kinds == {"ref"} and spec.refs and spec.refs[0] in aliases:
                 spec = aliases[spec.refs[0]]
             fields[field_name] = replace(field, spec=spec)
-        resolved[name] = FrontendInterface(name=interface.name, fields=fields)
+        resolved[name] = FrontendInterface(
+            name=interface.name, extends=list(interface.extends), fields=fields
+        )
     return resolved
 
 
@@ -333,8 +359,9 @@ def parse_typescript_interfaces(text: str) -> dict[str, FrontendInterface]:
 
     cleaned = _strip_comments(text)
     interfaces: dict[str, FrontendInterface] = {}
-    for match in re.finditer(r"export\s+interface\s+(\w+)", cleaned):
+    for match in re.finditer(r"export\s+interface\s+(\w+)(?:\s+extends\s+([^{]+))?", cleaned):
         name = match.group(1)
+        parents = [token.strip() for token in (match.group(2) or "").split(",") if token.strip()]
         start = cleaned.find("{", match.end())
         if start == -1:
             continue
@@ -352,7 +379,7 @@ def parse_typescript_interfaces(text: str) -> dict[str, FrontendInterface]:
         if end == -1:
             continue
         body = cleaned[start + 1 : end]
-        interface = FrontendInterface(name=name)
+        interface = FrontendInterface(name=name, extends=parents)
         for member in _split_top_level(body, ";"):
             member = member.strip()
             if not member:

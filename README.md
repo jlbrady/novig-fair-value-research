@@ -2,9 +2,26 @@
 
 Read-only research pipeline: Owls Pinnacle odds → exact canonical market → reviewed Kalshi YES/NO proposition → de-vig/freshness → synchronized executable book → fee-adjusted opportunity log → deterministic replay. [docs/KALSHI_GUIDING_PROMPT_UPDATED_2.md](docs/KALSHI_GUIDING_PROMPT_UPDATED_2.md) governs scope and defines the current goal; earlier prompts are retained for history. No order-placement, cancellation, paid subscription management or live-trading command exists.
 
-Research now spans explicit NFL/MLB/NBA/NHL/NCAAF/EPL/UCL/ATP/WTA profiles. A real joint sample matched NFL spreads, MLB winners, EPL half-point goals totals and WTA winners. Availability, exact mapping, freshness and fees determine eligibility; profiles alone do not approve execution. Integer/quarter lines, props, futures, combos and live taking remain out of scope.
+Research now spans explicit NFL/MLB/NBA/NCAAB/NHL/NCAAF/EPL/UCL/ATP/WTA profiles. The paper
+demo samples NHL, NBA and college basketball first, then the remaining supported leagues under
+one bounded allocation. A real joint sample matched NFL spreads, MLB winners, EPL half-point
+goals totals and WTA winners. Availability, exact mapping, freshness, fees and settlement
+lifecycle determine paper eligibility; profiles alone do not approve execution.
+Integer/quarter lines, props, futures, combos and live taking remain out of scope.
 
 ## Durable store and read API
+
+The restart-persistent local paper demo runs the API, supervised multi-sport runner and
+SillySportsDash website together:
+
+```bash
+docker compose -f docker-compose.paper-demo.yml up -d --build
+# live dashboard: http://127.0.0.1:3000/research
+# read API:       http://127.0.0.1:8000/docs
+```
+
+The shared `data/` directory is the durable store. See
+[PAPER_DEMO_OPERATIONS.md](docs/PAPER_DEMO_OPERATIONS.md) for health, budget and stop commands.
 
 Research results are persisted in a canonical store (events, markets, opportunities,
 append-only observations, demo trades) and served by a **read-only** versioned API for an
@@ -15,13 +32,14 @@ trades are explicit paper decisions — never auto-created and never executed ag
 .venv/bin/python scripts/init_db.py                       # create the schema
 .venv/bin/python scripts/seed_demo_data.py                # optional labelled synthetic data
 .venv/bin/python scripts/import_existing_results.py --limit 200   # backfill an artifact
-.venv/bin/python -m nfr.api.app                           # serve on 127.0.0.1:8000
+# the seeded rows are synthetic and the API defaults to live, so select them explicitly
+API_DEFAULT_ENVIRONMENT=all .venv/bin/python -m nfr.api.app   # serve on 127.0.0.1:8000
 curl -s "http://127.0.0.1:8000/api/v1/opportunities?status=active"
 .venv/bin/python research/verify_store_api.py              # end-to-end milestone check
 ```
 
 Endpoints: `/api/v1/health`, `/opportunities`, `/opportunities/{id}`,
-`/opportunities/{id}/observations`, `/markets/{id}`, `/trades`, `/trades/{id}`,
+`/opportunities/{id}/observations`, `/observations`, `/markets/{id}`, `/trades`, `/trades/{id}`,
 `/performance/summary`, `/performance/series`, plus `/openapi.json` and `/docs`. Units,
 enums, pagination, worked examples and the exact `probability_edge` and `expected_return`
 definitions are in [the API contract](docs/API_CONTRACT.md); setup, seeding, backfill, backup

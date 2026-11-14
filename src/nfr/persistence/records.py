@@ -113,6 +113,14 @@ class DemoTradeRecord(Model):
     entry_probability_edge: Decimal | None = None
     entry_expected_return: Decimal | None = None
     entry_fee_per_contract: Decimal | None = None
+    paper_key: str | None = None
+    entry_source: str | None = None
+    entry_observed_at: datetime | None = None
+    entry_quote_age_seconds: Decimal | None = None
+    entry_available_liquidity: Decimal | None = None
+    entry_fees_total: Decimal | None = None
+    execution_assumption: str | None = None
+    settlement_status: Literal["pending", "resolved", "unresolved"] = "pending"
     data_environment: Environment = "live"
 
     @field_validator("opened_at")
@@ -131,6 +139,10 @@ class TradeSettlement(Model):
     net_pnl: Decimal
     return_fraction: Decimal
     closed_at: datetime
+    settlement_status: Literal["pending", "resolved", "unresolved"] = "resolved"
+    settlement_source: str | None = None
+    settlement_observed_at: datetime | None = None
+    settlement_note: str | None = None
 
 
 class OpportunityFilters(Model):

@@ -40,6 +40,9 @@ def response_set() -> dict[str, object]:
         opportunities = client.get(
             "/api/v1/opportunities", params={"environment": "all", "limit": 50}
         ).json()
+        all_observations = client.get(
+            "/api/v1/observations", params={"environment": "all", "limit": 50}
+        ).json()
         detail_target = next(
             item
             for item in opportunities["items"]
@@ -69,6 +72,7 @@ def response_set() -> dict[str, object]:
         return {
             "health.json": health,
             "opportunities.json": opportunities,
+            "observations.json": all_observations,
             "opportunity_detail.json": detail,
             "opportunity_observations.json": opportunity_observations,
             "market_observations.json": observations,

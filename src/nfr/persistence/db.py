@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from sqlalchemy import Engine, create_engine, event, text
+from sqlalchemy import Engine, create_engine, event, inspect, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from nfr.config import Settings
@@ -54,6 +54,7 @@ def init_db(database_url: str | None = None) -> None:
     """Create the schema and record the schema version."""
     engine = engine_for(database_url)
     Base.metadata.create_all(engine)
+    _migrate_paper_trade_provenance(engine)
     with engine.begin() as connection:
         connection.execute(
             text(
@@ -67,6 +68,54 @@ def init_db(database_url: str | None = None) -> None:
                 "ON CONFLICT(version) DO NOTHING"
             ),
             {"v": "2026-09-18-v1", "t": "2026-09-18T00:00:00Z"},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (:v, :t) "
+                "ON CONFLICT(version) DO NOTHING"
+            ),
+            {"v": "2026-11-13-paper-v1.1", "t": "2026-11-13T00:00:00Z"},
+        )
+
+
+def _migrate_paper_trade_provenance(engine: Engine) -> None:
+    """Apply the additive v1.1 trade-provenance migration to an existing store.
+
+    ``create_all`` intentionally does not alter existing tables. The migration is additive and
+    safe on both SQLite and PostgreSQL; legacy rows keep NULL provenance and default to a
+    pending settlement state.
+    """
+
+    columns = {
+        "paper_key": "VARCHAR(128)",
+        "entry_source": "VARCHAR(32)",
+        "entry_observed_at": "TEXT",
+        "entry_quote_age_seconds": "TEXT",
+        "entry_available_liquidity": "TEXT",
+        "entry_fees_total": "TEXT",
+        "execution_assumption": "VARCHAR(80)",
+        "settlement_status": "VARCHAR(16) NOT NULL DEFAULT 'pending'",
+        "settlement_source": "VARCHAR(64)",
+        "settlement_observed_at": "TEXT",
+        "settlement_note": "TEXT",
+    }
+    existing = {column["name"] for column in inspect(engine).get_columns("demo_trades")}
+    with engine.begin() as connection:
+        for name, sql_type in columns.items():
+            if name not in existing:
+                connection.execute(text(f"ALTER TABLE demo_trades ADD COLUMN {name} {sql_type}"))
+        connection.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ix_demo_trades_paper_key "
+                "ON demo_trades (paper_key) WHERE paper_key IS NOT NULL"
+            )
+        )
+        connection.execute(
+            text(
+                "UPDATE demo_trades SET settlement_status = 'resolved' "
+                "WHERE status IN ('won', 'lost', 'push', 'void', 'closed') "
+                "AND (settlement_status IS NULL OR settlement_status = 'pending')"
+            )
         )
 
 

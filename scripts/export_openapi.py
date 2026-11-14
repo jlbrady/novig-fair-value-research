@@ -1,8 +1,8 @@
 """Generate api/openapi.json from the live FastAPI app. Never hand-maintain the schema.
 
-    .venv/bin/python scripts/export_openapi.py            # write api/openapi.json
-    .venv/bin/python scripts/export_openapi.py --check    # fail if the committed file drifts
-    .venv/bin/python scripts/export_openapi.py --print    # write to stdout
+.venv/bin/python scripts/export_openapi.py            # write api/openapi.json
+.venv/bin/python scripts/export_openapi.py --check    # fail if the committed file drifts
+.venv/bin/python scripts/export_openapi.py --print    # write to stdout
 """
 
 import argparse

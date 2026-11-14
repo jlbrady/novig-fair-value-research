@@ -13,7 +13,7 @@ from decimal import Decimal
 from sqlalchemy import select
 
 from nfr.persistence import db
-from nfr.persistence.models import DemoTradeRow
+from nfr.persistence.models import DemoTradeRow, EventRow
 
 SETTLED = ("won", "lost", "push", "void", "closed")
 
@@ -61,6 +61,55 @@ def summary(*, strategy_id: str | None = None, environment: str = "live", sessio
         ]
         opened = [row.opened_at for row in rows if row.opened_at is not None]
         closed = [row.closed_at for row in settled if row.closed_at is not None]
+        by_league = {}
+        for row in rows:
+            event = scoped.get(EventRow, row.event_id)
+            league = event.league if event is not None else "UNKNOWN"
+            bucket = by_league.setdefault(
+                league,
+                {
+                    "sport": event.sport if event is not None else "unknown",
+                    "league": league,
+                    "total_trades": 0,
+                    "open_trades": 0,
+                    "closed_trades": 0,
+                    "wins": 0,
+                    "losses": 0,
+                    "pushes": 0,
+                    "voids": 0,
+                    "total_staked": Decimal(0),
+                    "realized_net_pnl": Decimal(0),
+                },
+            )
+            bucket["total_trades"] += 1
+            if row.status == "open":
+                bucket["open_trades"] += 1
+            if row.status in SETTLED:
+                bucket["closed_trades"] += 1
+                bucket["total_staked"] += _zero(row.stake)
+                bucket["realized_net_pnl"] += _zero(row.net_pnl)
+                plural = {
+                    "won": "wins",
+                    "lost": "losses",
+                    "push": "pushes",
+                    "void": "voids",
+                }.get(row.status)
+                if plural:
+                    bucket[plural] += 1
+        breakdown = []
+        for league in sorted(by_league):
+            bucket = by_league[league]
+            staked = bucket["total_staked"]
+            breakdown.append(
+                {
+                    **bucket,
+                    "total_staked": str(staked),
+                    "realized_net_pnl": str(bucket["realized_net_pnl"]),
+                    "realized_return_fraction": (
+                        str(bucket["realized_net_pnl"] / staked) if staked else "0"
+                    ),
+                }
+            )
         return {
             "environment": environment,
             "strategy_id": strategy_id,
@@ -87,6 +136,7 @@ def summary(*, strategy_id: str | None = None, environment: str = "live", sessio
             # Window the aggregates cover (R-6): earliest open to latest close.
             "since": _iso_z(min(opened)) if opened else None,
             "until": _iso_z(max(closed)) if closed else None,
+            "breakdown_by_league": breakdown,
         }
 
     if session is not None:

@@ -3,16 +3,19 @@
 import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 
 from nfr.config import Risk, Strategy
 from nfr.domain import Event, Market, Quote
 from research.board_census import (
     DECISION,
     SERIES_BY_LEAGUE,
+    adaptive_series_plan,
     census_config,
     census_series,
     dislocation_rows,
     executable_ask,
+    league_cycle_plan,
     load_multipliers,
     summarize,
 )
@@ -29,6 +32,76 @@ MARKET = {
 def test_executable_ask_uses_the_recorded_side_and_its_size():
     assert executable_ask(MARKET, "HOME", "HOME") == (Decimal("0.53"), Decimal("120.00"))
     assert executable_ask(MARKET, "AWAY", "HOME") == (Decimal("0.48"), Decimal("75.00"))
+
+
+def test_adaptive_series_plan_uses_only_available_families_and_rotates(tmp_path):
+    quotes = [
+        SimpleNamespace(
+            market=SimpleNamespace(
+                event=SimpleNamespace(league=league),
+                market_type=market_type,
+            )
+        )
+        for league in ("NHL", "NBA", "NCAAB", "NFL")
+        for market_type in ("MONEY", "SPREAD", "TOTAL")
+    ]
+    cursor = tmp_path / "cursor.json"
+
+    first = adaptive_series_plan(quotes, ("NHL", "NBA", "NCAAB", "NFL"), 13, cursor_path=cursor)
+    second = adaptive_series_plan(quotes, ("NHL", "NBA", "NCAAB", "NFL"), 13, cursor_path=cursor)
+
+    assert first["capacity"] == 10
+    assert len(first["series"]) == len(set(first["series"])) == 10
+    assert second["cursor_before"] == 10
+    assert set(first["deferred_by_league"]["NFL"]) - set(second["series"]) == set()
+    assert first["settlement_reserve"] == 3
+
+
+def test_minute_leagues_rotate_and_prioritize_near_upcoming_events(tmp_path):
+    now = datetime(2026, 11, 14, 12, 0, tzinfo=UTC)
+    leagues = ("NHL", "NBA", "NCAAB", "NFL", "MLB", "NCAAF", "EPL", "UCL", "ATP", "WTA")
+    hints = {
+        "NFL": (now + timedelta(minutes=30)).isoformat(),
+        "WTA": (now + timedelta(minutes=10)).isoformat(),
+        "ATP": (now + timedelta(hours=9)).isoformat(),
+    }
+    cursor = tmp_path / "league-cursor.json"
+
+    first = league_cycle_plan(
+        leagues,
+        6,
+        cursor_path=cursor,
+        next_event_by_league=hints,
+        now=now,
+    )
+    second = league_cycle_plan(
+        leagues,
+        6,
+        cursor_path=cursor,
+        next_event_by_league=hints,
+        now=now,
+    )
+
+    assert first["selected"][:2] == ["WTA", "NFL"]
+    assert len(first["selected"]) == len(second["selected"]) == 6
+    assert set(first["selected"]) - {"WTA", "NFL"} == {"NHL", "NBA", "NCAAB", "MLB"}
+    assert set(first["selected"]) | set(second["selected"]) == set(leagues)
+
+
+def test_adaptive_series_plan_skips_families_with_no_pregame_quotes(tmp_path):
+    quotes = [
+        SimpleNamespace(
+            market=SimpleNamespace(
+                event=SimpleNamespace(league="EPL"),
+                market_type="TOTAL",
+            )
+        )
+    ]
+
+    plan = adaptive_series_plan(quotes, ("EPL", "MLB"), 13, cursor_path=tmp_path / "c.json")
+
+    assert plan["series"] == ["KXEPLTOTAL"]
+    assert plan["candidate_series"] == ["KXEPLTOTAL"]
 
 
 def test_executable_ask_refuses_a_missing_or_valueless_quote():
@@ -51,7 +124,15 @@ def test_census_widens_each_league_profile_and_dedupes_series():
     assert set(nfl.markets) == {"h2h", "spreads", "totals"}
     assert nfl.sport_key == "americanfootball_nfl"  # the rest of the profile is untouched
     assert census_series(("NFL", "MLB", "WTA")) == sorted(
-        {"KXNFLSPREAD", "KXNFLGAME", "KXNFLTOTAL", "KXMLBGAME", "KXMLBTOTAL", "KXWTAMATCH"}
+        {
+            "KXNFLSPREAD",
+            "KXNFLGAME",
+            "KXNFLTOTAL",
+            "KXMLBGAME",
+            "KXMLBSPREAD",
+            "KXMLBTOTAL",
+            "KXWTAMATCH",
+        }
     )
     for league, series in SERIES_BY_LEAGUE.items():
         assert series, league

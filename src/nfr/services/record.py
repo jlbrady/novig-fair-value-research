@@ -193,8 +193,12 @@ def record_row(
                 for key, value in {
                     "kalshi_event_ticker": _text(row, "kalshi_event_ticker"),
                     "kalshi_series_ticker": _text(row, "series_ticker"),
+                    "event_rules": _text(row, "event_rules"),
+                    "settlement_supported": row.get("settlement_supported"),
+                    "settlement_policy": _text(row, "settlement_policy"),
+                    "settlement_gap": _text(row, "settlement_gap"),
                 }.items()
-                if value
+                if value is not None
             },
             data_environment=environment,
         )
@@ -255,7 +259,15 @@ def record_row(
     probability_edge = fair_probability - market_price if fair_probability is not None else None
     allowances = {
         key: str(row[key])
-        for key in ("allowance", "uncertainty", "fee_multiplier")
+        for key in (
+            "allowance",
+            "uncertainty",
+            "fee_multiplier",
+            "event_rules",
+            "settlement_supported",
+            "settlement_policy",
+            "settlement_gap",
+        )
         if row.get(key) is not None
     }
     if row.get("fair_valid") is not None:

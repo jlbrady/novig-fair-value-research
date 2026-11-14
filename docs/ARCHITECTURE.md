@@ -34,7 +34,13 @@ research/overlap_audit.py enforces at most five discovery page reads and 90 seco
 
 ## Multisport and shared sequences
 
-Sport profiles and exact proposal checks live in src/nfr/sports.py. Owls now supports NFL/MLB/NBA/NHL/NCAAF/soccer/tennis routes; exact EPL competition filtering prevents U21/country leakage. Half-point TOTAL uses OVER/UNDER; soccer is REGULATION_ONLY, MLB includes extra innings, NHL includes shootout, tennis is match winner. Three-way soccer, unsupported units and integer/quarter lines fail normalization.
+Sport profiles and exact proposal checks live in src/nfr/sports.py. Owls now supports
+NFL/MLB/NBA/NCAAB/NHL/NCAAF/soccer/tennis routes; exact EPL competition filtering prevents
+U21/country leakage. Full-game moneyline and half-point spread/TOTAL markets are normalized
+where the provider exposes them; soccer totals are REGULATION_ONLY, MLB includes extra innings,
+NHL includes overtime/shootout, NBA/NCAAB/NCAAF/NFL include overtime, and tennis is match
+winner. Three-way soccer, unsupported units, integer/quarter lines and live markets fail
+normalization.
 
 One shared orderbook subscription covers all selected markets. SubscriptionBooks validates every sequenced message by sid, including control messages, before routing to individual ladders. This replaces the earlier incorrect one-subscribe-per-market assumption: the live server merged those requests. Gaps/duplicates invalidate state.
 

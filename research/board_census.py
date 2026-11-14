@@ -20,6 +20,10 @@ produce a candidate, approve a market, or be used for execution: the review, seq
 settlement and fee-regime gates are untouched. A row that looks large is a reason to run a
 strict capture on that market, never evidence of profit.
 
+``--paper`` adds a separate, explicitly simulated strategy after persistence. Qualification
+and sizing are frozen in ``docs/PAPER_DEMO_CONTRACT.md``; the diagnostic decision value and all
+quantitative gates above are unchanged. Settlement uses only a finalized public Kalshi result.
+
 Every finished row is also handed to the durable store through the service layer
 (``nfr.pipeline.persist_scan_rows``, the parent-owned handoff required by Cycle 13 W4), where
 it lands as a census observation with ``decision="DIAGNOSTIC_ONLY"`` preserved verbatim. The
@@ -29,49 +33,90 @@ store records what was observed; it is not a claim that anything was profitable.
 import argparse
 import asyncio
 import json
-from collections import defaultdict
-from datetime import UTC, datetime
+import os
+from collections import Counter, defaultdict
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
 import httpx
 
-from nfr.budget import RequestBudget
+from nfr.budget import BudgetExceeded, RequestBudget
 from nfr.config import Risk, Settings, Strategy
 from nfr.fair_value import estimate
 from nfr.kalshi import KalshiClient, fee_per_contract
 from nfr.owls import OwlsInsight
 from nfr.pipeline import persist_scan_rows
-from nfr.sports import profile, proposals
+from nfr.sports import PAPER_LEAGUE_PRIORITY, PROFILES, profile, proposals, settlement_policy
 from nfr.storage import Store, dumps
 
-ROWS = Path("data/derived/board_census_rows.jsonl")
-OUT = Path("data/derived/board_census.json")
-MULTIPLIERS = Path("data/derived/fee_multiplier_table.json")
-DEFAULT_LEAGUES = ("NFL", "MLB", "EPL", "WTA", "ATP")
+ARTIFACT_ROOT = Path(os.environ.get("PAPER_ARTIFACT_DIR", "data/derived"))
+ROWS = ARTIFACT_ROOT / "board_census_rows.jsonl"
+OUT = ARTIFACT_ROOT / "board_census.json"
+MULTIPLIERS = ARTIFACT_ROOT / "fee_multiplier_table.json"
+SERIES_CURSOR = ARTIFACT_ROOT / "paper_series_cursor.json"
+LEAGUE_CURSOR = ARTIFACT_ROOT / "paper_league_cursor.json"
+DEFAULT_LEAGUES = PAPER_LEAGUE_PRIORITY
+DEFAULT_OWLS_LIMIT = 6
+DEFAULT_REST_LIMIT = 40
 RESEARCH_POLICY_SECONDS = Decimal(120)
 DECISION = "DIAGNOSTIC_ONLY"
+KALSHI_DISCOVERY_INTERVAL_SECONDS = 1.1
+KALSHI_429_RETRY_DELAY_SECONDS = 2.0
+KALSHI_MAX_DISCOVERY_ATTEMPTS = 2
+ADAPTIVE_SETTLEMENT_RESERVE = 3
+UPCOMING_PRIORITY_SECONDS = 6 * 3600
 
 # Series observed in saved public listings (data/raw/kalshi_rest.jsonl). The sport profiles
 # carry one series each, so a census that only used them would silently skip the moneyline and
 # full-game total families that the same provider board already quotes.
 SERIES_BY_LEAGUE = {
     "NFL": ("KXNFLSPREAD", "KXNFLGAME", "KXNFLTOTAL"),
-    "MLB": ("KXMLBGAME", "KXMLBTOTAL"),
+    "MLB": ("KXMLBGAME", "KXMLBSPREAD", "KXMLBTOTAL"),
     "EPL": ("KXEPLTOTAL",),
     "WTA": ("KXWTAMATCH",),
     "ATP": ("KXATPMATCH",),
-    "NBA": ("KXNBAGAME",),
-    "NHL": ("KXNHLGAME",),
+    "NBA": ("KXNBAGAME", "KXNBASPREAD", "KXNBATOTAL"),
+    "NHL": ("KXNHLGAME", "KXNHLSPREAD", "KXNHLTOTAL"),
+    "NCAAB": ("KXNCAAMBGAME", "KXNCAAMBSPREAD", "KXNCAAMBTOTAL"),
+    "NCAAF": ("KXNCAAFGAME", "KXNCAAFSPREAD", "KXNCAAFTOTAL"),
+    "UCL": ("KXUCLTOTAL",),
+}
+SERIES_BY_MARKET_TYPE = {
+    "NFL": {"MONEY": "KXNFLGAME", "SPREAD": "KXNFLSPREAD", "TOTAL": "KXNFLTOTAL"},
+    "MLB": {"MONEY": "KXMLBGAME", "SPREAD": "KXMLBSPREAD", "TOTAL": "KXMLBTOTAL"},
+    "EPL": {"TOTAL": "KXEPLTOTAL"},
+    "WTA": {"MONEY": "KXWTAMATCH"},
+    "ATP": {"MONEY": "KXATPMATCH"},
+    "NBA": {"MONEY": "KXNBAGAME", "SPREAD": "KXNBASPREAD", "TOTAL": "KXNBATOTAL"},
+    "NHL": {"MONEY": "KXNHLGAME", "SPREAD": "KXNHLSPREAD", "TOTAL": "KXNHLTOTAL"},
+    "NCAAB": {
+        "MONEY": "KXNCAAMBGAME",
+        "SPREAD": "KXNCAAMBSPREAD",
+        "TOTAL": "KXNCAAMBTOTAL",
+    },
+    "NCAAF": {
+        "MONEY": "KXNCAAFGAME",
+        "SPREAD": "KXNCAAFSPREAD",
+        "TOTAL": "KXNCAAFTOTAL",
+    },
+    "UCL": {"TOTAL": "KXUCLTOTAL"},
+}
+MARKET_TYPE_PRIORITY = {"MONEY": 0, "SPREAD": 1, "TOTAL": 2}
+LEAGUE_BY_SERIES = {
+    series: league for league, series_rows in SERIES_BY_LEAGUE.items() for series in series_rows
 }
 MARKETS_BY_LEAGUE = {
     "NFL": ("h2h", "spreads", "totals"),
-    "MLB": ("h2h", "totals"),
+    "MLB": ("h2h", "spreads", "totals"),
     "EPL": ("totals",),
     "WTA": ("h2h",),
     "ATP": ("h2h",),
-    "NBA": ("h2h",),
-    "NHL": ("h2h",),
+    "NBA": ("h2h", "spreads", "totals"),
+    "NHL": ("h2h", "spreads", "totals"),
+    "NCAAB": ("h2h", "spreads", "totals"),
+    "NCAAF": ("h2h", "spreads", "totals"),
+    "UCL": ("totals",),
 }
 
 
@@ -83,6 +128,148 @@ def census_config(league):
 
 def census_series(leagues):
     return sorted({s for league in leagues for s in SERIES_BY_LEAGUE.get(league, ())})
+
+
+def league_cycle_plan(
+    leagues,
+    capacity,
+    *,
+    cursor_path=None,
+    next_event_by_league=None,
+    now=None,
+):
+    """Choose the minute's Owls reads without starving any configured league.
+
+    A league board is one request, but reading all ten every minute would exceed the
+    provider's 300k/month request allowance. Leagues with a known event inside six hours
+    go first; the remaining slots rotate from a durable cursor.
+    """
+
+    configured = list(dict.fromkeys(leagues))
+    capacity = max(0, min(int(capacity), len(configured)))
+    path = Path(cursor_path or LEAGUE_CURSOR)
+    cursor = 0
+    if path.exists():
+        try:
+            cursor = int(json.loads(path.read_text()).get("cursor") or 0)
+        except (OSError, TypeError, ValueError):
+            cursor = 0
+    now = now or datetime.now(UTC)
+    event_starts = {}
+    for league, value in (next_event_by_league or {}).items():
+        if league not in configured or not value:
+            continue
+        try:
+            started = datetime.fromisoformat(str(value))
+        except ValueError:
+            continue
+        if started.tzinfo is None:
+            started = started.replace(tzinfo=UTC)
+        if now < started <= now + timedelta(seconds=UPCOMING_PRIORITY_SECONDS):
+            event_starts[league] = started
+
+    urgent = sorted(event_starts, key=event_starts.get)
+    rotating = [league for league in configured if league not in urgent]
+    cursor %= len(rotating) if rotating else 1
+    rotated = rotating[cursor:] + rotating[:cursor]
+    selected = urgent[:capacity]
+    nonurgent_selected = 0
+    for league in rotated:
+        if len(selected) == capacity:
+            break
+        selected.append(league)
+        nonurgent_selected += 1
+
+    if rotating and nonurgent_selected:
+        next_cursor = (cursor + nonurgent_selected) % len(rotating)
+    else:
+        next_cursor = cursor
+    if capacity:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            dumps(
+                {
+                    "cursor": next_cursor,
+                    "selected_at": now.isoformat(),
+                    "selected": selected,
+                }
+            )
+            + "\n"
+        )
+    return {
+        "selected": selected,
+        "configured": configured,
+        "deferred": [league for league in configured if league not in selected],
+        "urgent": urgent,
+        "capacity": capacity,
+        "cursor_before": cursor,
+        "cursor_after": next_cursor,
+    }
+
+
+def adaptive_series_plan(quotes, leagues, rest_limit, *, cursor_path=None):
+    """Select market families actually represented by fresh pregame source quotes.
+
+    One Owls board returns every market family for a league, so there is no reason to fetch a
+    Kalshi series when that family is absent. Remaining page capacity rotates across cycles so
+    a full slate is covered without exceeding the short-window REST allowance.
+    """
+
+    available = {
+        (quote.market.event.league, quote.market.market_type)
+        for quote in quotes
+        if quote.market.event.league in leagues
+    }
+    ordered = [
+        (league, market_type, SERIES_BY_MARKET_TYPE[league][market_type])
+        for league in leagues
+        for market_type in sorted(
+            SERIES_BY_MARKET_TYPE.get(league, {}), key=MARKET_TYPE_PRIORITY.get
+        )
+        if (league, market_type) in available
+    ]
+    capacity = max(0, min(len(ordered), int(rest_limit) - ADAPTIVE_SETTLEMENT_RESERVE))
+    path = Path(cursor_path or SERIES_CURSOR)
+    cursor = 0
+    if path.exists():
+        try:
+            cursor = int(json.loads(path.read_text()).get("cursor") or 0)
+        except (OSError, TypeError, ValueError):
+            cursor = 0
+    cursor %= len(ordered) if ordered else 1
+    selected_rows = [ordered[(cursor + index) % len(ordered)] for index in range(capacity)]
+    selected = [row[2] for row in selected_rows]
+    if capacity:
+        next_cursor = (cursor + capacity) % len(ordered)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            dumps(
+                {
+                    "cursor": next_cursor,
+                    "selected_at": datetime.now(UTC).isoformat(),
+                    "selected": selected,
+                }
+            )
+            + "\n"
+        )
+    else:
+        next_cursor = cursor
+    return {
+        "series": selected,
+        "candidate_series": [row[2] for row in ordered],
+        "deferred_by_league": {
+            league: [
+                series
+                for selected_league, _, series in ordered
+                if selected_league == league and series not in selected
+            ]
+            for league in leagues
+        },
+        "capacity": capacity,
+        "cursor_before": cursor,
+        "cursor_after": next_cursor,
+        "settlement_reserve": ADAPTIVE_SETTLEMENT_RESERVE,
+    }
 
 
 def load_multipliers(path=MULTIPLIERS):
@@ -145,6 +332,7 @@ def dislocation_rows(pairs, markets, now, risk, strategy, multipliers):
     for proposal in proposals([q for pair in pairs.values() for q in pair], markets):
         market, kalshi = proposal["market"], proposal["kalshi_market"]
         quotes = pairs.get(market.key, [])
+        lifecycle, lifecycle_gap = settlement_policy(market.event.league, market.market_type)
         for side in contract_sides(market.market_type):
             fair = estimate(quotes, side, now, risk)
             ask = executable_ask(kalshi, side, proposal["yes_side"])
@@ -176,6 +364,14 @@ def dislocation_rows(pairs, markets, now, risk, strategy, multipliers):
                     "away_team": market.event.away_team,
                     "period": market.event.period,
                     "market_type": market.market_type,
+                    "event_rules": market.event.rules,
+                    "settlement_supported": lifecycle is not None,
+                    "settlement_policy": (
+                        f"{lifecycle['period']}:{lifecycle['rules']}"
+                        if lifecycle is not None
+                        else None
+                    ),
+                    "settlement_gap": lifecycle_gap,
                     "strike": str(market.strike) if market.strike is not None else None,
                     "scheduled_start": market.event.scheduled_start.isoformat(),
                     "kalshi_ticker": kalshi["ticker"],
@@ -210,6 +406,7 @@ def dislocation_rows(pairs, markets, now, risk, strategy, multipliers):
                         if raw_edge is not None and fee is not None
                         else None
                     ),
+                    "required_threshold": str(strategy.required_net_edge),
                 }
             )
     return rows
@@ -231,7 +428,8 @@ def summarize(rows):
         valid = [row for row in with_ask if row["fair_valid"]]
         raw = [Decimal(row["raw_edge"]) for row in valid]
         net = [Decimal(row["net_edge"]) for row in valid if row["net_edge"] is not None]
-        best = max(valid, key=lambda row: Decimal(row["net_edge"]), default=None)
+        net_valid = [row for row in valid if row["net_edge"] is not None]
+        best = max(net_valid, key=lambda row: Decimal(row["net_edge"]), default=None)
         return {
             "observations": len(selected),
             # Repeated polls of one contract are one market, not many experiments.
@@ -256,12 +454,151 @@ def summarize(rows):
         }
 
     groups = defaultdict(list)
+    league_groups = defaultdict(list)
     for row in rows:
         groups[f"{row['league']}:{row['market_type']}"].append(row)
+        league_groups[row["league"]].append(row)
     return {
         "overall": block(rows),
         "by_family": {name: block(group) for name, group in sorted(groups.items())},
+        "by_league": {name: block(group) for name, group in sorted(league_groups.items())},
     }
+
+
+def coverage_by_league(
+    leagues,
+    quotes,
+    rows,
+    paper=None,
+    errors=None,
+    polls=1,
+    provider_events=None,
+    provider_failures=None,
+    requested_series=None,
+    deferred_by_league=None,
+):
+    """Per-league ingestion, eligibility and paper evidence for one bounded cycle."""
+
+    paper = paper or {}
+    errors = errors or []
+    provider_events = provider_events or {}
+    provider_failures = provider_failures or {}
+    requested_series = list(requested_series) if requested_series is not None else None
+    deferred_by_league = deferred_by_league or {}
+    decisions = paper.get("decisions", [])
+    result = {}
+    for league in leagues:
+        league_quotes = [quote for quote in quotes if quote.market.event.league == league]
+        league_rows = [row for row in rows if row.get("league") == league]
+        league_decisions = [row for row in decisions if row.get("league") == league]
+        fresh_rows = [
+            row
+            for row in league_rows
+            if row.get("fair_valid") is True
+            and row.get("scored_after_receipt") is True
+            and Decimal(str(row.get("source_age_seconds") or "Infinity")) <= RESEARCH_POLICY_SECONDS
+        ]
+        eligible = [
+            row
+            for row in fresh_rows
+            if row.get("settlement_supported") is True
+            and row.get("ask") is not None
+            and row.get("fee_per_contract") is not None
+            and Decimal(str(row.get("ask_size_contracts") or 0))
+            >= Decimal(10) / Decimal(str(row["ask"]))
+        ]
+        positive = [
+            row
+            for row in eligible
+            if row.get("net_edge") is not None and Decimal(str(row["net_edge"])) > 0
+        ]
+        event_count = int(provider_events.get(league) or 0)
+        if not event_count:
+            event_count = len(
+                {
+                    (row.get("home_team"), row.get("away_team"), row.get("scheduled_start"))
+                    for row in league_rows
+                }
+            )
+        rejection_counts = Counter(
+            _coverage_reason(row.get("reason"))
+            for row in league_decisions
+            if row.get("outcome") == "rejected"
+        )
+        rejection_counts.update(
+            _coverage_reason(failure.get("reason")) for failure in provider_failures.get(league, [])
+        )
+        requested_for_league = [
+            series
+            for series in (
+                requested_series
+                if requested_series is not None
+                else SERIES_BY_LEAGUE.get(league, ())
+            )
+            if LEAGUE_BY_SERIES.get(series) == league
+        ]
+        deferred_for_league = list(deferred_by_league.get(league, []))
+        gaps = [
+            error.get("error")
+            for error in errors
+            if error.get("league") == league
+            or any(series in str(error.get("series", "")) for series in SERIES_BY_LEAGUE[league])
+        ]
+        if not league_quotes:
+            gaps.append(
+                "provider events were present but none normalized as pregame supported quotes"
+                if event_count
+                else "provider returned no events or the source was unavailable"
+            )
+        if league_rows and not any(row.get("settlement_supported") for row in league_rows):
+            gaps.append("no row had a supported full-game settlement lifecycle")
+        if not league_rows:
+            if requested_for_league:
+                gaps.append(
+                    "no exact source-to-venue proposal was found in this cycle "
+                    "(aliases or venue listing coverage)"
+                )
+            elif deferred_for_league:
+                gaps.append("venue series deferred by the adaptive request budget")
+            elif event_count:
+                gaps.append("no supported pregame market family was available from the source")
+        if event_count and not league_rows:
+            gaps.append("provider events had no exact supported venue market match")
+        result[league] = {
+            "sport": PROFILES[league][2] if league in PROFILES else "unknown",
+            "events": event_count,
+            "observations": len(league_rows),
+            "fresh_observations": len(fresh_rows),
+            "fresh_eligible_markets": len(
+                {(row.get("kalshi_ticker"), row.get("side")) for row in eligible}
+            ),
+            "positive_net_ev_candidates": len(
+                {(row.get("kalshi_ticker"), row.get("side")) for row in positive}
+            ),
+            "paper_entries_created": sum(
+                row.get("outcome") == "opened" for row in league_decisions
+            ),
+            "paper_duplicates": sum(row.get("outcome") == "duplicate" for row in league_decisions),
+            "paper_rejections": sum(row.get("outcome") == "rejected" for row in league_decisions),
+            "rejection_reasons": dict(rejection_counts),
+            "source_market_types": sorted({row.get("market_type") for row in league_rows}),
+            "venue_series": requested_for_league,
+            "supported_venue_series": list(SERIES_BY_LEAGUE.get(league, ())),
+            "deferred_venue_series": deferred_for_league,
+            # Every selected league receives exactly one Owls attempt per poll; series
+            # discovery is explicit so the budget allocation is auditable.
+            "owls_request_attempts": polls,
+            "kalshi_series_request_attempts": len(requested_for_league) * polls,
+            "coverage_gaps": sorted(set(gaps)),
+        }
+    return result
+
+
+def _coverage_reason(reason):
+    text = str(reason or "unspecified")
+    if text.startswith("net edge ") and "does not clear the positive" in text:
+        return "net edge below positive requirement"
+    return text
 
 
 def append_rows(rows, path=ROWS):
@@ -271,14 +608,26 @@ def append_rows(rows, path=ROWS):
         handle.writelines(dumps(row) + "\n" for row in rows)
 
 
+def stored_next_events(path=OUT):
+    """Read the prior cycle's earliest starts for urgency-first league rotation."""
+
+    try:
+        payload = json.loads(Path(path).read_text())
+    except (OSError, TypeError, ValueError):
+        return {}
+    values = payload.get("next_event_by_league")
+    return dict(values) if isinstance(values, dict) else {}
+
+
 async def run(
     polls=1,
     interval=60.0,
     leagues=DEFAULT_LEAGUES,
-    owls_limit=12,
-    rest_limit=24,
+    owls_limit=DEFAULT_OWLS_LIMIT,
+    rest_limit=DEFAULT_REST_LIMIT,
     max_minutes=None,
     persist=True,
+    paper=False,
     database_url=None,
 ):
     """Poll the board ``polls`` times; every request is reserved before it is made.
@@ -292,37 +641,112 @@ async def run(
     risk = Risk(reference_max_age_seconds=RESEARCH_POLICY_SECONDS, book_max_age_seconds=60)
     strategy = Strategy()
     multipliers = load_multipliers()
-    series = census_series(leagues)
+    configured_leagues = list(dict.fromkeys(leagues))
+    supported_series = census_series(configured_leagues)
     seconds = max_minutes * 60 if max_minutes else polls * interval + 120
     budget = RequestBudget({"owls": owls_limit, "kalshi_rest": rest_limit}, seconds)
-    all_rows, errors, stored = [], [], []
+    all_rows, all_quotes, errors, retries, stored = [], [], [], [], []
+    provider_events = {}
+    provider_failures = {}
+    provider_rate_limits = {}
+    league_request_counts = Counter()
+    league_plans = []
+    scanned_leagues = []
+    prior_next_events = stored_next_events()
+    requested_series = []
+    deferred_series_by_league = {}
+    adaptive_runs = []
+    paper_entries, settlements = [], []
     async with httpx.AsyncClient(timeout=15) as http:
         client = KalshiClient(http, settings, store)
         for index in range(polls):
             started = datetime.now(UTC)
+            remaining_polls = max(1, polls - index)
+            poll_owl_limit = owls_limit // remaining_polls + (
+                1 if owls_limit % remaining_polls else 0
+            )
+            league_plan = league_cycle_plan(
+                configured_leagues,
+                poll_owl_limit,
+                next_event_by_league=prior_next_events,
+                now=started,
+            )
+            league_plans.append(league_plan)
+            poll_leagues = league_plan["selected"]
+            scanned_leagues.extend(
+                league for league in poll_leagues if league not in scanned_leagues
+            )
             quotes = []
-            for league in leagues:
-                budget.reserve("owls")
+            for league in poll_leagues:
                 try:
-                    quotes += await OwlsInsight(
+                    budget.reserve("owls")
+                    league_request_counts[league] += 1
+                    source = OwlsInsight(
                         settings.owls_insight_api_key.get_secret_value(),
                         census_config(league),
                         store,
-                    ).record_once()
+                    )
+                    quotes += await source.record_once()
+                    provider_events[league] = source.last_provider_events
+                    provider_failures[league] = source.last_failures
+                    provider_rate_limits[league] = dict(source.last_rate_limit)
+                except BudgetExceeded:
+                    break
                 except (RuntimeError, ValueError) as error:
                     errors.append({"poll": index, "league": league, "error": str(error)[:80]})
+            plan = adaptive_series_plan(quotes, poll_leagues, rest_limit)
+            series = plan["series"]
+            requested_series.extend(series)
+            deferred_series_by_league = plan["deferred_by_league"]
+            adaptive_runs.append(plan)
             markets = []
             for ticker in series:
-                budget.reserve("kalshi_rest")
-                try:
-                    payload = await client.markets(series_ticker=ticker, status="open", limit=1000)
-                except RuntimeError as error:
-                    errors.append({"poll": index, "series": ticker, "error": str(error)[:80]})
+                payload = None
+                for attempt in range(KALSHI_MAX_DISCOVERY_ATTEMPTS):
+                    try:
+                        budget.reserve("kalshi_rest")
+                        payload = await client.markets(
+                            series_ticker=ticker, status="open", limit=1000
+                        )
+                    except BudgetExceeded as error:
+                        errors.append(
+                            {"poll": index, "series": ticker, "error": f"budget: {error}"[:100]}
+                        )
+                        break
+                    except RuntimeError as error:
+                        message = str(error)
+                        if "HTTP 429" in message and attempt + 1 < KALSHI_MAX_DISCOVERY_ATTEMPTS:
+                            retries.append(
+                                {
+                                    "poll": index,
+                                    "series": ticker,
+                                    "attempt": attempt + 1,
+                                    "delay_seconds": KALSHI_429_RETRY_DELAY_SECONDS,
+                                    "error": message[:80],
+                                }
+                            )
+                            await asyncio.sleep(KALSHI_429_RETRY_DELAY_SECONDS)
+                            continue
+                        errors.append({"poll": index, "series": ticker, "error": message[:80]})
+                        break
+                    break
+                if payload is None:
+                    await asyncio.sleep(KALSHI_DISCOVERY_INTERVAL_SECONDS)
                     continue
+                if payload.get("cursor"):
+                    errors.append(
+                        {
+                            "poll": index,
+                            "series": ticker,
+                            "error": "Kalshi discovery pagination incomplete at 1000 markets",
+                        }
+                    )
                 markets += [m for m in payload.get("markets", []) if m.get("status") == "active"]
+                await asyncio.sleep(KALSHI_DISCOVERY_INTERVAL_SECONDS)
             pairs = defaultdict(list)
             for quote in quotes:
                 pairs[quote.market.key].append(quote)
+            all_quotes += quotes
             scored_at = datetime.now(UTC)
             rows = dislocation_rows(pairs, markets, scored_at, risk, strategy, multipliers)
             for row in rows:
@@ -331,9 +755,30 @@ async def run(
             await asyncio.to_thread(append_rows, rows)
             if persist:
                 try:
-                    stored.append(
-                        await asyncio.to_thread(persist_scan_rows, rows, database_url=database_url)
+                    stored_summary = await asyncio.to_thread(
+                        persist_scan_rows, rows, database_url=database_url
                     )
+                    stored.append(stored_summary)
+                    if paper:
+                        from nfr.paper_demo import process_scan_rows, settle_open_paper_trades
+
+                        paper_entries.append(
+                            await asyncio.to_thread(
+                                process_scan_rows,
+                                rows,
+                                scan_summary=stored_summary,
+                                database_url=database_url,
+                                now=scored_at,
+                            )
+                        )
+                        settlements.append(
+                            await settle_open_paper_trades(
+                                client,
+                                budget=budget,
+                                database_url=database_url,
+                                now=scored_at,
+                            )
+                        )
                 # The store is a second output, not the measurement: any failure at that
                 # boundary is recorded in the run artifact so a broken store is visible,
                 # and the already-verified census rows are never lost.
@@ -341,19 +786,83 @@ async def run(
                     stored.append({"error": f"{type(error).__name__}: {str(error)[:160]}"})
             if index + 1 < polls:
                 await asyncio.sleep(interval)
+    # Retain urgency hints for leagues deferred this cycle; replace hints for every
+    # league actually scanned so an expired event cannot keep priority indefinitely.
+    next_event_by_league = dict(prior_next_events)
+    for league in scanned_leagues:
+        next_event_by_league.pop(league, None)
+    for quote in all_quotes:
+        league = quote.market.event.league
+        start = quote.market.event.scheduled_start.isoformat()
+        current = next_event_by_league.get(league)
+        if current is None or start < current:
+            next_event_by_league[league] = start
     summary = {
         "retrieved_at": datetime.now(UTC).isoformat(),
         "decision": DECISION,
         "polls": polls,
         "interval_seconds": interval,
-        "leagues": list(leagues),
-        "series": series,
+        "leagues": configured_leagues,
+        "league_priority": configured_leagues,
+        "scanned_leagues": scanned_leagues,
+        "deferred_leagues": [
+            league for league in configured_leagues if league not in scanned_leagues
+        ],
+        "league_rotation": league_plans,
+        "league_request_counts": dict(league_request_counts),
+        "next_event_by_league": next_event_by_league,
+        "provider_rate_limits": provider_rate_limits,
+        "series": list(dict.fromkeys(requested_series)),
+        "supported_series": supported_series,
+        "adaptive_series": adaptive_runs,
         "persisted": stored,
+        "paper": paper_entries,
+        "settlements": settlements,
         "requests_used": budget.counts,
         "request_limits": budget.limits,
         "reference_policy_seconds": str(RESEARCH_POLICY_SECONDS),
         "fair_value_risk": risk.model_dump(mode="json"),
         "errors": errors,
+        "retries": retries,
+        "discovery_pacing_seconds": KALSHI_DISCOVERY_INTERVAL_SECONDS,
+        "coverage_by_league": coverage_by_league(
+            scanned_leagues,
+            all_quotes,
+            all_rows,
+            {
+                "decisions": [
+                    decision
+                    for paper_run in paper_entries
+                    for decision in paper_run.get("decisions", [])
+                ]
+            },
+            errors,
+            polls,
+            provider_events=provider_events,
+            provider_failures=provider_failures,
+            requested_series=list(dict.fromkeys(requested_series)),
+            deferred_by_league=deferred_series_by_league,
+        ),
+        "coverage_policy": {
+            "full_game_only": True,
+            "pregame_only": True,
+            "provider_discovery_window": (
+                "one provider realtime slate per league per cycle; the SDK route has no "
+                "date or cursor parameter"
+            ),
+            "venue_pagination": "one 1000-market page per selected series; cursor is reported",
+            "integer_and_quarter_lines": "unsupported (push/split lifecycle)",
+            "soccer_three_way": "unsupported (draw payout not modeled)",
+            "exceptional_settlement": "tracked as unresolved, never inferred",
+            "budget_allocation": (
+                "one Owls request per rotated league, capped by --owls-limit; events within "
+                f"{UPCOMING_PRIORITY_SECONDS // 3600}h are prioritized"
+            ),
+            "kalshi_allocation": (
+                "market families present in fresh pregame quotes; up to rest_limit minus "
+                f"{ADAPTIVE_SETTLEMENT_RESERVE} settlement reads, rotated across cycles"
+            ),
+        },
         **summarize(all_rows),
     }
     OUT.write_text(dumps(summary) + "\n")
@@ -365,8 +874,8 @@ def main(argv=None):
     parser.add_argument("--polls", type=int, default=1)
     parser.add_argument("--interval", type=float, default=60.0)
     parser.add_argument("--league", action="append", default=[])
-    parser.add_argument("--owls-limit", type=int, default=12)
-    parser.add_argument("--rest-limit", type=int, default=24)
+    parser.add_argument("--owls-limit", type=int, default=DEFAULT_OWLS_LIMIT)
+    parser.add_argument("--rest-limit", type=int, default=DEFAULT_REST_LIMIT)
     parser.add_argument("--max-minutes", type=float, default=None)
     parser.add_argument(
         "--no-persist",
@@ -374,11 +883,18 @@ def main(argv=None):
         help="artifact-only run: do not hand the finished rows to the durable store",
     )
     parser.add_argument(
+        "--paper",
+        action="store_true",
+        help="after persistence, apply ssd-paper-ev-v1 and poll open paper settlements",
+    )
+    parser.add_argument(
         "--database-url",
         default=None,
         help="override DATABASE_URL for this run (scratch store during verification)",
     )
     args = parser.parse_args(argv)
+    if args.paper and args.no_persist:
+        parser.error("--paper requires durable persistence; do not combine it with --no-persist")
     leagues = tuple(args.league) or DEFAULT_LEAGUES
     summary = asyncio.run(
         run(
@@ -389,10 +905,21 @@ def main(argv=None):
             rest_limit=args.rest_limit,
             max_minutes=args.max_minutes,
             persist=not args.no_persist,
+            paper=args.paper,
             database_url=args.database_url,
         )
     )
-    print(json.dumps(summary["overall"], indent=2, default=str))
+    print(
+        json.dumps(
+            {
+                **summary["overall"],
+                "requests_used": summary["requests_used"],
+                "request_limits": summary["request_limits"],
+            },
+            indent=2,
+            default=str,
+        )
+    )
     return 0
 
 
