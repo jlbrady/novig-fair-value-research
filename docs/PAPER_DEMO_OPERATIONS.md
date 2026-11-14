@@ -1,5 +1,9 @@
 # Paper demo operations
 
+> **Current procedure:** the root [README](../README.md) is the canonical guide to production
+> operations, the CI/deploy pipeline (`scripts/deploy.sh`), backup and rollback. This document
+> keeps supporting detail; where the two differ, the README wins.
+
 This runbook starts the live, persistent paper strategy. It does not submit venue orders.
 The product and API terms are frozen in [PAPER_DEMO_CONTRACT.md](PAPER_DEMO_CONTRACT.md).
 
@@ -48,7 +52,7 @@ ambiguous settlement stays unresolved and is never converted into P&L.
 ## One bounded cycle
 
 Run one scan first. This spends provider quota, persists observations/opportunities, applies
-`ssd-paper-ev` (2.0.0), and polls started open positions for authoritative settlement:
+`ssd-paper-ev` (2.1.0), and polls started open positions for authoritative settlement:
 
 ```bash
 .venv/bin/python -m research.board_census \

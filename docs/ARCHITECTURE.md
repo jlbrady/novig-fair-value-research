@@ -20,6 +20,10 @@ For a buy held to binary settlement, with fair win probability `q`, executable a
 
 `expected_profit_dollars = C × (q − p) − F`
 
+_Research candidate gate (`nfr.signals`, strict capture path). The automated paper strategy
+`ssd-paper-ev` instead uses robust fair − ask − fee > 0 with no allowances; see
+[PAPER_DEMO_CONTRACT.md](PAPER_DEMO_CONTRACT.md)._
+
 `estimated_net_edge = q − p − F/C − uncertainty − latency_allowance − adverse_selection_allowance − model_risk_allowance`
 
 A candidate requires `estimated_net_edge > required_net_edge` and every mapping, fee, freshness and liquidity gate. This is profit per $1 payout, not return on invested cash; cash ROI before risk buffers would divide expected profit by `C × p + F`. Evaluation currently uses the minimum research quantity and one hypothetical fill; larger sweeps must recompute fees by actual price/quantity and rounding, and a taker exit would require a separate exit-fee model. This settlement formula assumes the reviewed exhaustive binary contract, not a push/void/split payout.
