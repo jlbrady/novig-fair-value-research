@@ -8,11 +8,13 @@ cancels or reconciles a venue order.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
+from pathlib import Path
 from typing import Any
 
 from nfr.budget import BudgetExceeded
@@ -373,6 +375,7 @@ async def settle_open_paper_trades(
     budget=None,
     database_url: str | None = None,
     max_markets: int = 10,
+    cursor_path=None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Poll a bounded set of started markets and settle only finalized yes/no results."""
@@ -395,10 +398,21 @@ async def settle_open_paper_trades(
                     }
                 )
 
-    tickers = list(dict.fromkeys(item["ticker"] for item in pending if item["ticker"]))
+    # Earliest start first (most likely to be final), rotated by a durable cursor so a slate
+    # larger than ``max_markets`` - or a postponed game that never finalizes - cannot starve
+    # the remaining positions of settlement reads.
+    ordered = sorted(
+        (item for item in pending if item["ticker"]),
+        key=lambda item: (item["started_at"], item["ticker"]),
+    )
+    all_tickers = list(dict.fromkeys(item["ticker"] for item in ordered))
+    cursor = _read_cursor(cursor_path) % len(all_tickers) if all_tickers else 0
+    tickers = (all_tickers[cursor:] + all_tickers[:cursor])[:max_markets]
+    if cursor_path is not None and all_tickers:
+        _write_cursor(cursor_path, (cursor + len(tickers)) % len(all_tickers))
     settled = unresolved = pending_count = errors = requests_used = 0
     details: list[dict[str, Any]] = []
-    for ticker in tickers[:max_markets]:
+    for ticker in tickers:
         if budget is not None:
             try:
                 budget.reserve("kalshi_rest")
@@ -487,6 +501,20 @@ async def settle_open_paper_trades(
         "errors": errors,
         "details": details,
     }
+
+
+def _read_cursor(path) -> int:
+    if path is None:
+        return 0
+    try:
+        return int(json.loads(Path(path).read_text()).get("cursor") or 0)
+    except (OSError, TypeError, ValueError):
+        return 0
+
+
+def _write_cursor(path, cursor: int) -> None:
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text(json.dumps({"cursor": cursor}) + "\n")
 
 
 def _other_side(side: str) -> str:

@@ -56,6 +56,7 @@ OUT = ARTIFACT_ROOT / "board_census.json"
 MULTIPLIERS = ARTIFACT_ROOT / "fee_multiplier_table.json"
 SERIES_CURSOR = ARTIFACT_ROOT / "paper_series_cursor.json"
 LEAGUE_CURSOR = ARTIFACT_ROOT / "paper_league_cursor.json"
+SETTLEMENT_CURSOR = ARTIFACT_ROOT / "paper_settlement_cursor.json"
 DEFAULT_LEAGUES = PAPER_LEAGUE_PRIORITY
 DEFAULT_OWLS_LIMIT = 6
 DEFAULT_REST_LIMIT = 40
@@ -813,6 +814,7 @@ async def run(
                                 budget=budget,
                                 database_url=database_url,
                                 now=scored_at,
+                                cursor_path=SETTLEMENT_CURSOR,
                             )
                         )
                 # The store is a second output, not the measurement: any failure at that
