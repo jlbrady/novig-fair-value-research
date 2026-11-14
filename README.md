@@ -139,6 +139,7 @@ taking a backup first.
 | `runner.stale: true` in `/monitoring` | Run `docker compose … ps` and `logs runner`. The supervisor restarts the worker, and `restart: unless-stopped` restarts the container. |
 | Status `waiting_budget` | The persistent window (6 h) is exhausted. `remaining_allowance` and `next_eligible_scan_at` say when it resets. Do not raise limits without checking the provider plan. |
 | Many `stale/future external data` rows | Pinnacle event refresh older than 120 s, mostly NHL. This is a real source condition, not a parser bug. |
+| A few 502s on the website for ~10 s | Expected while `scripts/deploy.sh` recreates the API container. The frontend retries once and shows the last good data as Stale. Persistent 502s: check `docker compose … ps` and `logs api`. |
 | `api/openapi.json is stale` test failure | Run `scripts/export_openapi.py` and commit the result. |
 | Status filter tests fail after a date passes | Fixtures must use far-future start times, because status is derived from the wall clock. |
 

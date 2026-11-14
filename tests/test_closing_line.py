@@ -18,9 +18,13 @@ START = datetime(2030, 5, 1, 23, 0, tzinfo=UTC)
 
 @pytest.fixture
 def store(tmp_path, monkeypatch):
+    from nfr.api import routes
+
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'clv.db'}")
     db.init_db()
-    return tmp_path
+    routes._closing_line_cache.clear()  # process-wide cache must not leak between stores
+    yield tmp_path
+    routes._closing_line_cache.clear()
 
 
 def observed(index, minutes_before_start, **overrides):
@@ -171,3 +175,21 @@ def test_report_splits_main_and_alternate_reference_lines(store):
     assert set(result["by_line_source"]) == {"main", "alternate", "unknown"}
     assert Decimal(result["by_line_source"]["main"]["mean_net_clv"]) == Decimal("0.01")
     assert Decimal(result["by_line_source"]["alternate"]["mean_net_clv"]) == Decimal("-0.02")
+
+
+def test_api_caches_the_report_for_a_short_ttl(store, monkeypatch):
+    from nfr.api import routes
+
+    routes._closing_line_cache.clear()
+    calls = []
+    real = closing_line.report
+    monkeypatch.setattr(routes.closing_line, "report", lambda **kw: calls.append(1) or real(**kw))
+    with TestClient(create_app()) as client:
+        client.get("/api/v1/evaluation/closing-line")
+        client.get("/api/v1/evaluation/closing-line")
+        monkeypatch.setattr(routes, "CLOSING_LINE_TTL_SECONDS", 0.0)
+        routes._closing_line_cache.clear()
+        client.get("/api/v1/evaluation/closing-line")
+
+    assert len(calls) == 2
+    routes._closing_line_cache.clear()
