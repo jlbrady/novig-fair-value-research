@@ -98,6 +98,7 @@ def main():
             print(dumps(control.status()))
         else:
             print(dumps(control.request_stop()))
+        return
     elif args.command == "runner-start":
         settings = Settings()
         limits = load_limits(Path("config") / "runner.yaml")
