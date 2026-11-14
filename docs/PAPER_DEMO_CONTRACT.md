@@ -33,7 +33,14 @@ The first operational strategy is intentionally small and reproducible:
 - net edge must be strictly positive and at least the recorded required threshold;
 - displayed size at the ask must cover the full computed quantity;
 - at most 20 live paper positions may be open for this strategy;
+- at most one open position per event, counted across every version of the strategy
+  (since `1.1.0`). Moneyline, spread and alternate total lines on one game are one
+  correlated bet; later qualifying lines are rejected with a `correlated exposure` reason;
 - only one position may be opened for a `(venue_ticker, selection, strategy_version)` tuple.
+
+Version history: `1.0.0` (2026-11-13) had no per-event cap; `1.1.0` (2026-11-14) adds it after
+production showed four simultaneous fee-clearing alternate totals on one NCAAF game. No live
+`1.0.0` position was ever opened, so no historical result is reinterpreted.
 
 No qualifying opportunity is a valid outcome. The system must not manufacture a trade to fill
 the page.
