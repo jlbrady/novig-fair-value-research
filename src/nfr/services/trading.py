@@ -81,6 +81,8 @@ def open_demo_trade(
     entry_observed_at: datetime | None = None,
     entry_quote_age_seconds: Decimal | None = None,
     entry_available_liquidity: Decimal | None = None,
+    entry_line_source: str | None = None,
+    entry_expected_return: Decimal | None = None,
     session=None,
 ) -> object:
     """Open a simulated position at the opportunity's latest observed price."""
@@ -123,7 +125,12 @@ def open_demo_trade(
                 entry_price=entry_price,
                 entry_fair_probability=observation.fair_probability,
                 entry_probability_edge=observation.probability_edge,
-                entry_expected_return=observation.expected_return,
+                # The strategy's own decision value wins over the stored observation figure.
+                entry_expected_return=(
+                    entry_expected_return
+                    if entry_expected_return is not None
+                    else observation.expected_return
+                ),
                 entry_fee_per_contract=observation.fee_per_contract,
                 entry_source=entry_source or observation.source,
                 entry_observed_at=entry_observed_at or observation.observed_at,
@@ -141,6 +148,9 @@ def open_demo_trade(
                     Decimal(observation.fee_per_contract or 0) * (stake / entry_price)
                 ),
                 execution_assumption=execution_assumption,
+                entry_line_source=entry_line_source
+                or (observation.allowances or {}).get("line_source"),
+                entry_observation_id=observation.observation_id,
                 settlement_status="pending",
                 data_environment=opportunity.data_environment,
             )

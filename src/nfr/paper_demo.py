@@ -2,7 +2,7 @@
 
 This module is deliberately separate from the quantitative scan and from the research
 candidate gate. It turns a scored diagnostic row into a simulated position only when the
-explicit ``ssd-paper-ev-v1`` rules in ``docs/PAPER_DEMO_CONTRACT.md`` pass. It never submits,
+explicit ``ssd-paper-ev`` rules in ``docs/PAPER_DEMO_CONTRACT.md`` pass. It never submits,
 cancels or reconciles a venue order.
 """
 
@@ -22,15 +22,22 @@ from nfr.persistence.repositories import TradeRepository
 from nfr.services import record, trading
 from nfr.sports import settlement_policy
 
-PAPER_STRATEGY_ID = "ssd-paper-ev-v1"
-# 1.1.0 (2026-11-14): at most one open position per event. Lines on one game (for example
-# four alternate totals on the same match) are one correlated bet, not four experiments.
-PAPER_STRATEGY_VERSION = "1.1.0"
+# Version history (docs/PAPER_DEMO_CONTRACT.md):
+# ssd-paper-ev-v1 1.0.0  net edge after fee AND a 4c allowance stack >= 0.5c; 20 open.
+# ssd-paper-ev-v1 1.1.0  + at most one open position per event.
+# ssd-paper-ev    2.0.0  (2026-11-14, owner decision) enter whenever the strict expected
+#                        profit fair - ask - fee is above zero, with the fee computed at the
+#                        real simulated quantity; best line per event; 50 open. No live
+#                        position existed under v1, so no historical result changes.
+PAPER_STRATEGY_ID = "ssd-paper-ev"
+PAPER_STRATEGY_VERSION = "2.0.0"
 PAPER_STAKE = Decimal("10.00")
-PAPER_MAX_OPEN = 20
+PAPER_MAX_OPEN = 50
 PAPER_MAX_OPEN_PER_EVENT = 1
 PAPER_MAX_SOURCE_AGE_SECONDS = Decimal(120)
-PAPER_MIN_NET_EDGE = Decimal("0.005")
+# Strictly positive expected profit per contract after fees; no allowance stack.
+PAPER_MIN_NET_EDGE = Decimal(0)
+REQUIRED_SCORING_VERSION = "v2-strict-ev"
 PAPER_EXECUTION_ASSUMPTION = "assumed_taker_fill_at_observed_ask"
 PAPER_UNRESOLVED_AFTER = timedelta(hours=48)
 
@@ -71,9 +78,15 @@ def paper_key(row: Mapping[str, Any]) -> str:
     return "paper:" + sha256(raw.encode()).hexdigest()[:48]
 
 
-def required_net_edge(row: Mapping[str, Any]) -> Decimal:
-    value = _decimal(row.get("required_threshold"))
-    return value if value is not None else PAPER_MIN_NET_EDGE
+def expected_profit_per_contract(row: Mapping[str, Any]) -> Decimal | None:
+    """Strict expected profit of one $1-payout contract: fair - ask - fee at real quantity."""
+
+    fair = _decimal(row.get("fair_probability"))
+    ask = _decimal(row.get("ask"))
+    fee = _decimal(row.get("fee_per_contract"))
+    if fair is None or ask is None or fee is None:
+        return None
+    return fair - ask - fee
 
 
 @dataclass(frozen=True)
@@ -107,7 +120,7 @@ def assess_row(
     now = now or datetime.now(UTC)
     ask = _decimal(row.get("ask"))
     fee = _decimal(row.get("fee_per_contract"))
-    net_edge = _decimal(row.get("net_edge"))
+    net_edge = expected_profit_per_contract(row)
     liquidity = _decimal(row.get("ask_size_contracts"))
     source_age = _decimal(row.get("source_age_seconds"))
     scheduled_start = _aware(row.get("scheduled_start"))
@@ -129,6 +142,11 @@ def assess_row(
             observed_at=observed_at,
         )
 
+    if row.get("scoring_version") != REQUIRED_SCORING_VERSION:
+        return rejection(
+            f"row was scored under {row.get('scoring_version') or 'v1'}; the fee must be "
+            f"evaluated at the simulated quantity ({REQUIRED_SCORING_VERSION})"
+        )
     if str(row.get("data_environment") or "live") != "live":
         return rejection("synthetic observations cannot enter the live paper record")
     if row.get("settlement_supported") is False or policy is None:
@@ -174,13 +192,12 @@ def assess_row(
         return rejection("displayed ask size does not cover the fixed-stake quantity")
     if fee is None or fee < 0:
         return rejection("fee evidence is unavailable or invalid")
-    threshold = required_net_edge(row)
-    if net_edge is None or net_edge <= 0 or net_edge < threshold:
-        return rejection(f"net edge {net_edge} does not clear the positive {threshold} requirement")
+    if net_edge is None or net_edge <= PAPER_MIN_NET_EDGE:
+        return rejection(f"expected profit {net_edge} per contract after the fee is not above zero")
     return PaperDecision(
         qualified=True,
         reason=(
-            "fresh, future, liquid observed ask clears fee, allowances and the paper threshold; "
+            "fresh, future, liquid observed ask has positive expected profit after the fee; "
             "entry is an assumed taker fill, not a confirmed execution"
         ),
         ask=ask,
@@ -223,7 +240,15 @@ def process_scan_rows(
         trades = TradeRepository(scoped)
         opened = duplicates = rejected = 0
         decisions: list[dict[str, Any]] = []
-        for index, row in enumerate(materialized):
+        # Best expected profit first, so when several lines on one event qualify in a scan the
+        # per-event cap keeps the most valuable one rather than whichever was listed first.
+        order = sorted(
+            range(len(materialized)),
+            key=lambda i: expected_profit_per_contract(materialized[i]) or Decimal(-1),
+            reverse=True,
+        )
+        for index in order:
+            row = materialized[index]
             outcome = outcomes[index]
             opportunity_id = outcome.get("opportunity_id")
             if not opportunity_id:
@@ -290,6 +315,8 @@ def process_scan_rows(
                 entry_observed_at=decision.observed_at,
                 entry_quote_age_seconds=decision.source_age_seconds,
                 entry_available_liquidity=decision.available_liquidity,
+                entry_line_source=row.get("line_source"),
+                entry_expected_return=decision.net_edge,
                 session=scoped,
             )
             if existing is None:
@@ -309,6 +336,7 @@ def process_scan_rows(
                     **decision.as_dict(),
                 }
             )
+        decisions.sort(key=lambda decision: decision["row"])
         return {
             "strategy_id": PAPER_STRATEGY_ID,
             "strategy_version": PAPER_STRATEGY_VERSION,

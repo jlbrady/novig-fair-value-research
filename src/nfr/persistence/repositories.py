@@ -496,6 +496,8 @@ class TradeRepository:
                 entry_available_liquidity=record.entry_available_liquidity,
                 entry_fees_total=record.entry_fees_total,
                 execution_assumption=record.execution_assumption,
+                entry_line_source=record.entry_line_source,
+                entry_observation_id=record.entry_observation_id,
                 settlement_status=record.settlement_status,
                 is_simulated=True,
                 data_environment=record.data_environment,

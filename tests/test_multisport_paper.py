@@ -43,8 +43,9 @@ def paper_row(league, ticker, sport, **overrides):
         latest_quote_received_at="2026-11-14T02:59:55+00:00",
         scored_after_receipt=True,
         source_age_seconds="5",
-        net_edge="0.0350",
-        required_threshold="0.005",
+        net_edge="0.0400",
+        required_threshold="0",
+        scoring_version="v2-strict-ev",
         settlement_supported=True,
     )
     row.update(overrides)

@@ -120,6 +120,8 @@ class DemoTradeRecord(Model):
     entry_available_liquidity: Decimal | None = None
     entry_fees_total: Decimal | None = None
     execution_assumption: str | None = None
+    entry_line_source: str | None = None
+    entry_observation_id: str | None = None
     settlement_status: Literal["pending", "resolved", "unresolved"] = "pending"
     data_environment: Environment = "live"
 

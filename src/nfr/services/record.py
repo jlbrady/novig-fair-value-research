@@ -267,6 +267,11 @@ def record_row(
             "settlement_supported",
             "settlement_policy",
             "settlement_gap",
+            # Scoring provenance (v2): which definition produced net_edge, whether the
+            # reference was Pinnacle's main or an alternate line, and the allowance diagnostic.
+            "scoring_version",
+            "line_source",
+            "allowance_adjusted_edge",
         )
         if row.get(key) is not None
     }

@@ -17,16 +17,34 @@
       "wins": 1
     }
   ],
+  "breakdown_by_line_source": [
+    {
+      "closed_trades": 4,
+      "line_source": "unknown",
+      "losses": 1,
+      "open_trades": 1,
+      "pushes": 1,
+      "realized_net_pnl": 54.6031746,
+      "realized_return_fraction": 0.13650794,
+      "total_staked": 400.0,
+      "total_trades": 5,
+      "voids": 1,
+      "wins": 1
+    }
+  ],
   "closed_trades": 4,
   "environment": "all",
   "first_opened_at": "2026-09-18T12:01:00Z",
   "last_closed_at": "2026-09-18T12:36:00Z",
   "losses": 1,
+  "open_expected_net_pnl": -8.33333333,
+  "open_staked": 100.0,
   "open_trades": 1,
   "pushes": 1,
   "realized_gross_pnl": 77.77777778,
   "realized_net_pnl": 54.6031746,
   "realized_return_fraction": 0.13650794,
+  "settled_expected_net_pnl": -66.94444444,
   "since": "2026-09-18T12:01:00Z",
   "strategy_id": null,
   "total_payout": 477.77777778,

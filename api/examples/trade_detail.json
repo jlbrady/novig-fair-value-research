@@ -7,6 +7,8 @@
   "entry_fair_probability": 0.45,
   "entry_fee_per_contract": 0.02,
   "entry_fees_total": 4.76190476,
+  "entry_line_source": null,
+  "entry_observation_id": "obs_c23f1d4876772276d0b860b4b44f0a37",
   "entry_observed_at": "2026-09-18T06:00:00Z",
   "entry_price": 0.42,
   "entry_probability_edge": 0.03,

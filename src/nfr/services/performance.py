@@ -38,6 +38,66 @@ def _strategy_filter(statement, strategy_id: str | None):
     return statement
 
 
+def _expected_total(rows) -> str | None:
+    values = [
+        Decimal(row.quantity) * Decimal(row.entry_expected_return)
+        for row in rows
+        if row.entry_expected_return is not None and row.quantity is not None
+    ]
+    return str(sum(values, Decimal(0))) if values else None
+
+
+def _breakdown(rows, key_of, label: str) -> list[dict]:
+    """Per-group counts and realized P&L; ``key_of(row)`` returns (key, extra fields)."""
+
+    groups: dict[str, dict] = {}
+    for row in rows:
+        key, extra = key_of(row)
+        bucket = groups.setdefault(
+            key,
+            {
+                **extra,
+                label: key,
+                "total_trades": 0,
+                "open_trades": 0,
+                "closed_trades": 0,
+                "wins": 0,
+                "losses": 0,
+                "pushes": 0,
+                "voids": 0,
+                "total_staked": Decimal(0),
+                "realized_net_pnl": Decimal(0),
+            },
+        )
+        bucket["total_trades"] += 1
+        if row.status == "open":
+            bucket["open_trades"] += 1
+        if row.status in SETTLED:
+            bucket["closed_trades"] += 1
+            bucket["total_staked"] += _zero(row.stake)
+            bucket["realized_net_pnl"] += _zero(row.net_pnl)
+            plural = {"won": "wins", "lost": "losses", "push": "pushes", "void": "voids"}.get(
+                row.status
+            )
+            if plural:
+                bucket[plural] += 1
+    result = []
+    for key in sorted(groups):
+        bucket = groups[key]
+        staked = bucket["total_staked"]
+        result.append(
+            {
+                **bucket,
+                "total_staked": str(staked),
+                "realized_net_pnl": str(bucket["realized_net_pnl"]),
+                "realized_return_fraction": (
+                    str(bucket["realized_net_pnl"] / staked) if staked else "0"
+                ),
+            }
+        )
+    return result
+
+
 def summary(*, strategy_id: str | None = None, environment: str = "live", session=None) -> dict:
     """Counts and sums over the demo ledger, split by status."""
 
@@ -61,55 +121,29 @@ def summary(*, strategy_id: str | None = None, environment: str = "live", sessio
         ]
         opened = [row.opened_at for row in rows if row.opened_at is not None]
         closed = [row.closed_at for row in settled if row.closed_at is not None]
-        by_league = {}
-        for row in rows:
-            event = scoped.get(EventRow, row.event_id)
-            league = event.league if event is not None else "UNKNOWN"
-            bucket = by_league.setdefault(
-                league,
-                {
-                    "sport": event.sport if event is not None else "unknown",
-                    "league": league,
-                    "total_trades": 0,
-                    "open_trades": 0,
-                    "closed_trades": 0,
-                    "wins": 0,
-                    "losses": 0,
-                    "pushes": 0,
-                    "voids": 0,
-                    "total_staked": Decimal(0),
-                    "realized_net_pnl": Decimal(0),
-                },
+
+        def event_of(row):
+            return scoped.get(EventRow, row.event_id)
+
+        def league_key(row):
+            event = event_of(row)
+            return (
+                event.league if event is not None else "UNKNOWN",
+                {"sport": event.sport if event is not None else "unknown"},
             )
-            bucket["total_trades"] += 1
-            if row.status == "open":
-                bucket["open_trades"] += 1
-            if row.status in SETTLED:
-                bucket["closed_trades"] += 1
-                bucket["total_staked"] += _zero(row.stake)
-                bucket["realized_net_pnl"] += _zero(row.net_pnl)
-                plural = {
-                    "won": "wins",
-                    "lost": "losses",
-                    "push": "pushes",
-                    "void": "voids",
-                }.get(row.status)
-                if plural:
-                    bucket[plural] += 1
-        breakdown = []
-        for league in sorted(by_league):
-            bucket = by_league[league]
-            staked = bucket["total_staked"]
-            breakdown.append(
-                {
-                    **bucket,
-                    "total_staked": str(staked),
-                    "realized_net_pnl": str(bucket["realized_net_pnl"]),
-                    "realized_return_fraction": (
-                        str(bucket["realized_net_pnl"] / staked) if staked else "0"
-                    ),
-                }
-            )
+
+        def line_key(row):
+            return (row.entry_line_source or "unknown", {})
+
+        by_league = _breakdown(rows, league_key, "league")
+        by_line_source = _breakdown(rows, line_key, "line_source")
+        open_rows = [row for row in rows if row.status == "open"]
+        expected = {
+            "open_staked": str(sum((_zero(row.stake) for row in open_rows), Decimal(0))),
+            # Estimates, never realized: quantity x entry expected profit per contract.
+            "open_expected_net_pnl": _expected_total(open_rows),
+            "settled_expected_net_pnl": _expected_total(settled),
+        }
         return {
             "environment": environment,
             "strategy_id": strategy_id,
@@ -136,7 +170,9 @@ def summary(*, strategy_id: str | None = None, environment: str = "live", sessio
             # Window the aggregates cover (R-6): earliest open to latest close.
             "since": _iso_z(min(opened)) if opened else None,
             "until": _iso_z(max(closed)) if closed else None,
-            "breakdown_by_league": breakdown,
+            "breakdown_by_league": by_league,
+            "breakdown_by_line_source": by_line_source,
+            **expected,
         }
 
     if session is not None:

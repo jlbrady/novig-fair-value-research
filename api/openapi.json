@@ -319,6 +319,10 @@
             "title": "League",
             "type": "string"
           },
+          "line_source": {
+            "title": "Line Source",
+            "type": "string"
+          },
           "market_id": {
             "title": "Market Id",
             "type": "string"
@@ -408,6 +412,7 @@
           "selection",
           "scheduled_start",
           "data_environment",
+          "line_source",
           "status",
           "entry_observation_id",
           "entry_observed_at",
@@ -435,6 +440,13 @@
               "$ref": "#/components/schemas/ClosingLineCohortDTO"
             },
             "title": "By League",
+            "type": "object"
+          },
+          "by_line_source": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ClosingLineCohortDTO"
+            },
+            "title": "By Line Source",
             "type": "object"
           },
           "close_rule": {
@@ -492,6 +504,7 @@
           "summary",
           "by_league",
           "by_family",
+          "by_line_source",
           "items"
         ],
         "title": "ClosingLineReportDTO",
@@ -709,6 +722,70 @@
           "realized_return_fraction"
         ],
         "title": "LeaguePerformanceDTO",
+        "type": "object"
+      },
+      "LineSourcePerformanceDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "closed_trades": {
+            "title": "Closed Trades",
+            "type": "integer"
+          },
+          "line_source": {
+            "title": "Line Source",
+            "type": "string"
+          },
+          "losses": {
+            "title": "Losses",
+            "type": "integer"
+          },
+          "open_trades": {
+            "title": "Open Trades",
+            "type": "integer"
+          },
+          "pushes": {
+            "title": "Pushes",
+            "type": "integer"
+          },
+          "realized_net_pnl": {
+            "title": "Realized Net Pnl",
+            "type": "number"
+          },
+          "realized_return_fraction": {
+            "title": "Realized Return Fraction",
+            "type": "number"
+          },
+          "total_staked": {
+            "title": "Total Staked",
+            "type": "number"
+          },
+          "total_trades": {
+            "title": "Total Trades",
+            "type": "integer"
+          },
+          "voids": {
+            "title": "Voids",
+            "type": "integer"
+          },
+          "wins": {
+            "title": "Wins",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "line_source",
+          "total_trades",
+          "open_trades",
+          "closed_trades",
+          "wins",
+          "losses",
+          "pushes",
+          "voids",
+          "total_staked",
+          "realized_net_pnl",
+          "realized_return_fraction"
+        ],
+        "title": "LineSourcePerformanceDTO",
         "type": "object"
       },
       "MarketSummary": {
@@ -1822,6 +1899,13 @@
             "title": "Breakdown By League",
             "type": "array"
           },
+          "breakdown_by_line_source": {
+            "items": {
+              "$ref": "#/components/schemas/LineSourcePerformanceDTO"
+            },
+            "title": "Breakdown By Line Source",
+            "type": "array"
+          },
           "closed_trades": {
             "title": "Closed Trades",
             "type": "integer"
@@ -1856,6 +1940,22 @@
             "title": "Losses",
             "type": "integer"
           },
+          "open_expected_net_pnl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open Expected Net Pnl"
+          },
+          "open_staked": {
+            "default": 0.0,
+            "title": "Open Staked",
+            "type": "number"
+          },
           "open_trades": {
             "title": "Open Trades",
             "type": "integer"
@@ -1875,6 +1975,17 @@
           "realized_return_fraction": {
             "title": "Realized Return Fraction",
             "type": "number"
+          },
+          "settled_expected_net_pnl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settled Expected Net Pnl"
           },
           "since": {
             "anyOf": [
@@ -2291,6 +2402,28 @@
               }
             ],
             "title": "Entry Fees Total"
+          },
+          "entry_line_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Line Source"
+          },
+          "entry_observation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Observation Id"
           },
           "entry_observed_at": {
             "anyOf": [

@@ -119,6 +119,8 @@ def evaluate_candidate(
     entry_fee = Decimal(entry.fee_per_contract)
     entry_fair = Decimal(entry.fair_probability)
     result: dict[str, Any] = {
+        # Pinnacle main vs alternate reference line; "unknown" for rows scored before v2.
+        "line_source": (entry.allowances or {}).get("line_source") or "unknown",
         "entry_observation_id": entry.observation_id,
         "entry_observed_at": _iso(entry.observed_at),
         "entry_ask": _text(entry_ask),
@@ -283,7 +285,9 @@ def report(
         items.sort(key=lambda item: (item["scheduled_start"], item["venue_ticker"] or ""))
         leagues: dict[str, list[dict[str, Any]]] = defaultdict(list)
         families: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        line_sources: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for item in items:
+            line_sources[item["line_source"]].append(item)
             leagues[item["league"]].append(item)
             families[f"{item['league']}:{item['market_type']}"].append(item)
         return {
@@ -298,6 +302,9 @@ def report(
             "summary": _cohort_summary(items),
             "by_league": {name: _cohort_summary(group) for name, group in sorted(leagues.items())},
             "by_family": {name: _cohort_summary(group) for name, group in sorted(families.items())},
+            "by_line_source": {
+                name: _cohort_summary(group) for name, group in sorted(line_sources.items())
+            },
             # Closed evidence first, newest first within each status group.
             "items": sorted(
                 sorted(items, key=lambda item: item["scheduled_start"], reverse=True),

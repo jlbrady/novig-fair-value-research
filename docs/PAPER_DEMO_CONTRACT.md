@@ -18,29 +18,34 @@ trade sizing, execution assumptions, settlement and P&L.
 - Missing, stale, ambiguous or exceptional settlement remains unresolved. It is never mapped to
   win, loss, push or void without authoritative venue evidence.
 
-## Strategy `ssd-paper-ev-v1`
+## Strategy `ssd-paper-ev` (current version `2.0.0`)
 
-The first operational strategy is intentionally small and reproducible:
+Owner decision, 2026-11-14: enter whenever the trade is strictly profitable in expectation
+after the real fee. There is no allowance stack.
 
-- fixed simulated stake: `$10.00` per qualifying contract selection;
-- quantity: `stake / observed_ask`, with no rounding credit;
+- fixed simulated stake: `$10.00` per position; quantity `stake / observed_ask`;
 - entry: observed Kalshi ask, labelled as an assumed taker fill;
-- fee: the backend's recorded per-contract fee times quantity;
-- source reference age must be at most 120 seconds at scoring time;
-- the reference must be valid and scored after receipt;
+- fee: Kalshi's per-order fee `ceil_to_cent(0.07 × M × Q × P × (1−P))` at that quantity `Q`,
+  where `M` is the series multiplier (census scoring `v2-strict-ev`; rows scored under v1 used a
+  1-contract fee and are refused);
+- **expected profit per contract = fair probability − ask − fee; it must be strictly > 0**;
+- the source reference must be valid, at most 120 seconds old and scored after receipt;
 - the event must not have started, and the market must not be in-play;
-- executable ask, fee and net edge must be present;
-- net edge must be strictly positive and at least the recorded required threshold;
-- displayed size at the ask must cover the full computed quantity;
-- at most 20 live paper positions may be open for this strategy;
-- at most one open position per event, counted across every version of the strategy
-  (since `1.1.0`). Moneyline, spread and alternate total lines on one game are one
-  correlated bet; later qualifying lines are rejected with a `correlated exposure` reason;
-- only one position may be opened for a `(venue_ticker, selection, strategy_version)` tuple.
+- displayed size at the ask must cover the full quantity;
+- at most one open position per event, counted across versions. When several lines on an event
+  qualify in one scan, the highest expected profit is taken first;
+- at most 50 open positions; one position per `(venue_ticker, selection, strategy_version)`;
+- each trade records `entry_line_source` (`main` or `alternate` Pinnacle line) and
+  `entry_observation_id`.
 
-Version history: `1.0.0` (2026-11-13) had no per-event cap; `1.1.0` (2026-11-14) adds it after
-production showed four simultaneous fee-clearing alternate totals on one NCAAF game. No live
-`1.0.0` position was ever opened, so no historical result is reinterpreted.
+The census still reports `allowance_adjusted_edge` (expected profit minus the 4¢ stack of
+uncertainty, latency, adverse selection and model risk) as a diagnostic. The
+`/evaluation/closing-line` report and settled results decide whether the small edges are
+real.
+
+Version history: `ssd-paper-ev-v1` `1.0.0` (2026-11-13) required net edge after fee *and*
+allowances ≥ 0.5¢ with 20 open. `1.1.0` (2026-11-14) added the per-event cap. Neither opened a
+live position. `ssd-paper-ev` `2.0.0` (2026-11-14) is the strict-profit rule above.
 
 No qualifying opportunity is a valid outcome. The system must not manufacture a trade to fill
 the page.

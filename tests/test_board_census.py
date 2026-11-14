@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 from nfr.config import Risk, Strategy
 from nfr.domain import Event, Market, Quote
+from nfr.kalshi import fee_per_contract
 from research.board_census import (
     DECISION,
     SERIES_BY_LEAGUE,
@@ -206,9 +207,19 @@ def test_rows_carry_ask_fair_fee_allowance_and_stay_diagnostic():
         # the recorded ask must be one of the venue's own asks for this side
         assert row["ask"] in {row["venue_yes_ask"], row["venue_no_ask"]}
         assert row["fee_per_contract"] is not None
-        assert row["net_edge"] == str(
-            Decimal(row["raw_edge"]) - Decimal(row["fee_per_contract"]) - Decimal(row["allowance"])
+        # Scoring v2: net_edge is the strict expected profit after the fee; the allowance
+        # stack survives only as a separate diagnostic.
+        assert row["scoring_version"] == "v2-strict-ev"
+        assert row["net_edge"] == str(Decimal(row["raw_edge"]) - Decimal(row["fee_per_contract"]))
+        assert row["allowance_adjusted_edge"] == str(
+            Decimal(row["net_edge"]) - Decimal(row["allowance"])
         )
+        # The fee is Kalshi's per-order fee at the $10 simulated quantity, not 1 contract.
+        ask = Decimal(row["ask"])
+        quantity = Decimal("10.00") / ask
+        assert Decimal(row["evaluated_quantity"]) == quantity
+        assert row["fee_per_contract"] == str(fee_per_contract(ask, quantity, Strategy()))
+        assert Decimal(row["fee_per_contract"]) < fee_per_contract(ask, Decimal(1), Strategy())
         # Identity keys required by the durable store (spec section 4a): a row without
         # participants or start time must be rejectable, so the producer always emits them.
         assert row["sport"] == "americanfootball"

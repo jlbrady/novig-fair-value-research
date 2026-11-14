@@ -153,3 +153,21 @@ def test_api_serves_live_only_by_default(store):
     assert live["summary"]["candidates"] == 1
     assert {item["data_environment"] for item in live["items"]} == {"live"}
     assert both.json()["summary"]["candidates"] == 2
+
+
+def test_report_splits_main_and_alternate_reference_lines(store):
+    record.record_scan(
+        [
+            observed(0, 100, line_source="main", **edge("0.5300")),
+            observed(0, 5, line_source="main", **edge("0.5300")),
+            observed(1, 100, line_source="alternate", **edge("0.5300")),
+            observed(1, 5, line_source="alternate", **edge("0.5000")),
+            observed(2, 100, **edge("0.5300")),  # v1 row without provenance
+        ]
+    )
+
+    result = closing_line.report(now=START + timedelta(minutes=1))
+
+    assert set(result["by_line_source"]) == {"main", "alternate", "unknown"}
+    assert Decimal(result["by_line_source"]["main"]["mean_net_clv"]) == Decimal("0.01")
+    assert Decimal(result["by_line_source"]["alternate"]["mean_net_clv"]) == Decimal("-0.02")
