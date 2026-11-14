@@ -72,6 +72,7 @@ state from a venue-authoritative settlement. See
 | GET | `/api/v1/performance/summary` | counts and sums over settled demo trades |
 | GET | `/api/v1/performance/series` | cumulative realized P&L per day or hour |
 | GET | `/api/v1/monitoring` | runner health, persistent budget and prospective paper-record summary |
+| GET | `/api/v1/evaluation/closing-line` | closing-line value (`clv-v1`) of fee-clearing candidates; evidence, not P&L |
 
 ### Query parameters
 
@@ -91,6 +92,32 @@ max 200), `offset`.
 `/performance/summary`: `strategy_id`, `environment`.
 `/performance/series`: `strategy_id`, `environment`, `since`, `bucket=day|hour`.
 `/monitoring`: none; it is read-only and side-effect free.
+`/evaluation/closing-line`: `environment`, `lookback_days` (1–90, default 30),
+`close_window_minutes` (1–180, default 30), `limit` (default 100).
+
+### Closing-line value (`clv-v1`)
+
+Measures whether apparent edges were real, using only stored observations. It makes no
+provider request and shows no trade or realised profit.
+
+- **Candidate / entry**: the first observation of a market side with a valid fresh reference
+  whose `raw_edge` exceeds `fee_per_contract`. Allowances are *not* applied, because this
+  measures whether they are needed.
+- **Close**: the last valid observation of that side strictly before `scheduled_start`, used
+  only once the event has started and only if it lies within `close_window_minutes` of the
+  start. Otherwise the status is `awaiting_close` (not started) or `censored` (no near-start
+  observation). Nothing at or after the start is read, so there is no look-ahead.
+- `gross_clv = close_fair_probability − entry_ask`, and `net_clv = gross_clv − entry_fee_per_contract`.
+  These are per-contract dollars on a $1 payout. `fair_move` is the reference's own move, and
+  `venue_move` is the executable ask's move.
+- `mean_net_clv_by_event` averages each event first and then averages the events, so
+  correlated lines on one game count once. `sample_sufficient` becomes true at
+  `min_events_for_evidence` (30) closed events. Below that, treat means as anecdotes.
+
+Interpretation: a sustained positive event-clustered net CLV that exceeds its standard error
+supports the reference-price method, and is the evidence needed before the allowance stack is
+revisited under a new strategy version. A mean near zero or negative means the apparent edges
+are noise or adverse selection, and the conservative stack is justified.
 
 List responses always use the same envelope:
 

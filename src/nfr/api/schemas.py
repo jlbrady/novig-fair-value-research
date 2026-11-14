@@ -270,3 +270,77 @@ class HealthDTO(DTO):
     schema_version: str = "unknown"
     data_environment: Environment = "live"
     last_ingest_at: dict[str, str] = {}
+
+
+ClosingLineStatus = Literal["closed", "awaiting_close", "censored"]
+
+
+class ClosingLineCohortDTO(DTO):
+    """Aggregates for one cohort. Means are null until a candidate has closed."""
+
+    candidates: int
+    awaiting_close: int
+    censored: int
+    closed: int
+    closed_events: int
+    mean_net_clv_by_event: OptionalNumber = None
+    standard_error_by_event: OptionalNumber = None
+    mean_net_clv: OptionalNumber = None
+    median_net_clv: OptionalNumber = None
+    positive_share: OptionalNumber = None
+    mean_entry_raw_edge: OptionalNumber = None
+    mean_fair_move: OptionalNumber = None
+    sample_sufficient: bool
+
+
+class ClosingLineItemDTO(DTO):
+    opportunity_id: str
+    event_id: str
+    market_id: str
+    event_name: str
+    sport: str
+    league: str
+    market_type: str
+    strike: OptionalNumber = None
+    selection: str
+    venue_ticker: str | None = None
+    scheduled_start: str
+    data_environment: str
+    status: ClosingLineStatus
+    entry_observation_id: str
+    entry_observed_at: str
+    entry_ask: Number
+    entry_fee_per_contract: Number
+    entry_fair_probability: Number
+    entry_raw_edge: Number
+    entry_net_edge: OptionalNumber = None
+    close_observation_id: str | None = None
+    close_observed_at: str | None = None
+    close_minutes_before_start: OptionalNumber = None
+    close_fair_probability: OptionalNumber = None
+    close_ask: OptionalNumber = None
+    gross_clv: OptionalNumber = None
+    net_clv: OptionalNumber = None
+    fair_move: OptionalNumber = None
+    venue_move: OptionalNumber = None
+
+
+class ClosingLineReportDTO(DTO):
+    """Closing-line value of fee-clearing candidates (methodology ``clv-v1``).
+
+    Evidence about whether apparent edges are real, computed from stored observations
+    only. It is not a trade record and not realised profit.
+    """
+
+    methodology_version: str
+    generated_at: str
+    environment: str
+    lookback_days: int
+    close_window_minutes: int
+    min_events_for_evidence: int
+    entry_rule: str
+    close_rule: str
+    summary: ClosingLineCohortDTO
+    by_league: dict[str, ClosingLineCohortDTO]
+    by_family: dict[str, ClosingLineCohortDTO]
+    items: list[ClosingLineItemDTO]
