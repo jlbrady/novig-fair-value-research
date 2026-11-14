@@ -327,3 +327,28 @@ def test_summary_counts_only_valid_references_and_keeps_invalid_reasons():
     assert summary["overall"]["net_positive"] == 1
     assert summary["overall"]["invalid_reasons"] == ["provider freshness exceeds limit"]
     assert summary["by_family"]["MLB:MONEY"]["valid_references"] == 0
+
+
+def test_owls_reads_drop_to_one_when_the_monthly_quota_is_nearly_spent(tmp_path):
+    from research.board_census import owls_limit_for_quota, stored_owls_monthly_remaining
+
+    summary = tmp_path / "board_census.json"
+    summary.write_text(
+        json.dumps(
+            {
+                "provider_rate_limits": {
+                    "NHL": {"x-ratelimit-remaining-month": "8500"},
+                    "NBA": {"x-ratelimit-remaining-month": "8499"},
+                    "EPL": {},
+                }
+            }
+        )
+    )
+
+    remaining = stored_owls_monthly_remaining(summary)
+
+    assert remaining == 8499
+    assert owls_limit_for_quota(6, remaining) == 1
+    assert owls_limit_for_quota(6, 299_137) == 6
+    assert owls_limit_for_quota(6, None) == 6  # no evidence: keep the configured limit
+    assert stored_owls_monthly_remaining(tmp_path / "missing.json") is None

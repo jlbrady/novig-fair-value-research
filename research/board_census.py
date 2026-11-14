@@ -78,6 +78,12 @@ KALSHI_429_RETRY_DELAY_SECONDS = 2.0
 KALSHI_MAX_DISCOVERY_ATTEMPTS = 2
 ADAPTIVE_SETTLEMENT_RESERVE = 3
 UPCOMING_PRIORITY_SECONDS = 6 * 3600
+# Owls allows 300,000 requests per month and reports what is left in
+# x-ratelimit-remaining-month. The runner budgets only short windows, so when the previous
+# cycle saw less than about one normal day (6/min x 1440) left, drop to one read per cycle
+# so the most urgent league keeps flowing instead of the source going dark at exhaustion.
+OWLS_MONTHLY_RESERVE = 9_000
+OWLS_LOW_QUOTA_LIMIT = 1
 
 # Series observed in saved public listings (data/raw/kalshi_rest.jsonl). The sport profiles
 # carry one series each, so a census that only used them would silently skip the moneyline and
@@ -645,6 +651,28 @@ def append_rows(rows, path=ROWS):
         handle.writelines(dumps(row) + "\n" for row in rows)
 
 
+def stored_owls_monthly_remaining(path=OUT):
+    """Lowest x-ratelimit-remaining-month the previous cycle observed, or ``None``."""
+
+    try:
+        payload = json.loads(Path(path).read_text())
+    except (OSError, TypeError, ValueError):
+        return None
+    values = []
+    for headers in (payload.get("provider_rate_limits") or {}).values():
+        try:
+            values.append(int((headers or {}).get("x-ratelimit-remaining-month")))
+        except (TypeError, ValueError):
+            continue
+    return min(values) if values else None
+
+
+def owls_limit_for_quota(owls_limit, monthly_remaining):
+    if monthly_remaining is not None and monthly_remaining < OWLS_MONTHLY_RESERVE:
+        return min(owls_limit, OWLS_LOW_QUOTA_LIMIT)
+    return owls_limit
+
+
 def stored_next_events(path=OUT):
     """Read the prior cycle's earliest starts for urgency-first league rotation."""
 
@@ -675,6 +703,9 @@ async def run(
     """
     settings = Settings()
     store = Store(settings.data_dir)
+    owls_monthly_remaining = stored_owls_monthly_remaining()
+    requested_owls_limit = owls_limit
+    owls_limit = owls_limit_for_quota(owls_limit, owls_monthly_remaining)
     risk = Risk(reference_max_age_seconds=RESEARCH_POLICY_SECONDS, book_max_age_seconds=60)
     strategy = Strategy()
     multipliers = load_multipliers()
@@ -850,6 +881,13 @@ async def run(
         "league_request_counts": dict(league_request_counts),
         "next_event_by_league": next_event_by_league,
         "provider_rate_limits": provider_rate_limits,
+        "owls_quota_guard": {
+            "previous_monthly_remaining": owls_monthly_remaining,
+            "reserve": OWLS_MONTHLY_RESERVE,
+            "requested_owls_limit": requested_owls_limit,
+            "applied_owls_limit": owls_limit,
+            "throttled": owls_limit < requested_owls_limit,
+        },
         "series": list(dict.fromkeys(requested_series)),
         "supported_series": supported_series,
         "adaptive_series": adaptive_runs,
