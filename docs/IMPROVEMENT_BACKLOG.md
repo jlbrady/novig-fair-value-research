@@ -4,13 +4,23 @@ Work that is valuable but blocked, premature or larger than one cycle. Prioritie
 **important** (do next), **worthwhile** (soon), **future** (only if evidence demands).
 Anything requiring user authorisation is marked as such.
 
+## Ranked next steps (2026-11-14 review)
+
+The API is deployed, the frontend reads it, and the runner polls every minute. The binding
+question is no longer infrastructure. It is whether any edge survives costs.
+
+| Rank | Item | Evidence / reason |
+| --- | --- | --- |
+| 1 | Read `/api/v1/evaluation/closing-line` once ≥30 events have closed | 38 fee-clearing candidates were awaiting their close on 2026-11-14. A sustained positive event-clustered net CLV above its standard error is the only basis for a new strategy version with a smaller allowance stack. A CLV near zero or negative says the stack is justified and the Pinnacle-vs-Kalshi pregame approach has no edge. |
+| 2 | Compute the fee at the simulated quantity | The census computes the fee for a 1-contract order (the cent-rounding worst case), but paper entries are about $10, or about 20 contracts. At a 0.41 ask that overstates the fee by about 0.3¢ per contract, and paper P&L inherits the overstatement. Store the fee basis with each observation so old and new definitions never mix in one column. |
+| 3 | Near-start coverage for CLV | NHL produced 4,562 of 5,380 stale rejections on 2026-11-14 (Pinnacle event refresh older than 120 s). Check how many candidates end `censored` and, if it is common, give leagues with events starting within 45 minutes extra Owls slots within the 6/minute budget. |
+| 4 | Alternate-line de-vig | Many top candidates are Kalshi alternate totals matched to Pinnacle alternate lines, whose vig is higher and less symmetric. Report CLV split by `main` versus `alternate` before trusting them. |
+| 5 | Tennis retirement and NFL tie rules | Kalshi and Pinnacle may settle a retirement or a tie differently. This is rare, but the difference is an unmodelled settlement gap. |
+
 ## Blocked — needs the user
 
 | Item | Priority | Blocker | What unblocks it |
 | --- | --- | --- | --- |
-| Deploy the read API for the MVP | important | No hosting decision or credentials; spending requires authorisation | A host (or a machine you control) plus `DATABASE_URL`, `API_ALLOWED_ORIGINS`, `API_DEFAULT_ENVIRONMENT` |
-| Point the deployed frontend at that API | important | Depends on the API URL | `RESEARCH_API_BASE_URL` set server-side in the frontend host, then redeploy |
-| MVP data policy | important | Product decision | Choose synthetic seed, backfilled real rows, or budgeted live ingestion |
 | Sharp source covering props / wide families | worthwhile | New subscription (spending) | The only reopening condition for the broader hypothesis |
 | Account fee precision / rebate tier | future | Account-holder action | Confirms whether the conservative $0.01 model can be tightened |
 
