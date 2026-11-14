@@ -272,11 +272,16 @@ def record_row(
             "scoring_version",
             "line_source",
             "allowance_adjusted_edge",
+            "robust_fair_probability",
         )
         if row.get(key) is not None
     }
     if row.get("fair_valid") is not None:
         allowances["fair_valid"] = bool(row.get("fair_valid"))
+    if isinstance(row.get("devig_probabilities"), dict):
+        allowances["devig_probabilities"] = {
+            str(key): str(value) for key, value in row["devig_probabilities"].items()
+        }
     if row.get("fair_reason"):
         allowances["fair_reason"] = str(row["fair_reason"])
 

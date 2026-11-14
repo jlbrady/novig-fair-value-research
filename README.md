@@ -16,17 +16,20 @@ cancels or reconciles a real order, and none should be added.
 
 | Term | Meaning |
 | --- | --- |
-| Fair probability | Pinnacle two-way price, de-vigged multiplicatively (each side's implied probability divided by their sum). |
+| Fair probability | Pinnacle two-way price, de-vigged proportionally (each side's implied probability divided by their sum). The **robust fair** is the least favourable of the proportional, power and Shin de-vigs. Proportional alone over-weights longshots. |
 | Raw edge | fair probability − Kalshi executable ask for that side (the YES ask, or the NO ask, which sits on the YES bid). |
 | Fee | Kalshi taker fee `ceil_to_cent(0.07 × M × Q × P × (1−P))` for the whole simulated order (Q ≈ $10 / ask), divided by Q. |
-| Net edge / EV | fair − ask − fee: the strict expected profit per $1-payout contract. The old 4¢ allowance stack is kept only as the `allowance_adjusted_edge` diagnostic. |
-| Paper entry | `ssd-paper-ev` `2.0.0` (see `docs/PAPER_DEMO_CONTRACT.md`): enters whenever EV is above 0 on a fresh, liquid, settleable pregame market. It assumes a $10 taker fill at the observed ask. This is an **assumption, not a confirmed execution**. Limits: one position per event (the best line), 50 open. |
+| Net edge / EV | robust fair − ask − fee: the strict expected profit per $1-payout contract. The old 4¢ allowance stack is kept only as the `allowance_adjusted_edge` diagnostic. |
+| Paper entry | `ssd-paper-ev` `2.1.0` (see `docs/PAPER_DEMO_CONTRACT.md`): enters whenever EV is above 0 on a fresh, liquid, settleable pregame market. It assumes a $10 taker fill at the observed ask. This is an **assumption, not a confirmed execution**. Limits: one position per event (the best line), 50 open. |
 | Open position | A paper entry whose event has not received a finalized Kalshi result. |
 | Realized P&L | Settled paper trades only: `quantity × settlement price − stake − fees`. Settlement uses only Kalshi's finalized `yes`/`no` result. Anything else stays `unresolved`. |
 | Closing-line value | `GET /api/v1/evaluation/closing-line` (`clv-v1`): for each candidate whose raw edge beat the fee, it reports whether the last valid pre-start Pinnacle price confirmed the edge. This is evidence about the method, not P&L. |
 | Synthetic | Seeded demo rows (`data_environment = synthetic`), for local development and tests only. Production holds none: they were purged on 2026-11-14, and `scripts/purge_synthetic.py --apply` removes any that appear. |
 
-**Current evidence (2026-11-14).** v2 opened 16 live paper positions in its first cycles. The
+**Current evidence (2026-11-14).** Version 2.0.0, which used proportional de-vig only, opened 27
+live positions in its first hour, nearly all 8–28¢ longshots that are not profitable under power
+or Shin de-vig. Version 2.1.0 requires profit under all three methods. The 2.0.0 trades settle
+unchanged as a control group. The
 edges are small: replayed over the day's observations, v2 would have entered about 34 events,
 with a median expected profit of 0.45¢ per contract (about 9¢ per $10 trade) and a maximum of
 1.6¢. Edges this small are within reference-price noise, so settled results and the

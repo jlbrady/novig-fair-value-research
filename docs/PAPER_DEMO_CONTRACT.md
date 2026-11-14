@@ -18,7 +18,7 @@ trade sizing, execution assumptions, settlement and P&L.
 - Missing, stale, ambiguous or exceptional settlement remains unresolved. It is never mapped to
   win, loss, push or void without authoritative venue evidence.
 
-## Strategy `ssd-paper-ev` (current version `2.0.0`)
+## Strategy `ssd-paper-ev` (current version `2.1.0`)
 
 Owner decision, 2026-11-14: enter whenever the trade is strictly profitable in expectation
 after the real fee. There is no allowance stack.
@@ -28,7 +28,10 @@ after the real fee. There is no allowance stack.
 - fee: Kalshi's per-order fee `ceil_to_cent(0.07 × M × Q × P × (1−P))` at that quantity `Q`,
   where `M` is the series multiplier (census scoring `v2-strict-ev`; rows scored under v1 used a
   1-contract fee and are refused);
-- **expected profit per contract = fair probability − ask − fee; it must be strictly > 0**;
+- **expected profit per contract = robust fair probability − ask − fee; it must be strictly
+  > 0**. The robust fair probability is the least favourable of the proportional, power and
+  Shin de-vigs of Pinnacle's two-way price (census scoring `v3-robust-devig`). A trade
+  qualifies only if it is profitable whichever standard method is right;
 - the source reference must be valid, at most 120 seconds old and scored after receipt;
 - the event must not have started, and the market must not be in-play;
 - displayed size at the ask must cover the full quantity;
@@ -45,7 +48,11 @@ real.
 
 Version history: `ssd-paper-ev-v1` `1.0.0` (2026-11-13) required net edge after fee *and*
 allowances ≥ 0.5¢ with 20 open. `1.1.0` (2026-11-14) added the per-event cap. Neither opened a
-live position. `ssd-paper-ev` `2.0.0` (2026-11-14) is the strict-profit rule above.
+live position. `ssd-paper-ev` `2.0.0` (2026-11-14) applied the strict-profit rule with
+proportional de-vig only. It opened 27 positions in its first hour, nearly all 8–28¢ longshots
+whose edge disappeared under power or Shin de-vig (the favourite–longshot bias of proportional
+de-vig). Those trades keep version `2.0.0` and settle normally, which makes them a measured
+control group. `2.1.0` (2026-11-14) adds the robust de-vig.
 
 No qualifying opportunity is a valid outcome. The system must not manufacture a trade to fill
 the page.

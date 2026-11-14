@@ -66,7 +66,10 @@ DECISION = "DIAGNOSTIC_ONLY"
 # is the strict expected profit per contract: fair - ask - fee. The allowance stack is kept
 # as the separate ``allowance_adjusted_edge`` diagnostic. v1 rows (no ``scoring_version``)
 # used a 1-contract fee and net_edge = raw - fee - allowances.
-SCORING_VERSION = "v2-strict-ev"
+# v3 (2026-11-14): net_edge uses ``robust_fair_probability``, the least favourable of the
+# proportional, power and Shin de-vigs. Proportional de-vig over-weights longshots, and v2's
+# first live trades were almost all 8-28c longshots whose edge vanished under the other two.
+SCORING_VERSION = "v3-robust-devig"
 # Simulated entry size; the fee is evaluated at stake / ask contracts.
 EVALUATION_STAKE = Decimal("10.00")
 KALSHI_DISCOVERY_INTERVAL_SECONDS = 1.1
@@ -368,7 +371,14 @@ def dislocation_rows(pairs, markets, now, risk, strategy, multipliers):
                 + strategy.model_risk_allowance
             )
             raw_edge = fair.probability - ask[0] if ask else None
-            net_edge = raw_edge - fee if raw_edge is not None and fee is not None else None
+            robust_fair = (
+                fair.robust_probability
+                if fair.robust_probability is not None
+                else (fair.probability)
+            )
+            net_edge = (
+                robust_fair - ask[0] - fee if raw_edge is not None and fee is not None else None
+            )
             rows.append(
                 {
                     "received_at": now.isoformat(),
@@ -405,6 +415,10 @@ def dislocation_rows(pairs, markets, now, risk, strategy, multipliers):
                     "venue_no_bid": kalshi.get("no_bid_dollars"),
                     "venue_no_ask": kalshi.get("no_ask_dollars"),
                     "fair_probability": str(fair.probability),
+                    "robust_fair_probability": str(robust_fair),
+                    "devig_probabilities": {
+                        method: str(value) for method, value in fair.method_probabilities.items()
+                    },
                     "fair_valid": fair.valid,
                     "fair_reason": fair.reason,
                     "uncertainty": str(fair.uncertainty),
@@ -422,7 +436,8 @@ def dislocation_rows(pairs, markets, now, risk, strategy, multipliers):
                     "fee_multiplier": str(multiplier),
                     "allowance": str(allowance) if ask else None,
                     "raw_edge": str(raw_edge) if raw_edge is not None else None,
-                    # Strict expected profit per $1-payout contract after the real fee.
+                    # Strict expected profit per $1-payout contract after the real fee, under
+                    # the least favourable de-vig.
                     "net_edge": str(net_edge) if net_edge is not None else None,
                     "allowance_adjusted_edge": (
                         str(net_edge - allowance) if net_edge is not None else None

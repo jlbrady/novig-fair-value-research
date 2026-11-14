@@ -202,3 +202,8 @@ class FairValue(Model):
     method: str = "proportional-v1/equal-fresh-sources"
     valid: bool
     reason: str
+    # Same side's probability under each standard two-way de-vig, averaged over sources, and
+    # the least favourable of them. Proportional de-vig over-weights longshots; a trade that is
+    # profitable only under one method is not strictly profitable.
+    method_probabilities: dict[str, Decimal] = {}
+    robust_probability: Decimal | None = None

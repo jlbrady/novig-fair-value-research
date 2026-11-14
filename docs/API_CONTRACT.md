@@ -33,7 +33,10 @@ observation). Since scoring `v2-strict-ev` (2026-11-14) the fee is evaluated at 
 $10 quantity (`evaluated_quantity`), and the allowance stack is reported separately as
 `allowances.allowance_adjusted_edge`. Rows with a null `evaluated_quantity` are v1 rows: their fee
 is for one contract and their net edge includes the allowances. `allowances.line_source` is
-`main` or `alternate` (the Pinnacle line used as the reference). It is **signed**: a negative value is a valid, common observation. Fees use the
+`main` or `alternate` (the Pinnacle line used as the reference). Since scoring `v3-robust-devig`, `net_edge` uses
+`allowances.robust_fair_probability`, the minimum of the proportional, power and Shin de-vigs
+(each one is kept in `allowances.devig_probabilities`). `fair_probability` remains the
+proportional value. It is **signed**: a negative value is a valid, common observation. Fees use the
 venue's published model `ceil(M × 0.07 × C × P × (1−P))` (maker `0.0175`) resolved per series;
 the observation carries the resolved `fee_per_contract` so a client never recomputes it.
 
