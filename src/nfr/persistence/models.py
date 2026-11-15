@@ -186,6 +186,8 @@ class ObservationRow(Base):
         Index("ix_observations_opportunity_observed", "opportunity_id", "observed_at"),
         Index("ix_observations_observed_at", "observed_at"),
         Index("ix_observations_market_selection_observed", "market_id", "selection", "observed_at"),
+        Index("ix_observations_environment_observed", "data_environment", "observed_at"),
+        Index("ix_observations_source_ingested", "source", "ingested_at"),
     )
 
 
