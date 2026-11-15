@@ -4,15 +4,24 @@ Work that is valuable but blocked, premature or larger than one cycle. Prioritie
 **important** (do next), **worthwhile** (soon), **future** (only if evidence demands).
 Anything requiring user authorisation is marked as such.
 
-## Ranked next steps (updated 2026-11-14, 21:00 ET)
+## Ranked next steps (updated 2026-11-15, 18:30 ET)
 
 Strategy history today: 2.0.0 (strict EV, proportional de-vig), 2.1.0 (robust de-vig),
 2.2.0 (0.5¢ drift haircut; opened no trades), 2.3.0 (haircut back to zero, owner decision).
 Infrastructure: withdrawn alternate lines dropped before pricing (`32e91c7`) and the 9
 affected trades flagged (`entry_audit`); SQLite WAL and observation indexes (observation
-listing 4–10 s → ~0.4 s); hourly gzip rotation of raw archives.
+listing 4–10 s → ~0.4 s); hourly gzip rotation of raw archives. Later on 2026-11-15:
+`ssd-paper-maker` 1.0.0 ran and was retired (stale-reference defect; no edge once stale bids
+are cancelled).
 
-### Evidence so far (2026-11-15 ~01:45Z)
+**The main open risk is reference lag.** News (injuries, scratches, lineups) reaches Kalshi
+traders within seconds; we see Pinnacle once a cycle (~60 s) and accept a reference up to
+120 s old. After taker entries the Pinnacle fair moved −0.97¢ toward Kalshi while Kalshi
+moved +0.37¢ (41 clean closed trades): the gap usually closes by Pinnacle catching up, i.e.
+Kalshi was right first. Our "edges" are partly the market knowing something our reference
+does not yet show. Ranks 1–4 attack this, offline first.
+
+### Evidence so far (2026-11-15 ~23:30Z)
 
 | Measure | Result | Read it as |
 | --- | --- | --- |
@@ -24,6 +33,8 @@ listing 4–10 s → ~0.4 s); hourly gzip rotation of raw archives.
 | Maker simulation `maker-sim-v0`, margin 0 (808 orders, 342 closed) | 8% filled; filled bids +0.44¢ ± 0.42¢ (15 events); fair moved −0.57¢ after fill | adverse selection is real |
 | Maker simulation, margin 0.5¢ | 6% filled; **+1.05¢ ± 0.38¢ (12 events)**; main lines +0.52¢ ± 0.43¢ | the only positive lead; 4 margins tested, so partly luck |
 | Maker simulation `maker-sim-v1`, stale bids cancelled after 120 s, margin 0.5¢ | 41 fills, every fill scored: **−0.06¢ ± 0.41¢ (19 events)**; Kalshi-mid check −0.76¢ ± 0.44¢ | the maker lead was survivorship; no edge |
+| Paper-trade CLV, `clv-trades-v1`, clean entries, 2026-11-15 23:30Z (42 events) | −0.20¢ ± 0.28¢; Pinnacle fair moved −0.97¢ after entry, Kalshi +0.37¢ | no taker edge; the reference lags the venue |
+| `ssd-paper-maker` 1.0.0 live (20 fills) | 10 fills on bids unconfirmed 15 min – 15 h; 7 censored out of the score | retired 2026-11-15 |
 | Same sides bought at the ask | −2.09¢ ± 0.04¢ (66 events) | the taker cost: spread + 1.75¢ fee |
 
 Kalshi fees (public `GET /series`, 2026-11-14): every series we trade (NBA, NFL, NHL,
@@ -32,15 +43,22 @@ order pays 0.0175 × P × (1−P) (a quarter of the taker fee), not zero.
 
 | Rank | Item | Evidence / reason |
 | --- | --- | --- |
-| 1 | ~~Prospective maker paper strategy~~ — **retired 2026-11-15** | 1.0.0 kept bids resting on lines that had left the feed; half its fills were those, and they were censored out of the score. With stale bids cancelled (`maker-sim-v1` fresh_reference) filled bids are −0.06¢ ± 0.41¢ (19 events). See `docs/PAPER_DEMO_CONTRACT.md`. Lesson for any resting-order idea: cancel when the reference is not freshly confirmed, and score every fill. |
-| 2 | Re-run both CLV reports after Sunday's NFL slate | `/api/v1/evaluation/closing-line?entered_after=2026-11-15T00:22:00Z` and `/api/v1/evaluation/closing-line/trades` (clean rows); `python3 research/maker_simulation.py` on the server. Also check the `censored` share near kickoff. |
-| 3 | Persistence filter | Require an edge on two or three consecutive cycles before entry; test offline with the reports above first. |
-| 4 | Shrink the fair toward the Kalshi mid | Pinnacle moved against entries by ~0.5–1¢ while Kalshi barely moved: the venue price carries information. Fit `w × Pinnacle + (1 − w) × Kalshi mid` once a few hundred events have closed. |
-| 5 | Stake sizing | Fractional Kelly on the edge, only once ranks 1–2 show a positive edge. |
-| 6 | Disk | Done 2026-11-15: deploys keep the newest 3 backups of each kind (owner-approved; 4.46 GB freed), raw archives rotate hourly with gzip. Remaining growth is the database, ~28 MB/hour; revisit observation archiving when free space falls below 15 GB. |
-| 7 | Opportunities endpoint latency | 1.3–2.3 s per 200-row page (latest-observation subquery and metrics per opportunity); the frontend cache hides it. |
-| 8 | Tennis retirement and NFL tie semantics against Pinnacle | Kalshi pays scalar on a retirement (settled correctly); Pinnacle's reference assumes its own rules. |
-| 9 | Frontend | `origin/codex-customizable-dashboard-preview` (2 unmerged commits, home board) needs an owner decision. |
+| 1 | **Reference-lag study (offline harness)** | One read-only script over stored observations + raw Kalshi snapshots that replays every taker candidate and scores each filter below by closing-line value, clustered by event, against the unfiltered baseline. Pre-register each filter's single threshold before looking; report every filter tried. No provider requests. |
+| 2 | Kalshi-move ("news") guard | Skip an entry when the Kalshi side's mid or last price moved by ≥ N¢ since the previous cycle (or ≥ N¢ within the reference's age) while the Pinnacle fair did not. That is the signature of news our reference has not shown yet. Tested in rank 1; ship as a new taker version only if it improves CLV by ≥ 2 SE. |
+| 3 | Edge-size sanity cap | Very large apparent edges (DAL@CLE +23¢) have almost always been stale or withdrawn references, not opportunities. Measure CLV by raw-edge bucket in rank 1; cap or require extra freshness above the bucket where CLV turns negative. |
+| 4 | Blend the fair toward the Kalshi mid | Since Kalshi tends to lead, use `w × Pinnacle + (1 − w) × Kalshi mid`; fit `w` on the rank 1 data (needs a few hundred closed events for a stable fit). Shrinks fake edges, and any real ones. |
+| 5 | Persistence filter | Require the edge on two or three consecutive cycles. Cheap to test in rank 1, but it lengthens exposure to lag, so it may hurt; test, don't assume. |
+| 6 | Reference age at entry | Report CLV by reference age at entry (0–30, 30–60, 60–120 s) and Owls' own refresh cadence. Only if losses concentrate in older references, tighten the 120 s limit or poll Owls more often **within the existing 300k/month plan** (no extra spending). |
+| 7 | Retired maker: labels and flags | Headline totals still sum taker and the retired maker. Flag the 10 stale-reference maker fills via `entry_audit` (flag, don't delete), label the Results maker panel "Retired", and show taker-only totals first. |
+| 8 | Stop rule for the taker | Pre-register now: if taker clean CLV is still ≤ 0 at 100 closed events after any rank 2–5 change ships, stop opening new taker paper trades and report the null result rather than keep tuning. |
+| 9 | Home dashboard slow loads | Correct since frontend #12, but about every 2 min one visitor waits 5–9 s while the board rebuilds (Vercel's background refresh fails). Serve the cached board immediately with its "Last sync" time and let the client fetch a fresh one on mount. |
+| 10 | Re-run CLV reports after each big slate | `/api/v1/evaluation/closing-line/trades` (clean rows) and `?entered_after=2026-11-15T00:22:00Z`; watch the `censored` share near kickoff. Routine, not a project. |
+| 11 | Stake sizing | Fractional Kelly on the edge, only once something shows a positive edge. |
+| 12 | Disk | Done 2026-11-15: deploys keep the newest 3 backups of each kind (owner-approved; 4.46 GB freed), raw archives rotate hourly with gzip. Remaining growth is the database, ~28 MB/hour; revisit observation archiving when free space falls below 15 GB. |
+| 13 | Opportunities endpoint latency | 1.3–2.3 s per 200-row page (latest-observation subquery and metrics per opportunity); the frontend cache hides it. |
+| 14 | Tennis retirement and NFL tie semantics against Pinnacle | Kalshi pays scalar on a retirement (settled correctly); Pinnacle's reference assumes its own rules. |
+| 15 | Frontend | `origin/codex-customizable-dashboard-preview` (2 unmerged commits, home board) needs an owner decision. |
+| — | ~~Prospective maker paper strategy~~ — **retired 2026-11-15** | 1.0.0 kept bids resting on lines that had left the feed; half its fills were those, and they were censored out of the score. With stale bids cancelled (`maker-sim-v1` fresh_reference) filled bids are −0.06¢ ± 0.41¢ (19 events). See `docs/PAPER_DEMO_CONTRACT.md`. Lesson for any resting-order idea: cancel when the reference is not freshly confirmed, and score every fill. |
 
 ## Blocked — needs the user
 
