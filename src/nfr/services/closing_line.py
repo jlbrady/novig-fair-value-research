@@ -218,9 +218,14 @@ def report(
     lookback: timedelta = DEFAULT_LOOKBACK,
     close_window: timedelta = DEFAULT_CLOSE_WINDOW,
     limit: int = 100,
+    entered_after: datetime | None = None,
     session=None,
 ) -> dict[str, Any]:
-    """CLV evaluation of fee-clearing candidates for events starting inside ``lookback``."""
+    """CLV evaluation of fee-clearing candidates for events starting inside ``lookback``.
+
+    ``entered_after`` ignores entry observations before that instant, so the report can be
+    restricted to data recorded after a pricing fix (close observations are unaffected).
+    """
 
     now = now or datetime.now(UTC)
     if now.tzinfo is None:
@@ -242,6 +247,8 @@ def report(
                 .where(ObservationRow.opportunity_id == opportunity.opportunity_id)
                 .order_by(ObservationRow.observed_at)
             ).all()
+            if entered_after is not None:
+                observations = [o for o in observations if o.observed_at >= entered_after]
             if not any(_fee_clearing(observation) for observation in observations):
                 continue
             # Close candidates include observations that never had a positive raw edge and so
