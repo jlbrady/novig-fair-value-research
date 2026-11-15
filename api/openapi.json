@@ -1977,6 +1977,13 @@
             "title": "Breakdown By Line Source",
             "type": "array"
           },
+          "breakdown_by_strategy_version": {
+            "items": {
+              "$ref": "#/components/schemas/StrategyVersionPerformanceDTO"
+            },
+            "title": "Breakdown By Strategy Version",
+            "type": "array"
+          },
           "closed_trades": {
             "title": "Closed Trades",
             "type": "integer"
@@ -2389,6 +2396,70 @@
           "state_dir"
         ],
         "title": "RunnerHealth",
+        "type": "object"
+      },
+      "StrategyVersionPerformanceDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "closed_trades": {
+            "title": "Closed Trades",
+            "type": "integer"
+          },
+          "losses": {
+            "title": "Losses",
+            "type": "integer"
+          },
+          "open_trades": {
+            "title": "Open Trades",
+            "type": "integer"
+          },
+          "pushes": {
+            "title": "Pushes",
+            "type": "integer"
+          },
+          "realized_net_pnl": {
+            "title": "Realized Net Pnl",
+            "type": "number"
+          },
+          "realized_return_fraction": {
+            "title": "Realized Return Fraction",
+            "type": "number"
+          },
+          "strategy_version": {
+            "title": "Strategy Version",
+            "type": "string"
+          },
+          "total_staked": {
+            "title": "Total Staked",
+            "type": "number"
+          },
+          "total_trades": {
+            "title": "Total Trades",
+            "type": "integer"
+          },
+          "voids": {
+            "title": "Voids",
+            "type": "integer"
+          },
+          "wins": {
+            "title": "Wins",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "strategy_version",
+          "total_trades",
+          "open_trades",
+          "closed_trades",
+          "wins",
+          "losses",
+          "pushes",
+          "voids",
+          "total_staked",
+          "realized_net_pnl",
+          "realized_return_fraction"
+        ],
+        "title": "StrategyVersionPerformanceDTO",
         "type": "object"
       },
       "TradeDTO": {

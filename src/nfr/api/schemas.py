@@ -248,6 +248,20 @@ class EntryAuditPerformanceDTO(DTO):
     realized_return_fraction: Number
 
 
+class StrategyVersionPerformanceDTO(DTO):
+    strategy_version: str
+    total_trades: int
+    open_trades: int
+    closed_trades: int
+    wins: int
+    losses: int
+    pushes: int
+    voids: int
+    total_staked: Number
+    realized_net_pnl: Number
+    realized_return_fraction: Number
+
+
 class PerformanceSummaryDTO(DTO):
     environment: str
     strategy_id: str | None = None
@@ -274,6 +288,7 @@ class PerformanceSummaryDTO(DTO):
     breakdown_by_line_source: list[LineSourcePerformanceDTO] = Field(default_factory=list)
     # "clean" vs flagged entries (see TradeDTO.entry_audit), so results can exclude bad data.
     breakdown_by_entry_audit: list[EntryAuditPerformanceDTO] = Field(default_factory=list)
+    breakdown_by_strategy_version: list[StrategyVersionPerformanceDTO] = Field(default_factory=list)
     # Estimates (quantity x entry expected profit per contract), never realized results.
     open_staked: Number = Decimal(0)
     open_expected_net_pnl: OptionalNumber = None
