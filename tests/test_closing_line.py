@@ -193,3 +193,24 @@ def test_api_caches_the_report_for_a_short_ttl(store, monkeypatch):
 
     assert len(calls) == 2
     routes._closing_line_cache.clear()
+
+
+def test_entered_after_ignores_earlier_entries(store):
+    record.record_scan(
+        [
+            observed(0, 180, **edge("0.5300")),  # fee-clearing, but before the cutoff
+            observed(0, 120, **edge("0.5400")),  # first fee-clearing entry after it
+            observed(0, 10, **edge("0.5250", ask="0.5100")),
+            observed(1, 180, **edge("0.5300")),  # only clears the fee before the cutoff
+            observed(1, 10, **edge("0.5050")),
+        ]
+    )
+    cutoff = START - timedelta(minutes=150)
+
+    result = closing_line.report(now=START + timedelta(hours=1), entered_after=cutoff)
+    [item] = result["items"]
+
+    assert item["entry_observed_at"] == (START - timedelta(minutes=120)).isoformat().replace(
+        "+00:00", "Z"
+    )
+    assert len(closing_line.report(now=START + timedelta(hours=1))["items"]) == 2

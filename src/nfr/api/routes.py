@@ -532,15 +532,21 @@ def closing_line_report(
     lookback_days: Annotated[int, Query(ge=1, le=90)] = 30,
     close_window_minutes: Annotated[int, Query(ge=1, le=180)] = 30,
     limit: Limit = 100,
+    entered_after: datetime | None = None,
 ) -> ClosingLineReportDTO:
     """Closing-line value of fee-clearing candidates (``clv-v1``), from stored observations.
+
+    ``entered_after`` (ISO-8601 with offset) restricts entries to observations at or after
+    that instant, e.g. to exclude data recorded before a pricing fix.
 
     Answers whether apparent edges that beat the fee were confirmed by the reference price
     at the close. It reads no provider and is evidence about the method, not realised P&L.
     """
 
     resolved = _environment(environment or default_environment())
-    key = (resolved, lookback_days, close_window_minutes, limit)
+    if entered_after is not None and entered_after.tzinfo is None:
+        raise HTTPException(status_code=422, detail="entered_after needs a UTC offset")
+    key = (resolved, lookback_days, close_window_minutes, limit, entered_after)
     with _closing_line_lock:
         cached = _closing_line_cache.get(key)
         if cached is not None and time.monotonic() < cached[0]:
@@ -551,6 +557,7 @@ def closing_line_report(
                 lookback=timedelta(days=lookback_days),
                 close_window=timedelta(minutes=close_window_minutes),
                 limit=limit,
+                entered_after=entered_after,
                 session=session,
             )
         )
