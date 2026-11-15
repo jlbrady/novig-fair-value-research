@@ -137,6 +137,9 @@ def summary(*, strategy_id: str | None = None, environment: str = "live", sessio
 
         by_league = _breakdown(rows, league_key, "league")
         by_line_source = _breakdown(rows, line_key, "line_source")
+        by_entry_audit = _breakdown(
+            rows, lambda row: (row.entry_audit or "clean", {}), "entry_audit"
+        )
         open_rows = [row for row in rows if row.status == "open"]
         expected = {
             "open_staked": str(sum((_zero(row.stake) for row in open_rows), Decimal(0))),
@@ -172,6 +175,7 @@ def summary(*, strategy_id: str | None = None, environment: str = "live", sessio
             "until": _iso_z(max(closed)) if closed else None,
             "breakdown_by_league": by_league,
             "breakdown_by_line_source": by_line_source,
+            "breakdown_by_entry_audit": by_entry_audit,
             **expected,
         }
 

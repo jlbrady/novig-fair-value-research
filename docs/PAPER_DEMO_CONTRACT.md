@@ -94,6 +94,20 @@ instead of inventing it.
 was recorded. `payout`, `gross_pnl`, `net_pnl` and `return_fraction` retain their v1 meanings and
 are populated only when `settlement_status = "resolved"`.
 
+## Entry audit (`entry_audit`)
+
+A post-hoc data-quality flag on a trade; null means no known problem. It never changes the
+trade's entry fields, status or P&L, and `breakdown_by_entry_audit` in the performance
+summary reports `clean` and flagged trades separately.
+
+- `withdrawn_reference_line`: the entry was priced from a Pinnacle alternate line whose own
+  `last_seen` lagged the market's by more than 60 s, i.e. a line Pinnacle had withdrawn.
+  The census priced such lines until commit `32e91c7` (2026-11-14). Example: DAL@CLE,
+  Cleveland -4.5 priced from a quote last seen 202 minutes before entry, a fair of 40% for
+  a contract nearer 15%. `scripts/flag_withdrawn_entries.py` replays each spread/total
+  entry against the raw Owls payload and sets the flag (`--apply`); a dry run prints every
+  verdict. These trades still settle normally; they are not evidence about the strategy.
+
 ## Settlement
 
 The only automated settlement source in this phase is the public Kalshi market record:

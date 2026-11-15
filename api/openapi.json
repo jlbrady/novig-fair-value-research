@@ -510,6 +510,70 @@
         "title": "ClosingLineReportDTO",
         "type": "object"
       },
+      "EntryAuditPerformanceDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "closed_trades": {
+            "title": "Closed Trades",
+            "type": "integer"
+          },
+          "entry_audit": {
+            "title": "Entry Audit",
+            "type": "string"
+          },
+          "losses": {
+            "title": "Losses",
+            "type": "integer"
+          },
+          "open_trades": {
+            "title": "Open Trades",
+            "type": "integer"
+          },
+          "pushes": {
+            "title": "Pushes",
+            "type": "integer"
+          },
+          "realized_net_pnl": {
+            "title": "Realized Net Pnl",
+            "type": "number"
+          },
+          "realized_return_fraction": {
+            "title": "Realized Return Fraction",
+            "type": "number"
+          },
+          "total_staked": {
+            "title": "Total Staked",
+            "type": "number"
+          },
+          "total_trades": {
+            "title": "Total Trades",
+            "type": "integer"
+          },
+          "voids": {
+            "title": "Voids",
+            "type": "integer"
+          },
+          "wins": {
+            "title": "Wins",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entry_audit",
+          "total_trades",
+          "open_trades",
+          "closed_trades",
+          "wins",
+          "losses",
+          "pushes",
+          "voids",
+          "total_staked",
+          "realized_net_pnl",
+          "realized_return_fraction"
+        ],
+        "title": "EntryAuditPerformanceDTO",
+        "type": "object"
+      },
       "EventSummary": {
         "additionalProperties": false,
         "properties": {
@@ -1892,6 +1956,13 @@
             ],
             "title": "Average Entry Probability Edge"
           },
+          "breakdown_by_entry_audit": {
+            "items": {
+              "$ref": "#/components/schemas/EntryAuditPerformanceDTO"
+            },
+            "title": "Breakdown By Entry Audit",
+            "type": "array"
+          },
           "breakdown_by_league": {
             "items": {
               "$ref": "#/components/schemas/LeaguePerformanceDTO"
@@ -2347,6 +2418,17 @@
           "demo_trade_id": {
             "title": "Demo Trade Id",
             "type": "string"
+          },
+          "entry_audit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Audit"
           },
           "entry_available_liquidity": {
             "anyOf": [
