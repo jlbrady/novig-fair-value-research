@@ -537,7 +537,13 @@ def maker_orders(
 ) -> PaperOrderReportDTO:
     """Simulated resting orders of ``ssd-paper-maker``: counts, fill rate and recent orders."""
 
-    from nfr.paper_maker import MAKER_MARGIN, MAKER_STRATEGY_ID, MAKER_STRATEGY_VERSION
+    from nfr.paper_maker import (
+        MAKER_ACTIVE,
+        MAKER_MARGIN,
+        MAKER_RETIREMENT_REASON,
+        MAKER_STRATEGY_ID,
+        MAKER_STRATEGY_VERSION,
+    )
     from nfr.persistence.models import PaperOrderRow
 
     resolved = _environment(environment or default_environment())
@@ -553,7 +559,15 @@ def maker_orders(
             .group_by(PaperOrderRow.status)
         ).all()
     }
-    decided = sum(counts.get(key, 0) for key in ("filled", "cancelled", "expired"))
+    retired = int(
+        session.scalar(
+            select(func.count()).where(
+                *filters, PaperOrderRow.close_reason == MAKER_RETIREMENT_REASON
+            )
+        )
+        or 0
+    )
+    decided = sum(counts.get(key, 0) for key in ("filled", "cancelled", "expired")) - retired
     listing = select(PaperOrderRow).where(*filters)
     if status:
         listing = listing.where(PaperOrderRow.status == status)
@@ -564,6 +578,9 @@ def maker_orders(
         margin=MAKER_MARGIN,
         counts_by_status=counts,
         fill_rate=(Decimal(counts.get("filled", 0)) / Decimal(decided)) if decided else None,
+        active=MAKER_ACTIVE,
+        retirement_reason=None if MAKER_ACTIVE else MAKER_RETIREMENT_REASON,
+        retired_cancelled=retired,
         items=[PaperOrderDTO.model_validate(row) for row in rows],
     )
 
