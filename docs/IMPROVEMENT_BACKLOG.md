@@ -36,7 +36,7 @@ order pays 0.0175 × P × (1−P) (a quarter of the taker fee), not zero.
 | 3 | Persistence filter | Require an edge on two or three consecutive cycles before entry; test offline with the reports above first. |
 | 4 | Shrink the fair toward the Kalshi mid | Pinnacle moved against entries by ~0.5–1¢ while Kalshi barely moved: the venue price carries information. Fit `w × Pinnacle + (1 − w) × Kalshi mid` once a few hundred events have closed. |
 | 5 | Stake sizing | Fractional Kelly on the edge, only once ranks 1–2 show a positive edge. |
-| 6 | Disk: backup pruning (needs owner approval) | Each deploy backup includes an ~800 MB database copy (50 files, 4.2 GB on 2026-11-14). Proposed: keep the newest 3 of each kind. Not automated because it deletes files. Raw archives now rotate hourly with gzip; the database grows ~28 MB/hour. |
+| 6 | Disk | Done 2026-11-15: deploys keep the newest 3 backups of each kind (owner-approved; 4.46 GB freed), raw archives rotate hourly with gzip. Remaining growth is the database, ~28 MB/hour; revisit observation archiving when free space falls below 15 GB. |
 | 7 | Opportunities endpoint latency | 1.3–2.3 s per 200-row page (latest-observation subquery and metrics per opportunity); the frontend cache hides it. |
 | 8 | Tennis retirement and NFL tie semantics against Pinnacle | Kalshi pays scalar on a retirement (settled correctly); Pinnacle's reference assumes its own rules. |
 | 9 | Frontend | `origin/codex-customizable-dashboard-preview` (2 unmerged commits, home board) needs an owner decision. |
