@@ -4,40 +4,42 @@ Work that is valuable but blocked, premature or larger than one cycle. Prioritie
 **important** (do next), **worthwhile** (soon), **future** (only if evidence demands).
 Anything requiring user authorisation is marked as such.
 
-## Ranked next steps (updated 2026-11-14, 20:10 ET)
+## Ranked next steps (updated 2026-11-14, 21:00 ET)
 
-Done today: strict-profit strategy with a real-size fee (`ssd-paper-ev` 2.0.0), robust
-de-vig (2.1.0), adverse-drift haircut (2.2.0); withdrawn alternate lines dropped before
-pricing, and the 9 trades entered on them flagged (`entry_audit`); per-event cap;
-main/alternate, version and entry-quality splits; closing-line report; settlement rotation
-and scalar payouts; synthetic rows purged; CI and `scripts/deploy.sh`.
+Strategy history today: 2.0.0 (strict EV, proportional de-vig), 2.1.0 (robust de-vig),
+2.2.0 (0.5¢ drift haircut; opened no trades), 2.3.0 (haircut back to zero, owner decision).
+Infrastructure: withdrawn alternate lines dropped before pricing (`32e91c7`) and the 9
+affected trades flagged (`entry_audit`); SQLite WAL and observation indexes (observation
+listing 4–10 s → ~0.4 s); hourly gzip rotation of raw archives.
 
-### What the evidence says (38 closed events, `clv-v1`, 2026-11-14)
+### Evidence so far (2026-11-15 ~01:45Z)
 
-- Taker entries at the first fee-clearing observation have a closing-line value of
-  **+0.03¢ ± 0.20¢** per contract by event: no demonstrated edge. The report still includes
-  candidates priced from withdrawn alternate lines before commit `32e91c7`, so the
-  alternate cohort (+0.58¢ ± 0.22¢, 15 events) is not trustworthy until it is re-measured on
-  events that both opened and closed after that fix.
-- After a side is flagged, Pinnacle's fair value moves against it by 0.49¢ ± 0.21¢. This is
-  selection bias (a winner's curse), now a cost in 2.2.0.
-- By entry net edge: under 0.5¢, +0.02¢ ± 0.16¢ (36 events); 0.5–1.5¢, +0.42¢ ± 0.90¢
-  (8 events); over 1.5¢, +2.25¢ ± 1.30¢ (4 events). Larger edges may be real, but the samples
-  are small and include withdrawn-line candidates.
-- Realized: 11 settled trades, +$29.99, driven by two longshot wins. Not evidence.
+| Measure | Result | Read it as |
+| --- | --- | --- |
+| Candidate CLV, `clv-v1` (38 events, all data) | +0.03¢ ± 0.20¢ | no taker edge |
+| Candidate CLV after the fix (`entered_after=2026-11-15T00:22:00Z`, 6 events) | +2.6¢ ± 1.8¢ | far too small |
+| Paper-trade CLV, `clv-trades-v1`, valid entries (22 events) | −0.25¢ ± 0.40¢; fair moved −0.96¢ after entry | no taker edge |
+| Withdrawn-line trades (7 events) | "+0.73¢" | meaningless: their closes were often the same ghost line |
+| Realized (11 settled) | +$29.99 (two longshot wins) | noise |
+| Maker simulation `maker-sim-v0`, margin 0 (808 orders, 342 closed) | 8% filled; filled bids +0.44¢ ± 0.42¢ (15 events); fair moved −0.57¢ after fill | adverse selection is real |
+| Maker simulation, margin 0.5¢ | 6% filled; **+1.05¢ ± 0.38¢ (12 events)**; main lines +0.52¢ ± 0.43¢ | the only positive lead; 4 margins tested, so partly luck |
+| Same sides bought at the ask | −2.09¢ ± 0.04¢ (66 events) | the taker cost: spread + 1.75¢ fee |
+
+Kalshi fees (public `GET /series`, 2026-11-14): every series we trade (NBA, NFL, NHL,
+NCAAF game/spread/total) is `quadratic_with_maker_fees` with multiplier 1, so a resting
+order pays 0.0175 × P × (1−P) (a quarter of the taker fee), not zero.
 
 | Rank | Item | Evidence / reason |
 | --- | --- | --- |
-| 1 | Re-measure closing-line value on post-fix data | Call `/api/v1/evaluation/closing-line?entered_after=2026-11-15T00:22:00Z` (entries observed after `32e91c7`) once 30 or more such events have closed. Until then the alternate-line cohort and the over-1.5¢ bucket are contaminated. Then re-estimate `PAPER_ADVERSE_DRIFT`. |
-| 2 | Passive (maker) entry simulation | The taker pays the spread and the fee: `fee = 0.07 × P × (1−P)` is 1.75¢ at 50¢, as large as the typical raw edge (mean 2.25¢). Resting a bid at or below `robust fair − drift − maker fee` earns the spread instead. It needs a fill model: `tests/test_passive_fill_measurement.py` and `data/raw/kalshi_horizon_trades.jsonl` are the starting point (a bid fills only when a later trade prints at or through it), and adverse selection on fills must be measured the same way as closing-line value. This is the method most likely to change the answer. |
-| 3 | Persistence filter | Require the edge to be present on N consecutive cycles before entry (N = 2 or 3). One-cycle edges are where a stale Kalshi or Pinnacle quote is most likely. Test offline on stored observations with the closing-line report before adopting. |
-| 4 | Shrink the fair value toward the Kalshi mid | Kalshi's price moved toward our side by only +0.19¢ on average while Pinnacle moved away by 0.49¢: the market price carries information. A blended fair `w × Pinnacle + (1 − w) × Kalshi mid`, with `w` fitted to minimise closing-line error, generalises the fixed drift haircut. Needs a few hundred closed events. |
-| 5 | Stake sizing | Flat $10 ignores edge size. Fractional Kelly on the haircut edge, `f = k × edge / (1 − ask)` with k ≈ 0.25 and a cap, only once rank 1 shows a positive edge; with zero edge Kelly stakes nothing. |
-| 6 | Evaluate settled results by version | 2.0.0 (27 trades, longshots) vs 2.1.0 vs 2.2.0, clean entries only, against `settled_expected_net_pnl`. Dozens of correlated-by-slate bets prove nothing either way; read with closing-line value. |
-| 7 | Near-start coverage | Check the share of candidates that end `censored`. If common, give leagues with an event starting within 45 minutes extra Owls slots. |
-| 8 | API latency under runner load | One CPU and a 780 MB SQLite file: list endpoints take 1–10 s while the runner writes. The frontend now hides this with a 15 s cache. Index review, WAL checkpointing and pruning old observations would fix the cause. |
-| 9 | Tennis retirement and NFL tie semantics against Pinnacle | Kalshi pays scalar on a retirement (settled correctly). Pinnacle's reference price assumes its own rules. |
-| 10 | Frontend | `origin/codex-customizable-dashboard-preview` (2 unmerged commits, home board) needs an owner decision. |
+| 1 | Prospective maker paper strategy | Turn `research/maker_simulation.py` into a live paper strategy (`ssd-paper-maker`) that records a resting bid each cycle (margin 0.5¢), cancels on adverse moves, and fills by the same conservative rule from the next `/markets` snapshots. Run it beside the taker strategy so its result accumulates out of sample; the 12-event lead must survive data it was not chosen on. No extra provider requests: it reads the snapshots the runner already fetches. |
+| 2 | Re-run both CLV reports after Sunday's NFL slate | `/api/v1/evaluation/closing-line?entered_after=2026-11-15T00:22:00Z` and `/api/v1/evaluation/closing-line/trades` (clean rows); `python3 research/maker_simulation.py` on the server. Also check the `censored` share near kickoff. |
+| 3 | Persistence filter | Require an edge on two or three consecutive cycles before entry; test offline with the reports above first. |
+| 4 | Shrink the fair toward the Kalshi mid | Pinnacle moved against entries by ~0.5–1¢ while Kalshi barely moved: the venue price carries information. Fit `w × Pinnacle + (1 − w) × Kalshi mid` once a few hundred events have closed. |
+| 5 | Stake sizing | Fractional Kelly on the edge, only once ranks 1–2 show a positive edge. |
+| 6 | Disk: backup pruning (needs owner approval) | Each deploy backup includes an ~800 MB database copy (50 files, 4.2 GB on 2026-11-14). Proposed: keep the newest 3 of each kind. Not automated because it deletes files. Raw archives now rotate hourly with gzip; the database grows ~28 MB/hour. |
+| 7 | Opportunities endpoint latency | 1.3–2.3 s per 200-row page (latest-observation subquery and metrics per opportunity); the frontend cache hides it. |
+| 8 | Tennis retirement and NFL tie semantics against Pinnacle | Kalshi pays scalar on a retirement (settled correctly); Pinnacle's reference assumes its own rules. |
+| 9 | Frontend | `origin/codex-customizable-dashboard-preview` (2 unmerged commits, home board) needs an owner decision. |
 
 ## Blocked — needs the user
 
