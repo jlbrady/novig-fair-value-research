@@ -89,8 +89,9 @@ condition is not reached, so Owls polling is unchanged.
 
 **Where the lag comes from.** Across 610,124 valid observations in the last two days the
 reference age at scoring is p10 38 s, median 65 s, p90 116 s; 6% are under 30 s, none over
-120 s. Even the freshest decile is over half a minute old, so most of the lag is upstream
-of our 60 s cycle (Pinnacle → Owls), not only our polling.
+120 s. Ages include our own polling gap, but even the freshest decile is over half a minute
+old, so a large part of the lag is upstream (Pinnacle → Owls → us) and faster polling alone
+would not remove it.
 
 **Secondary (clean paper trades, 28 events).** −1.02¢ ± 0.44¢; Pinnacle moved −1.42¢,
 Kalshi +0.21¢. The [2, 4¢) bucket (−1.90¢ ± 0.75¢, 11 events) is worse than [0, 2¢)
