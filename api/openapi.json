@@ -1887,6 +1887,261 @@
         "title": "PaperCoverageLeague",
         "type": "object"
       },
+      "PaperOrderDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "close_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Reason"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "contract_side": {
+            "title": "Contract Side",
+            "type": "string"
+          },
+          "demo_trade_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Demo Trade Id"
+          },
+          "event_id": {
+            "title": "Event Id",
+            "type": "string"
+          },
+          "fee_per_contract": {
+            "title": "Fee Per Contract",
+            "type": "number"
+          },
+          "fill_ask": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill Ask"
+          },
+          "fill_ask_size": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill Ask Size"
+          },
+          "fill_evidence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill Evidence"
+          },
+          "fill_last_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill Last Price"
+          },
+          "fill_volume_delta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill Volume Delta"
+          },
+          "last_confirmed_at": {
+            "title": "Last Confirmed At",
+            "type": "string"
+          },
+          "last_robust_fair": {
+            "title": "Last Robust Fair",
+            "type": "number"
+          },
+          "line_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line Source"
+          },
+          "max_unconfirmed_seconds": {
+            "title": "Max Unconfirmed Seconds",
+            "type": "number"
+          },
+          "order_id": {
+            "title": "Order Id",
+            "type": "string"
+          },
+          "placed_ask": {
+            "title": "Placed Ask",
+            "type": "number"
+          },
+          "placed_at": {
+            "title": "Placed At",
+            "type": "string"
+          },
+          "placed_expected_profit": {
+            "title": "Placed Expected Profit",
+            "type": "number"
+          },
+          "placed_robust_fair": {
+            "title": "Placed Robust Fair",
+            "type": "number"
+          },
+          "price": {
+            "title": "Price",
+            "type": "number"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "number"
+          },
+          "scheduled_start": {
+            "title": "Scheduled Start",
+            "type": "string"
+          },
+          "selection": {
+            "title": "Selection",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "strategy_id": {
+            "title": "Strategy Id",
+            "type": "string"
+          },
+          "strategy_version": {
+            "title": "Strategy Version",
+            "type": "string"
+          },
+          "venue_ticker": {
+            "title": "Venue Ticker",
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_id",
+          "strategy_id",
+          "strategy_version",
+          "status",
+          "venue_ticker",
+          "contract_side",
+          "selection",
+          "event_id",
+          "scheduled_start",
+          "price",
+          "quantity",
+          "fee_per_contract",
+          "placed_at",
+          "placed_ask",
+          "placed_robust_fair",
+          "placed_expected_profit",
+          "last_confirmed_at",
+          "last_robust_fair",
+          "max_unconfirmed_seconds"
+        ],
+        "title": "PaperOrderDTO",
+        "type": "object"
+      },
+      "PaperOrderReportDTO": {
+        "additionalProperties": false,
+        "description": "Simulated resting orders of the maker paper strategy. Never sent to a venue.",
+        "properties": {
+          "counts_by_status": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts By Status",
+            "type": "object"
+          },
+          "fill_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill Rate"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PaperOrderDTO"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "margin": {
+            "title": "Margin",
+            "type": "number"
+          },
+          "strategy_id": {
+            "title": "Strategy Id",
+            "type": "string"
+          },
+          "strategy_version": {
+            "title": "Strategy Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "strategy_id",
+          "strategy_version",
+          "margin",
+          "counts_by_status",
+          "items"
+        ],
+        "title": "PaperOrderReportDTO",
+        "type": "object"
+      },
       "PerformancePointDTO": {
         "additionalProperties": false,
         "properties": {
@@ -1975,6 +2230,13 @@
               "$ref": "#/components/schemas/LineSourcePerformanceDTO"
             },
             "title": "Breakdown By Line Source",
+            "type": "array"
+          },
+          "breakdown_by_strategy": {
+            "items": {
+              "$ref": "#/components/schemas/StrategyPerformanceDTO"
+            },
+            "title": "Breakdown By Strategy",
             "type": "array"
           },
           "breakdown_by_strategy_version": {
@@ -2398,6 +2660,70 @@
         "title": "RunnerHealth",
         "type": "object"
       },
+      "StrategyPerformanceDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "closed_trades": {
+            "title": "Closed Trades",
+            "type": "integer"
+          },
+          "losses": {
+            "title": "Losses",
+            "type": "integer"
+          },
+          "open_trades": {
+            "title": "Open Trades",
+            "type": "integer"
+          },
+          "pushes": {
+            "title": "Pushes",
+            "type": "integer"
+          },
+          "realized_net_pnl": {
+            "title": "Realized Net Pnl",
+            "type": "number"
+          },
+          "realized_return_fraction": {
+            "title": "Realized Return Fraction",
+            "type": "number"
+          },
+          "strategy_id": {
+            "title": "Strategy Id",
+            "type": "string"
+          },
+          "total_staked": {
+            "title": "Total Staked",
+            "type": "number"
+          },
+          "total_trades": {
+            "title": "Total Trades",
+            "type": "integer"
+          },
+          "voids": {
+            "title": "Voids",
+            "type": "integer"
+          },
+          "wins": {
+            "title": "Wins",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "strategy_id",
+          "total_trades",
+          "open_trades",
+          "closed_trades",
+          "wins",
+          "losses",
+          "pushes",
+          "voids",
+          "total_staked",
+          "realized_net_pnl",
+          "realized_return_fraction"
+        ],
+        "title": "StrategyPerformanceDTO",
+        "type": "object"
+      },
       "StrategyVersionPerformanceDTO": {
         "additionalProperties": false,
         "properties": {
@@ -2643,6 +2969,10 @@
             "title": "Status",
             "type": "string"
           },
+          "strategy_id": {
+            "title": "Strategy Id",
+            "type": "string"
+          },
           "strategy_version": {
             "title": "Strategy Version",
             "type": "string"
@@ -2676,6 +3006,7 @@
         },
         "required": [
           "demo_trade_id",
+          "strategy_id",
           "strategy_version",
           "entry_audit",
           "line_source",
@@ -2710,6 +3041,13 @@
               "$ref": "#/components/schemas/ClosingLineCohortDTO"
             },
             "title": "By Line Source",
+            "type": "object"
+          },
+          "by_strategy": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ClosingLineCohortDTO"
+            },
+            "title": "By Strategy",
             "type": "object"
           },
           "by_strategy_version": {
@@ -2771,6 +3109,7 @@
           "close_rule",
           "summary",
           "clean_summary",
+          "by_strategy",
           "by_strategy_version",
           "by_entry_audit",
           "by_line_source",
@@ -4156,6 +4495,81 @@
           }
         },
         "summary": "List Observations"
+      }
+    },
+    "/api/v1/paper/maker/orders": {
+      "get": {
+        "description": "Simulated resting orders of ``ssd-paper-maker``: counts, fill rate and recent orders.",
+        "operationId": "maker_orders_api_v1_paper_maker_orders_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "environment",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaperOrderReportDTO"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Maker Orders"
       }
     },
     "/api/v1/performance/series": {

@@ -143,6 +143,9 @@ def summary(*, strategy_id: str | None = None, environment: str = "live", sessio
         by_strategy_version = _breakdown(
             rows, lambda row: (row.strategy_version, {}), "strategy_version"
         )
+        # Taker (ssd-paper-ev) and maker (ssd-paper-maker) are different experiments; the
+        # unfiltered headline totals mix them, so every reader also gets this split.
+        by_strategy = _breakdown(rows, lambda row: (row.strategy_id, {}), "strategy_id")
         open_rows = [row for row in rows if row.status == "open"]
         expected = {
             "open_staked": str(sum((_zero(row.stake) for row in open_rows), Decimal(0))),
@@ -180,6 +183,7 @@ def summary(*, strategy_id: str | None = None, environment: str = "live", sessio
             "breakdown_by_line_source": by_line_source,
             "breakdown_by_entry_audit": by_entry_audit,
             "breakdown_by_strategy_version": by_strategy_version,
+            "breakdown_by_strategy": by_strategy,
             **expected,
         }
 

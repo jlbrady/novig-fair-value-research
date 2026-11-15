@@ -724,7 +724,7 @@ async def run(
     requested_series = []
     deferred_series_by_league = {}
     adaptive_runs = []
-    paper_entries, settlements = [], []
+    paper_entries, settlements, maker_cycles = [], [], []
     async with httpx.AsyncClient(timeout=15) as http:
         client = KalshiClient(http, settings, store)
         for index in range(polls):
@@ -828,7 +828,12 @@ async def run(
                     )
                     stored.append(stored_summary)
                     if paper:
-                        from nfr.paper_demo import process_scan_rows, settle_open_paper_trades
+                        from nfr.paper_demo import (
+                            PAPER_STRATEGY_ID,
+                            process_scan_rows,
+                            settle_open_paper_trades,
+                        )
+                        from nfr.paper_maker import MAKER_STRATEGY_ID, process_maker_cycle
 
                         paper_entries.append(
                             await asyncio.to_thread(
@@ -839,6 +844,23 @@ async def run(
                                 now=scored_at,
                             )
                         )
+                        # The maker strategy reads only this cycle's rows and /markets pages.
+                        # Its failure is recorded and never blocks taker entries or settlement.
+                        try:
+                            maker_cycles.append(
+                                await asyncio.to_thread(
+                                    process_maker_cycle,
+                                    rows,
+                                    markets,
+                                    scan_summary=stored_summary,
+                                    database_url=database_url,
+                                    now=scored_at,
+                                )
+                            )
+                        except Exception as error:  # noqa: BLE001
+                            maker_cycles.append(
+                                {"error": f"{type(error).__name__}: {str(error)[:160]}"}
+                            )
                         settlements.append(
                             await settle_open_paper_trades(
                                 client,
@@ -846,6 +868,7 @@ async def run(
                                 database_url=database_url,
                                 now=scored_at,
                                 cursor_path=SETTLEMENT_CURSOR,
+                                strategy_ids=(PAPER_STRATEGY_ID, MAKER_STRATEGY_ID),
                             )
                         )
                 # The store is a second output, not the measurement: any failure at that
@@ -893,6 +916,7 @@ async def run(
         "adaptive_series": adaptive_runs,
         "persisted": stored,
         "paper": paper_entries,
+        "maker": maker_cycles,
         "settlements": settlements,
         "requests_used": budget.counts,
         "request_limits": budget.limits,

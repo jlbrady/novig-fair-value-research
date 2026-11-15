@@ -132,12 +132,24 @@ class Side:
     observations: list[Observation] = field(default_factory=list)
 
 
-def simulate_side(side: Side, snapshots: list[Snapshot], now: datetime, margin: Decimal):
-    """One order lifecycle for one market side. Returns a result dict or None (no order)."""
+def simulate_side(
+    side: Side,
+    snapshots: list[Snapshot],
+    now: datetime,
+    margin: Decimal,
+    placed_after: datetime | None = None,
+):
+    """One order lifecycle for one market side. Returns a result dict or None (no order).
+
+    ``placed_after`` restricts placement to observations at or after that instant (an
+    out-of-sample window); later observations still confirm, cancel and close the order.
+    """
 
     valid = [o for o in side.observations if o.valid and o.at < side.start]
     entry = None
     for observation in valid:
+        if placed_after is not None and observation.at < placed_after:
+            continue
         bid = choose_bid(observation.robust_fair, observation.ask, margin)
         if bid is not None:
             entry = (observation, bid)
@@ -331,6 +343,12 @@ def main(argv=None) -> int:
     parser.add_argument("--db", default="data/research.db", type=Path)
     parser.add_argument("--raw-dir", default="data/raw", type=Path)
     parser.add_argument("--out", default=None, type=Path)
+    parser.add_argument(
+        "--placed-after",
+        default=None,
+        type=datetime.fromisoformat,
+        help="only place orders from observations at or after this ISO-8601 instant",
+    )
     args = parser.parse_args(argv)
 
     sides = load_sides(args.db)
@@ -345,13 +363,19 @@ def main(argv=None) -> int:
         "generated_at": now.isoformat(),
         "sides_with_observations": len(sides),
         "sides_with_snapshots": sum(1 for key in sides if snapshots.get(key)),
+        "placed_after": args.placed_after.isoformat() if args.placed_after else None,
         "by_margin": {},
     }
     for margin in MARGINS:
         results = [
             result
             for key, side in sides.items()
-            if (result := simulate_side(side, snapshots.get(key, []), now, margin)) is not None
+            if (
+                result := simulate_side(
+                    side, snapshots.get(key, []), now, margin, args.placed_after
+                )
+            )
+            is not None
         ]
         by_line: dict[str, list[dict]] = defaultdict(list)
         for result in results:

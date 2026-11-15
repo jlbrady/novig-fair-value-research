@@ -83,6 +83,48 @@ extra innings, soccer totals are regulation-only, and tennis is match winner. In
 lines, soccer three-way winners, player props, futures and live markets are excluded. A missing
 or unsupported lifecycle rejects the entry rather than creating an unresolved position.
 
+## Strategy `ssd-paper-maker` (version `1.0.0`, from 2026-11-15)
+
+A second, independent paper strategy: simulated **resting bids** instead of taker fills. It
+is a prospective, out-of-sample test of the lead found offline by
+`research/maker_simulation.py` (`maker-sim-v0`): filled bids at a 0.5¢ margin showed net
+closing-line value of +1.04¢ ± 0.35¢ per contract over 13 events, with four margins tried.
+The rules are frozen to that simulation (`src/nfr/paper_maker.py`). Orders are never sent to
+Kalshi, and the strategy makes no provider request: it reads the census rows and `/markets`
+pages the runner already fetches.
+
+- **Eligibility**: the taker's market and reference checks (scoring `v3-robust-devig`, live,
+  reviewed settlement lifecycle, half-point line, pregame, valid fresh reference ≤ 120 s).
+- **One order per (ticker, contract side) for the strategy's life.** The bid is the highest
+  cent strictly below the observed ask with `robust fair − bid − maker fee > 0.5¢`. The maker
+  fee is `ceil_to_cent(0.0175 × multiplier × Q × P × (1−P))` for Q = $10 / bid (all our series
+  are `quadratic_with_maker_fees`, checked 2026-11-14).
+- **Cancel** at the first later eligible row where the expected profit at the order's price
+  is no longer above 0.5¢. Ineligible rows neither confirm nor cancel. **Expire** at the start.
+- **Fill (conservative)**: the next `/markets` snapshot of the ticker shows new volume and a
+  last trade on the side strictly below the bid, or the side's ask strictly below the bid.
+  A print at the bid is not a fill. A fill opens a paper trade at the bid with the maker fee
+  (`execution_assumption = simulated_maker_fill_print_through_bid`), which then settles like
+  any paper trade. No per-event cap (as in the simulation; evaluation clusters by event); a
+  safety cap of 200 open positions.
+- **Recorded, not used by the rule**: volume change against our quantity, ask size at the
+  fill, and the longest gap between confirmations (`GET /api/v1/paper/maker/orders`).
+
+### Pre-registered evaluation (written before the first live fill)
+
+- **Primary measure**: net closing-line value per contract of `ssd-paper-maker` trades with a
+  valid reference, from `/api/v1/evaluation/closing-line/trades` (`by_strategy`), averaged by
+  event, with its standard error.
+- **Evidence bar**: 30 closed events with at least one maker fill.
+- **At 30 events**: the lead is **confirmed** if the mean is above zero by at least two
+  standard errors; **rejected** if the mean is at or below zero; otherwise inconclusive, and
+  the run continues unchanged to 60 events, where the same test applies.
+- **Rules stay frozen until then.** Any change (margin, fill rule, caps) is a new version, and
+  its count starts from zero.
+- **Secondary, descriptive only**: fill rate of decided orders, fair-value move after the
+  fill (adverse selection), realized P&L (not evidence before ~100 settled trades), and the
+  frozen rule re-run offline with `research/maker_simulation.py --placed-after <deploy time>`.
+
 ## Durable trade fields
 
 `GET /api/v1/trades` and `GET /api/v1/trades/{demo_trade_id}` add these optional fields:

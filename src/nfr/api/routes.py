@@ -27,6 +27,8 @@ from nfr.api.schemas import (
     ObservationPage,
     OpportunityDTO,
     OpportunityPage,
+    PaperOrderDTO,
+    PaperOrderReportDTO,
     PerformancePointDTO,
     PerformanceSummaryDTO,
     TradeClosingLineReportDTO,
@@ -524,6 +526,46 @@ def performance_series(
 CLOSING_LINE_TTL_SECONDS = 60.0
 _closing_line_cache: dict[tuple, tuple[float, ClosingLineReportDTO]] = {}
 _closing_line_lock = threading.Lock()
+
+
+@router.get("/paper/maker/orders", response_model=PaperOrderReportDTO)
+def maker_orders(
+    session: SessionDep,
+    status: str | None = None,
+    environment: str | None = None,
+    limit: Limit = 100,
+) -> PaperOrderReportDTO:
+    """Simulated resting orders of ``ssd-paper-maker``: counts, fill rate and recent orders."""
+
+    from nfr.paper_maker import MAKER_MARGIN, MAKER_STRATEGY_ID, MAKER_STRATEGY_VERSION
+    from nfr.persistence.models import PaperOrderRow
+
+    resolved = _environment(environment or default_environment())
+    PaperOrderRow.__table__.create(session.get_bind(), checkfirst=True)
+    filters = [PaperOrderRow.strategy_id == MAKER_STRATEGY_ID]
+    if resolved != "all":
+        filters.append(PaperOrderRow.data_environment == resolved)
+    counts = {
+        str(state): int(n)
+        for state, n in session.execute(
+            select(PaperOrderRow.status, func.count())
+            .where(*filters)
+            .group_by(PaperOrderRow.status)
+        ).all()
+    }
+    decided = sum(counts.get(key, 0) for key in ("filled", "cancelled", "expired"))
+    listing = select(PaperOrderRow).where(*filters)
+    if status:
+        listing = listing.where(PaperOrderRow.status == status)
+    rows = session.scalars(listing.order_by(PaperOrderRow.placed_at.desc()).limit(limit)).all()
+    return PaperOrderReportDTO(
+        strategy_id=MAKER_STRATEGY_ID,
+        strategy_version=MAKER_STRATEGY_VERSION,
+        margin=MAKER_MARGIN,
+        counts_by_status=counts,
+        fill_rate=(Decimal(counts.get("filled", 0)) / Decimal(decided)) if decided else None,
+        items=[PaperOrderDTO.model_validate(row) for row in rows],
+    )
 
 
 @router.get("/evaluation/closing-line/trades", response_model=TradeClosingLineReportDTO)

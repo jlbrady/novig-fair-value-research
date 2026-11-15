@@ -124,6 +124,64 @@ class PaperDecision:
         }
 
 
+def market_eligibility(row: Mapping[str, Any]) -> str | None:
+    """Why a scan row's market cannot enter any paper strategy, or None (no storage, no clock).
+
+    Shared by the taker strategy (``assess_row``) and the maker strategy
+    (``nfr.paper_maker``): scoring version, live data, a reviewed settlement lifecycle and a
+    half-point line.
+    """
+
+    market_type = str(row.get("market_type") or "").upper()
+    policy, lifecycle_gap = settlement_policy(row.get("league"), row.get("market_type"))
+    if row.get("scoring_version") != REQUIRED_SCORING_VERSION:
+        return (
+            f"row was scored under {row.get('scoring_version') or 'v1'}; the strategy needs "
+            f"{REQUIRED_SCORING_VERSION} (real-size fee, robust de-vig)"
+        )
+    if str(row.get("data_environment") or "live") != "live":
+        return "synthetic observations cannot enter the live paper record"
+    if row.get("settlement_supported") is False or policy is None:
+        return (
+            f"paper settlement unsupported: "
+            f"{row.get('settlement_gap') or lifecycle_gap or 'unreviewed lifecycle'}"
+        )
+    if str(row.get("period") or "FULL_GAME").upper() != policy["period"]:
+        return f"period is unsupported for {row.get('league')} paper settlement"
+    if row.get("event_rules") and str(row["event_rules"]) != policy["rules"]:
+        return f"event rules {row['event_rules']} do not match paper policy {policy['rules']}"
+    if market_type in {"SPREAD", "TOTAL"}:
+        strike = _decimal(row.get("strike"))
+        if strike is None or abs(strike) % 1 != Decimal("0.5"):
+            return "integer/quarter or missing line has unsupported push/split lifecycle"
+    return None
+
+
+def reference_eligibility(row: Mapping[str, Any], now: datetime) -> str | None:
+    """Why a scan row's reference cannot be traded on at ``now``, or None.
+
+    Pregame, a valid fresh two-sided Pinnacle reference scored after receipt, and a source age
+    within ``PAPER_MAX_SOURCE_AGE_SECONDS``.
+    """
+
+    scheduled_start = _aware(row.get("scheduled_start"))
+    observed_at = _aware(row.get("latest_quote_received_at") or row.get("received_at"))
+    source_age = _decimal(row.get("source_age_seconds"))
+    if scheduled_start is None or scheduled_start <= now:
+        return "event start is missing, naive or not in the future"
+    if bool(row.get("is_live", False)):
+        return "in-play markets are excluded by the paper strategy"
+    if row.get("fair_valid") is not True:
+        return f"source reference is not valid: {row.get('fair_reason') or 'unknown'}"
+    if row.get("scored_after_receipt") is not True:
+        return "reference was not scored after receipt"
+    if observed_at is None or observed_at > now:
+        return "quote observation time is missing or in the future"
+    if source_age is None or source_age < 0 or source_age > PAPER_MAX_SOURCE_AGE_SECONDS:
+        return f"source age {source_age} exceeds {PAPER_MAX_SOURCE_AGE_SECONDS}s or is unavailable"
+    return None
+
+
 def assess_row(
     row: Mapping[str, Any],
     *,
@@ -139,11 +197,8 @@ def assess_row(
     net_edge = expected_profit_per_contract(row)
     liquidity = _decimal(row.get("ask_size_contracts"))
     source_age = _decimal(row.get("source_age_seconds"))
-    scheduled_start = _aware(row.get("scheduled_start"))
     observed_at = _aware(row.get("latest_quote_received_at") or row.get("received_at"))
     quantity = PAPER_STAKE / ask if ask is not None and 0 < ask < 1 else None
-    market_type = str(row.get("market_type") or "").upper()
-    policy, lifecycle_gap = settlement_policy(row.get("league"), row.get("market_type"))
 
     def rejection(reason: str) -> PaperDecision:
         return PaperDecision(
@@ -158,28 +213,9 @@ def assess_row(
             observed_at=observed_at,
         )
 
-    if row.get("scoring_version") != REQUIRED_SCORING_VERSION:
-        return rejection(
-            f"row was scored under {row.get('scoring_version') or 'v1'}; the strategy needs "
-            f"{REQUIRED_SCORING_VERSION} (real-size fee, robust de-vig)"
-        )
-    if str(row.get("data_environment") or "live") != "live":
-        return rejection("synthetic observations cannot enter the live paper record")
-    if row.get("settlement_supported") is False or policy is None:
-        return rejection(
-            f"paper settlement unsupported: "
-            f"{row.get('settlement_gap') or lifecycle_gap or 'unreviewed lifecycle'}"
-        )
-    if str(row.get("period") or "FULL_GAME").upper() != policy["period"]:
-        return rejection(f"period is unsupported for {row.get('league')} paper settlement")
-    if row.get("event_rules") and str(row["event_rules"]) != policy["rules"]:
-        return rejection(
-            f"event rules {row['event_rules']} do not match paper policy {policy['rules']}"
-        )
-    if market_type in {"SPREAD", "TOTAL"}:
-        strike = _decimal(row.get("strike"))
-        if strike is None or abs(strike) % 1 != Decimal("0.5"):
-            return rejection("integer/quarter or missing line has unsupported push/split lifecycle")
+    static = market_eligibility(row)
+    if static is not None:
+        return rejection(static)
     if open_positions >= PAPER_MAX_OPEN:
         return rejection(f"paper strategy already has {PAPER_MAX_OPEN} open positions")
     if event_open_positions >= PAPER_MAX_OPEN_PER_EVENT:
@@ -188,20 +224,9 @@ def assess_row(
             f"{event_open_positions} open position(s) on this event "
             f"(limit {PAPER_MAX_OPEN_PER_EVENT})"
         )
-    if scheduled_start is None or scheduled_start <= now:
-        return rejection("event start is missing, naive or not in the future")
-    if bool(row.get("is_live", False)):
-        return rejection("in-play markets are excluded by the paper strategy")
-    if row.get("fair_valid") is not True:
-        return rejection(f"source reference is not valid: {row.get('fair_reason') or 'unknown'}")
-    if row.get("scored_after_receipt") is not True:
-        return rejection("reference was not scored after receipt")
-    if observed_at is None or observed_at > now:
-        return rejection("quote observation time is missing or in the future")
-    if source_age is None or source_age < 0 or source_age > PAPER_MAX_SOURCE_AGE_SECONDS:
-        return rejection(
-            f"source age {source_age} exceeds {PAPER_MAX_SOURCE_AGE_SECONDS}s or is unavailable"
-        )
+    fresh = reference_eligibility(row, now)
+    if fresh is not None:
+        return rejection(fresh)
     if ask is None or not 0 < ask < 1 or quantity is None:
         return rejection("no executable ask was observed")
     if liquidity is None or liquidity < quantity:
@@ -388,12 +413,18 @@ async def settle_open_paper_trades(
     max_markets: int = 10,
     cursor_path=None,
     now: datetime | None = None,
+    strategy_ids: tuple[str, ...] = (PAPER_STRATEGY_ID,),
 ) -> dict[str, Any]:
-    """Poll a bounded set of started markets and settle only finalized yes/no results."""
+    """Poll a bounded set of started markets and settle only finalized yes/no results.
+
+    ``strategy_ids`` share the same bounded read budget; one market read settles every open
+    position on that ticker, whichever strategy holds it.
+    """
 
     now = now or datetime.now(UTC)
     with db.session_scope(database_url) as scoped:
-        rows = TradeRepository(scoped).open_for_strategy(PAPER_STRATEGY_ID)
+        repository = TradeRepository(scoped)
+        rows = [trade for sid in strategy_ids for trade in repository.open_for_strategy(sid)]
         pending = []
         for trade in rows:
             event = scoped.get(EventRow, trade.event_id)
@@ -511,6 +542,7 @@ async def settle_open_paper_trades(
 
     return {
         "strategy_id": PAPER_STRATEGY_ID,
+        "strategy_ids": list(strategy_ids),
         "requests_used": requests_used,
         "settled": settled,
         "unresolved": unresolved,
