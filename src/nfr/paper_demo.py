@@ -37,20 +37,22 @@ from nfr.sports import settlement_policy
 # ssd-paper-ev    2.2.0  (2026-11-14) expected profit also subtracts PAPER_ADVERSE_DRIFT, the
 #                        measured move of the fair value against a flagged side between
 #                        entry and close. Earlier versions settle unchanged.
+# ssd-paper-ev    2.3.0  (2026-11-14, owner decision) PAPER_ADVERSE_DRIFT = 0: any strictly
+#                        positive expected profit after the fee qualifies again. The 0.5c
+#                        estimate came mostly from data priced before the withdrawn-line fix;
+#                        post-fix closing-line value decides whether a haircut returns.
 PAPER_STRATEGY_ID = "ssd-paper-ev"
-PAPER_STRATEGY_VERSION = "2.2.0"
+PAPER_STRATEGY_VERSION = "2.3.0"
 PAPER_STAKE = Decimal("10.00")
 PAPER_MAX_OPEN = 50
 PAPER_MAX_OPEN_PER_EVENT = 1
 PAPER_MAX_SOURCE_AGE_SECONDS = Decimal(120)
 # Strictly positive expected profit per contract after fees; no allowance stack.
 PAPER_MIN_NET_EDGE = Decimal(0)
-# Selection-bias haircut on the fair probability. Sides are flagged when the reference is
-# momentarily high, and it reverts: over the first 38 closed events (clv-v1, 2026-11-14)
-# Pinnacle's fair moved against the flagged side by 0.49c +/- 0.21c per contract by event
-# (0.65c +/- 0.26c excluding alternate lines), and candidates with under 0.5c of net edge
-# showed zero closing-line value. Re-estimate from /evaluation/closing-line as events close.
-PAPER_ADVERSE_DRIFT = Decimal("0.005")
+# Selection-bias haircut on the fair probability (2.2.0 used 0.5c). Zero since 2.3.0; set it
+# from the post-fix closing-line report (`entered_after=2026-11-15T00:22:00Z`) only once that
+# shows a significant adverse move of the fair value after entry.
+PAPER_ADVERSE_DRIFT = Decimal(0)
 REQUIRED_SCORING_VERSION = "v3-robust-devig"
 PAPER_EXECUTION_ASSUMPTION = "assumed_taker_fill_at_observed_ask"
 PAPER_UNRESOLVED_AFTER = timedelta(hours=48)
