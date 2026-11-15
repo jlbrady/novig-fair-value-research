@@ -59,3 +59,40 @@ changed automatically.
 
 The Kalshi-move guard, the Kalshi-mid blend and the persistence filter (backlog items 2, 4,
 5) are not tested here; the harness is built so they can be added as later study versions.
+
+## Results (run 2026-11-15 23:27Z, production data, `research/lag_study.py`)
+
+Primary population: 95 closed `clv-v1` candidates over 45 events. Net CLV −0.37¢ ± 0.22¢;
+after entry the Pinnacle fair moved −0.73¢ ± 0.24¢ and the Kalshi ask +0.76¢ ± 0.22¢.
+
+| Entry raw edge | Candidates (events) | Net CLV |
+| --- | --- | --- |
+| [0, 2¢) | 63 (38) | −0.33¢ ± 0.30¢ |
+| [2, 4¢) | 31 (23) | −0.38¢ ± 0.44¢ |
+| [4, 8¢) | 1 (1) | +5.07¢ |
+| ≥ 8¢ | 0 | — |
+
+| Reference age at entry | Candidates (events) | Net CLV |
+| --- | --- | --- |
+| [0, 30 s) | 25 (12) | +0.20¢ ± 0.50¢ |
+| [30, 60 s) | 45 (28) | −0.48¢ ± 0.31¢ |
+| [60, 120 s] | 25 (23) | −0.26¢ ± 0.60¢ |
+
+**Item 3 — no cap.** Neither boundary has 10 events above it: since the withdrawn-line fix
+the large "edges" (such as DAL@CLE +23¢) no longer reach the candidate set at all, so a
+cap would filter nothing.
+
+**Item 6 — keep 120 s.** 60 s: dropped group −0.26¢ vs kept −0.37¢ (z = +0.16). 30 s:
+dropped −0.58¢ vs kept +0.20¢ (z = −1.31): the direction the lag hypothesis predicts, but
+short of 2 SE, and a 30 s limit would admit only 6% of valid observations. The polling
+condition is not reached, so Owls polling is unchanged.
+
+**Where the lag comes from.** Across 610,124 valid observations in the last two days the
+reference age at scoring is p10 38 s, median 65 s, p90 116 s; 6% are under 30 s, none over
+120 s. Even the freshest decile is over half a minute old, so most of the lag is upstream
+of our 60 s cycle (Pinnacle → Owls), not only our polling.
+
+**Secondary (clean paper trades, 28 events).** −1.02¢ ± 0.44¢; Pinnacle moved −1.42¢,
+Kalshi +0.21¢. The [2, 4¢) bucket (−1.90¢ ± 0.75¢, 11 events) is worse than [0, 2¢)
+(−0.46¢ ± 0.51¢), descriptive only. Paper trades carry no entry observation id for
+the reference-age join, so their age buckets are empty.
