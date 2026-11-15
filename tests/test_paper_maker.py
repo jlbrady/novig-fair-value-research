@@ -219,3 +219,30 @@ def test_retired_strategy_cancels_resting_orders_and_places_or_fills_nothing(sto
     assert (
         cycle([second], [market(second)], later + timedelta(seconds=60))["retired_cancelled"] == 0
     )
+
+
+def test_stale_fills_are_flagged_and_retirement_is_reported_by_the_api(store, monkeypatch):
+    import importlib
+
+    from nfr.api.app import create_app
+
+    flagger = importlib.import_module("scripts.flag_stale_maker_fills")
+    first = row_at(NOW)
+    cycle([first], [market(first)], NOW)
+    # no confirmation for 10 minutes, then a print through the bid: a stale fill
+    later = NOW + timedelta(minutes=10)
+    cycle([], [market(first, volume="130", last="0.4700")], later)
+    results = flagger.audit(apply=True)
+    assert [r["verdict"] for r in results] == ["stale"]
+    assert results[0]["unconfirmed_seconds_at_fill"] == 600
+    with db.session_scope() as session:
+        assert session.scalars(select(DemoTradeRow)).one().entry_audit == "stale_reference_fill"
+
+    second = row_at(NOW, kalshi_ticker="KX-OTHER")
+    cycle([second], [market(second)], NOW + timedelta(minutes=11))
+    monkeypatch.setattr("nfr.paper_maker.MAKER_ACTIVE", False)
+    cycle([], [], NOW + timedelta(minutes=12))
+    report = TestClient(create_app()).get("/api/v1/paper/maker/orders").json()
+    assert report["active"] is False and report["retired_cancelled"] == 1
+    assert report["counts_by_status"] == {"filled": 1, "cancelled": 1}
+    assert report["fill_rate"] == 1  # the retirement cancel is not a market outcome

@@ -436,6 +436,11 @@ class PaperOrderReportDTO(DTO):
     counts_by_status: dict[str, int]
     # Filled / (filled + cancelled + expired): the realised fill rate of decided orders.
     fill_rate: OptionalNumber = None
+    # False once the strategy is retired: it places nothing and checks no fills.
+    active: bool = True
+    retirement_reason: str | None = None
+    # Resting orders cancelled by the retirement itself (excluded from fill_rate).
+    retired_cancelled: int = 0
     items: list[PaperOrderDTO]
 
 

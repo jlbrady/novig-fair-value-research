@@ -2094,6 +2094,11 @@
         "additionalProperties": false,
         "description": "Simulated resting orders of the maker paper strategy. Never sent to a venue.",
         "properties": {
+          "active": {
+            "default": true,
+            "title": "Active",
+            "type": "boolean"
+          },
           "counts_by_status": {
             "additionalProperties": {
               "type": "integer"
@@ -2122,6 +2127,22 @@
           "margin": {
             "title": "Margin",
             "type": "number"
+          },
+          "retired_cancelled": {
+            "default": 0,
+            "title": "Retired Cancelled",
+            "type": "integer"
+          },
+          "retirement_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retirement Reason"
           },
           "strategy_id": {
             "title": "Strategy Id",
