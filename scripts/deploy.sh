@@ -6,7 +6,8 @@
 #   scripts/deploy.sh <git-ref>       # a specific commit (e.g. for rollback)
 #   VERIFY_ONLY=1 scripts/deploy.sh   # only run the post-deploy health checks
 #
-# Steps: back up the database, runner state and current source on the server; rsync a clean
+# Steps: back up the database, runner state and current source on the server (a database
+# backup is ~800 MB; old backups are never deleted automatically); rsync a clean
 # `git archive` of the ref (never data/, secrets/, .env or backups/); rebuild while the runner
 # is idle between cycles; verify the API and that the runner completes two more cycles.
 set -euo pipefail
@@ -51,7 +52,8 @@ echo "deploying $COMMIT ($REF) -> $HOST:$ROOT [$SERVICES]"
   sqlite3 data/research.db \".backup backups/research-pre-$COMMIT-\$T.db\"
   tar czf backups/runner-state-pre-$COMMIT-\$T.tar.gz data/runner/live \$(ls data/derived/paper_*_cursor.json 2>/dev/null)
   tar czf backups/source-pre-$COMMIT-\$T.tar.gz --exclude=./data --exclude=./backups --exclude=./secrets --exclude=./.env .
-  echo backup \$T: previous \$(cat DEPLOYED_COMMIT 2>/dev/null || echo unknown)"
+  echo backup \$T: previous \$(cat DEPLOYED_COMMIT 2>/dev/null || echo unknown)
+  echo disk: \$(df -h --output=avail,pcent / | tail -1)"
 
 rsync -a -e "ssh -i $KEY" --exclude data --exclude secrets --exclude .env --exclude backups \
   "$RELEASE/" "$HOST:$ROOT/"
@@ -60,6 +62,7 @@ rsync -a -e "ssh -i $KEY" --exclude data --exclude secrets --exclude .env --excl
   status() { python3 -c \"import json;print(json.load(open('data/runner/live/heartbeat.json'))['status'])\"; }
   # Rebuild between cycles so no worker is interrupted mid-scan.
   for i in \$(seq 1 75); do [ \"\$(status)\" = waiting_interval ] && break; sleep 4; done
-  docker compose -f docker-compose.backend.yml up -d --build $SERVICES 2>&1"
+  docker compose -f docker-compose.backend.yml up -d --build $SERVICES 2>&1
+  install -m 0644 deploy/cron-sillysportsdash /etc/cron.d/sillysportsdash"
 "${SSH[@]}" "$VERIFY"
 echo "deployed $COMMIT"

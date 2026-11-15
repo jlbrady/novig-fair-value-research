@@ -111,10 +111,12 @@ docker compose -f docker-compose.backend.yml up -d api runner     # start or res
    `scripts/export_openapi.py` and `scripts/export_examples.py`; a test fails if you forget.
 4. **Deploy** from your machine, which holds the server key: `scripts/deploy.sh`. It
    - backs up the database, runner state and the current source to
-     `/opt/sillysportsdash/backups/`;
+     `/opt/sillysportsdash/backups/` (each database backup is ~800 MB and is never deleted
+     automatically; prune old ones by hand), and prints the free disk space;
    - rsyncs a clean `git archive` of `origin/main` (never `data/`, `secrets/` or `.env`) and
      writes `DEPLOYED_COMMIT`;
-   - rebuilds while the runner is idle between cycles;
+   - rebuilds while the runner is idle between cycles, and installs the hourly raw-archive
+     rotation (`deploy/cron-sillysportsdash` → `/etc/cron.d/sillysportsdash`);
    - fails unless the API is healthy, the runner completes two more cycles with no failures,
      and exactly one runner container exists.
 
@@ -124,6 +126,12 @@ docker compose -f docker-compose.backend.yml up -d api runner     # start or res
 
 Deploys are deliberately manual: the server key is not stored in GitHub. The frontend deploys
 itself, because Vercel builds `main` of `Sports-app-dash` on every merge.
+
+**Disk.** Raw provider archives grow ~500 MB/hour (Kalshi `/markets` pages are ~660 KB
+each). `scripts/rotate_raw.sh` runs hourly: any `data/raw/*.jsonl` over 100 MB is renamed to
+`<stream>-<UTC timestamp>.jsonl` and gzipped (~20:1). Nothing is deleted, so tools that read
+history must also read `data/raw/*.jsonl.gz` (`gzip -dc` or `gzip.open`). The database
+itself grows ~28 MB/hour; check `df -h /` in the deploy output.
 
 **Rollback.** Run `scripts/deploy.sh <previous-commit>`. `DEPLOYED_COMMIT` and the backup names
 record each previous version. You can also restore `backups/source-*.tar.gz` by hand and rebuild. Restore the database only if the release changed it: stop both services, copy

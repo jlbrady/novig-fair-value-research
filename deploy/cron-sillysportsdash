@@ -1,0 +1,3 @@
+# /etc/cron.d/sillysportsdash — installed by scripts/deploy.sh.
+# Hourly: rotate and gzip raw JSONL archives over 100 MB (see scripts/rotate_raw.sh).
+17 * * * * root /opt/sillysportsdash/scripts/rotate_raw.sh >> /var/log/sillysportsdash-rotate.log 2>&1
