@@ -259,23 +259,26 @@ def test_best_line_on_an_event_wins_the_single_slot(paper_store):
         trade = session.scalars(select(DemoTradeRow)).one()
         assert trade.entry_line_source == "alternate"
         assert trade.entry_observation_id
-        # expected profit per contract: 0.56 - 0.005 drift - 0.50 - 0.02
-        assert trade.entry_expected_return == Decimal("0.035")
+        # strict expected profit per contract: 0.56 - 0.50 - 0.02
+        assert trade.entry_expected_return == Decimal("0.04")
 
 
 def test_strictly_positive_profit_after_fee_is_the_only_edge_threshold():
-    # 0.5251 - 0.005 drift - 0.50 - 0.02 = 0.0001 > 0: tiny but strictly profitable, so it
-    # qualifies even though the census allowance diagnostic is far below zero.
+    # 0.5201 - 0.50 - 0.02 = 0.0001 > 0: tiny but strictly profitable, so it qualifies even
+    # though the census allowance diagnostic is far below zero.
     row = qualifying_row(
-        fair_probability="0.5251", net_edge="-0.04", allowance_adjusted_edge="-0.04"
+        fair_probability="0.5201", net_edge="-0.04", allowance_adjusted_edge="-0.04"
     )
 
     assert assess_row(row, now=NOW).qualified is True
 
 
-def test_edge_smaller_than_the_measured_adverse_drift_is_rejected():
-    # 0.5240 - 0.50 - 0.02 = +0.004 before the haircut, but the reference reverts by about
-    # 0.5c after a side is flagged, so the expected profit is -0.001.
+def test_adverse_drift_haircut_when_configured_rejects_smaller_edges(monkeypatch):
+    # 0.5240 - 0.50 - 0.02 = +0.004 qualifies with no haircut (2.3.0) but not with 0.5c.
+    from nfr import paper_demo
+
+    assert assess_row(qualifying_row(fair_probability="0.5240"), now=NOW).qualified is True
+    monkeypatch.setattr(paper_demo, "PAPER_ADVERSE_DRIFT", Decimal("0.005"))
     decision = assess_row(qualifying_row(fair_probability="0.5240"), now=NOW)
 
     assert decision.qualified is False
@@ -299,14 +302,14 @@ def test_performance_splits_line_sources_and_separates_expected_from_realized(pa
     assert [
         (row["strategy_version"], row["total_trades"])
         for row in summary["breakdown_by_strategy_version"]
-    ] == [("2.2.0", 2)]
+    ] == [("2.3.0", 2)]
     assert {row["line_source"] for row in summary["breakdown_by_line_source"]} == {
         "main",
         "alternate",
     }
     assert Decimal(summary["open_staked"]) == Decimal("20.00")
     # 2 trades x 20 contracts x 0.04 expected profit; realized stays zero until settlement.
-    assert Decimal(summary["open_expected_net_pnl"]) == Decimal("1.4")
+    assert Decimal(summary["open_expected_net_pnl"]) == Decimal("1.6")
     assert Decimal(summary["realized_net_pnl"]) == 0
 
 

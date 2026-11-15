@@ -18,7 +18,7 @@ trade sizing, execution assumptions, settlement and P&L.
 - Missing, stale, ambiguous or exceptional settlement remains unresolved. It is never mapped to
   win, loss, push or void without authoritative venue evidence.
 
-## Strategy `ssd-paper-ev` (current version `2.2.0`)
+## Strategy `ssd-paper-ev` (current version `2.3.0`)
 
 Owner decision, 2026-11-14: enter whenever the trade is strictly profitable in expectation
 after the real fee. There is no allowance stack.
@@ -61,6 +61,12 @@ flagged, Pinnacle's fair value moved against it by 0.49¢ ± 0.21¢ per contract
 0.26¢ excluding alternate lines); candidates with under 0.5¢ of net edge had a closing-line
 value of +0.02¢ ± 0.16¢, i.e. none. The haircut is an estimate and should be re-measured as
 more events close; it is a cost in the profit calculation, not an arbitrary threshold.
+
+`2.3.0` (2026-11-14, owner decision) sets the haircut back to zero. The 0.5¢ estimate came
+mostly from candidates priced before the withdrawn-line fix (`32e91c7`); on post-fix data
+(6 events) the fair value moved +0.09¢ toward the entry, which is noise. The haircut returns
+only if `/api/v1/evaluation/closing-line?entered_after=2026-11-15T00:22:00Z` shows a
+significant adverse move.
 
 No qualifying opportunity is a valid outcome. The system must not manufacture a trade to fill
 the page.
