@@ -1,3 +1,4 @@
+import gzip
 import json
 import os
 from datetime import datetime
@@ -44,3 +45,23 @@ class Store:
         rid = sha256(dumps(record).encode()).hexdigest()
         self.append("raw/" + provider, {"id": rid, **record})
         return rid
+
+
+def raw_segments(raw_dir, stream):
+    """Every file of a raw stream in time order: rotated ``<stream>-<UTC>.jsonl.gz`` segments
+    (see ``scripts/rotate_raw.sh``), then the live ``<stream>.jsonl``."""
+
+    raw_dir = Path(raw_dir)
+    rotated = sorted(raw_dir.glob(f"{stream}-*.jsonl.gz"))
+    rotated += sorted(raw_dir.glob(f"{stream}-*.jsonl"))  # renamed, not yet compressed
+    live = raw_dir / f"{stream}.jsonl"
+    return [*sorted(rotated), *([live] if live.exists() else [])]
+
+
+def iter_raw_lines(raw_dir, stream):
+    """Yield every stored record line (bytes) of a raw stream across all segments."""
+
+    for path in raw_segments(raw_dir, stream):
+        opener = gzip.open if path.suffix == ".gz" else open
+        with opener(path, "rb") as handle:
+            yield from handle

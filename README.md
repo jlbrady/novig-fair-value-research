@@ -129,13 +129,17 @@ itself, because Vercel builds `main` of `Sports-app-dash` on every merge.
 
 **Disk.** Raw provider archives grow ~500 MB/hour (Kalshi `/markets` pages are ~660 KB
 each). `scripts/rotate_raw.sh` runs hourly: any `data/raw/*.jsonl` over 100 MB is renamed to
-`<stream>-<UTC timestamp>.jsonl` and gzipped (~20:1). Nothing is deleted, so tools that read
-history must also read `data/raw/*.jsonl.gz` (`gzip -dc` or `gzip.open`). The database
+`<stream>-<UTC timestamp>.jsonl` and gzipped (~20:1). Nothing is deleted. Tools that read history must read every segment:
+`nfr.storage.iter_raw_lines(raw_dir, stream)` yields the rotated `.jsonl.gz` files in time
+order, then the live file (`scripts/flag_withdrawn_entries.py` and
+`research/maker_simulation.py` use it). Older one-off research scripts read only the live file. The database
 itself grows ~28 MB/hour; check `df -h /` in the deploy output.
 
 **Rollback.** Run `scripts/deploy.sh <previous-commit>`. `DEPLOYED_COMMIT` and the backup names
-record each previous version. You can also restore `backups/source-*.tar.gz` by hand and rebuild. Restore the database only if the release changed it: stop both services, copy
-`backups/research-*.db` to `data/research.db`, then start them again. Paper-trade and budget
+record each previous version. You can also restore `backups/source-*.tar.gz` by hand and rebuild. Restore the database only if the release changed it: stop both services, delete
+`data/research.db-wal` and `data/research.db-shm` (the store runs in WAL mode; a leftover
+WAL would be replayed onto the restored file), copy `backups/research-*.db` to
+`data/research.db`, then start them again. Paper-trade and budget
 history are append-only, so never restore an older database over newer live records without
 taking a backup first.
 

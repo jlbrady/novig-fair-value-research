@@ -1,6 +1,9 @@
 """Offline simulation of resting (maker) bids, from stored data only (``maker-sim-v0``).
 
-    python3 research/maker_simulation.py --db data/research.db --raw data/raw/kalshi_rest.jsonl
+    python3 research/maker_simulation.py --db data/research.db --raw-dir data/raw
+
+Reads every ``kalshi_rest`` segment under ``--raw-dir``: rotated ``.jsonl.gz`` files in time
+order, then the live ``.jsonl`` (see ``scripts/rotate_raw.sh``).
 
 Why: a taker pays the spread and a fee of 0.07 x P x (1-P) (1.75c at 50c), about as large as
 the typical raw edge. All the series we trade are ``quadratic_with_maker_fees`` (checked on
@@ -34,6 +37,7 @@ method, never a trade record or P&L.
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import math
 import sqlite3
@@ -262,57 +266,70 @@ def _decimal(value):
     return Decimal(value) if value not in (None, "") else None
 
 
-def load_snapshots(raw_path: Path, tickers: set[str], since: datetime):
+def raw_lines(raw_dir: Path, stream: str = "kalshi_rest"):
+    """Every stored line of a raw stream: rotated segments in time order, then the live file.
+
+    Mirrors ``nfr.storage.iter_raw_lines`` so this script stays standard-library only.
+    """
+
+    rotated = sorted([*raw_dir.glob(f"{stream}-*.jsonl.gz"), *raw_dir.glob(f"{stream}-*.jsonl")])
+    live = raw_dir / f"{stream}.jsonl"
+    for path in [*rotated, *([live] if live.exists() else [])]:
+        opener = gzip.open if path.suffix == ".gz" else open
+        with opener(path, "rb") as handle:
+            yield from handle
+
+
+def load_snapshots(raw_dir: Path, tickers: set[str], since: datetime):
     """Per (ticker, side) snapshots from archived ``/markets`` pages, change points only."""
 
     series: dict[tuple[str, str], list[Snapshot]] = defaultdict(list)
-    with raw_path.open("rb") as handle:
-        for line in handle:
-            if b'"route": "/markets"' not in line[:400] and b'"route":"/markets"' not in line:
+    for line in raw_lines(raw_dir):
+        if b'"route": "/markets"' not in line[:400] and b'"route":"/markets"' not in line:
+            continue
+        record = json.loads(line)
+        if record.get("metadata", {}).get("route") != "/markets":
+            continue
+        at = _ts(record["received_timestamp"])
+        if at < since:
+            continue
+        payload = record["payload"]
+        payload = json.loads(payload) if isinstance(payload, str) else payload
+        for market in payload.get("markets", []):
+            ticker = market.get("ticker")
+            if ticker not in tickers:
                 continue
-            record = json.loads(line)
-            if record.get("metadata", {}).get("route") != "/markets":
-                continue
-            at = _ts(record["received_timestamp"])
-            if at < since:
-                continue
-            payload = record["payload"]
-            payload = json.loads(payload) if isinstance(payload, str) else payload
-            for market in payload.get("markets", []):
-                ticker = market.get("ticker")
-                if ticker not in tickers:
-                    continue
-                volume = _decimal(market.get("volume_fp")) or Decimal(0)
-                last_yes = _decimal(market.get("last_price_dollars"))
-                for side in ("yes", "no"):
-                    snap = Snapshot(
-                        at=at,
-                        bid=_decimal(market.get(f"{side}_bid_dollars")),
-                        ask=_decimal(market.get(f"{side}_ask_dollars")),
-                        last=(
-                            None
-                            if last_yes is None or last_yes == 0
-                            else last_yes
-                            if side == "yes"
-                            else 1 - last_yes
-                        ),
-                        volume=volume,
-                    )
-                    history = series[(ticker, side)]
-                    previous = history[-1] if history else None
-                    if previous is None or (
-                        previous.volume,
-                        previous.ask,
-                        previous.last,
-                    ) != (snap.volume, snap.ask, snap.last):
-                        history.append(snap)
+            volume = _decimal(market.get("volume_fp")) or Decimal(0)
+            last_yes = _decimal(market.get("last_price_dollars"))
+            for side in ("yes", "no"):
+                snap = Snapshot(
+                    at=at,
+                    bid=_decimal(market.get(f"{side}_bid_dollars")),
+                    ask=_decimal(market.get(f"{side}_ask_dollars")),
+                    last=(
+                        None
+                        if last_yes is None or last_yes == 0
+                        else last_yes
+                        if side == "yes"
+                        else 1 - last_yes
+                    ),
+                    volume=volume,
+                )
+                history = series[(ticker, side)]
+                previous = history[-1] if history else None
+                if previous is None or (
+                    previous.volume,
+                    previous.ask,
+                    previous.last,
+                ) != (snap.volume, snap.ask, snap.last):
+                    history.append(snap)
     return series
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--db", default="data/research.db", type=Path)
-    parser.add_argument("--raw", default="data/raw/kalshi_rest.jsonl", type=Path)
+    parser.add_argument("--raw-dir", default="data/raw", type=Path)
     parser.add_argument("--out", default=None, type=Path)
     args = parser.parse_args(argv)
 
@@ -321,7 +338,7 @@ def main(argv=None) -> int:
         print(json.dumps({"error": "no scored observations"}))
         return 1
     since = min(o.at for s in sides.values() for o in s.observations) - timedelta(minutes=5)
-    snapshots = load_snapshots(args.raw, {ticker for ticker, _ in sides}, since)
+    snapshots = load_snapshots(args.raw_dir, {ticker for ticker, _ in sides}, since)
     now = max(snap.at for history in snapshots.values() for snap in history)
     report = {
         "methodology_version": METHODOLOGY_VERSION,
