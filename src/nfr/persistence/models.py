@@ -240,3 +240,57 @@ class DemoTradeRow(TimestampMixin, Base):
     settlement_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
     data_environment: Mapped[str] = mapped_column(String(16), default="live", index=True)
+
+
+class PaperOrderRow(TimestampMixin, Base):
+    """A simulated resting (maker) order of a paper strategy; see ``nfr.paper_maker``.
+
+    Never sent to a venue. Lifecycle: ``resting`` -> ``filled`` (a ``DemoTradeRow`` is
+    opened at the order's price) | ``cancelled`` (no longer profitable) | ``expired`` (the
+    event started). The ``fill_*`` and ``max_unconfirmed_seconds`` columns record evidence
+    that the frozen fill rule does not use, so stricter rules can be evaluated later.
+    """
+
+    __tablename__ = "paper_orders"
+
+    order_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    # One order per strategy, ticker and contract side for the strategy's life (maker-sim-v0).
+    order_key: Mapped[str] = mapped_column(String(128), unique=True, index=True)
+    strategy_id: Mapped[str] = mapped_column(String(64), index=True)
+    strategy_version: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16), index=True)
+    venue_ticker: Mapped[str] = mapped_column(String(96), index=True)
+    contract_side: Mapped[str] = mapped_column(String(8))  # "yes" or "no"
+    selection: Mapped[str] = mapped_column(String(16))
+    market_id: Mapped[str] = mapped_column(ForeignKey("markets.market_id"), index=True)
+    event_id: Mapped[str] = mapped_column(ForeignKey("events.event_id"), index=True)
+    scheduled_start: Mapped[datetime] = mapped_column(UtcDateTime)
+    line_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    price: Mapped[Decimal] = mapped_column(DecimalText)
+    quantity: Mapped[Decimal] = mapped_column(DecimalText)
+    fee_per_contract: Mapped[Decimal] = mapped_column(DecimalText)
+    fee_multiplier: Mapped[Decimal] = mapped_column(DecimalText)
+    placed_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    placed_observation_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    placed_ask: Mapped[Decimal] = mapped_column(DecimalText)
+    placed_fair_probability: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    placed_robust_fair: Mapped[Decimal] = mapped_column(DecimalText)
+    placed_expected_profit: Mapped[Decimal] = mapped_column(DecimalText)
+    # Latest valid reference for this side and its expected profit at the order's price.
+    last_confirmed_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    last_confirmed_observation_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_fair_probability: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    last_robust_fair: Mapped[Decimal] = mapped_column(DecimalText)
+    max_unconfirmed_seconds: Mapped[Decimal] = mapped_column(DecimalText, default=Decimal(0))
+    # Venue state at the last snapshot of this ticker: the fill rule's baseline.
+    baseline_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    baseline_volume: Mapped[Decimal] = mapped_column(DecimalText)
+    closed_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    close_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    fill_evidence: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    fill_volume_delta: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    fill_last_price: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    fill_ask: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    fill_ask_size: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    demo_trade_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    data_environment: Mapped[str] = mapped_column(String(16), index=True)

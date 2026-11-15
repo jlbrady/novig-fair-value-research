@@ -90,3 +90,18 @@ def test_raw_reader_walks_rotated_gzip_segments_then_the_live_file(tmp_path):
     expected = [b'{"n": 1}\n', b'{"n": 2}\n', b'{"n": 3}\n', b'{"n": 4}\n']
     assert list(raw_lines(tmp_path)) == expected
     assert list(iter_raw_lines(tmp_path, "kalshi_rest")) == expected
+
+
+def test_placed_after_restricts_placement_but_not_the_lifecycle():
+    side = Side("KX-T", "yes", "evt", "NBA", "SPREAD", "main", START)
+    side.observations = [
+        Observation(T0, D("0.52"), D("0.53"), D("0.52"), True),
+        Observation(T0 + timedelta(minutes=20), D("0.52"), D("0.53"), D("0.52"), True),
+        Observation(START - timedelta(minutes=5), D("0.53"), D("0.54"), D("0.53"), True),
+    ]
+    history = [snap(0, 10, "0.51"), snap(30, 12, "0.50")]
+    later = simulate_side(
+        side, history, START + timedelta(hours=1), D(0), T0 + timedelta(minutes=10)
+    )
+    assert later["placed_at"] == (T0 + timedelta(minutes=20)).isoformat()
+    assert simulate_side(side, history, START, D(0), START) is None

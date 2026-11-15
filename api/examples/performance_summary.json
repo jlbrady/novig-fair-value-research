@@ -47,6 +47,21 @@
       "wins": 1
     }
   ],
+  "breakdown_by_strategy": [
+    {
+      "closed_trades": 4,
+      "losses": 1,
+      "open_trades": 1,
+      "pushes": 1,
+      "realized_net_pnl": 54.6031746,
+      "realized_return_fraction": 0.13650794,
+      "strategy_id": "demo-baseline",
+      "total_staked": 400.0,
+      "total_trades": 5,
+      "voids": 1,
+      "wins": 1
+    }
+  ],
   "breakdown_by_strategy_version": [
     {
       "closed_trades": 4,

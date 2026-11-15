@@ -477,6 +477,7 @@ def trade_report(
             items.append(
                 {
                     "demo_trade_id": trade.demo_trade_id,
+                    "strategy_id": trade.strategy_id,
                     "strategy_version": trade.strategy_version,
                     "entry_audit": trade.entry_audit or "clean",
                     "line_source": trade.entry_line_source or "unknown",
@@ -512,6 +513,7 @@ def trade_report(
             "close_rule": CLOSE_RULE,
             "summary": _cohort_summary(items),
             "clean_summary": _cohort_summary(clean),
+            "by_strategy": split("strategy_id"),
             "by_strategy_version": split("strategy_version"),
             "by_entry_audit": split("entry_audit"),
             "by_line_source": split("line_source"),

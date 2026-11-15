@@ -262,6 +262,20 @@ class StrategyVersionPerformanceDTO(DTO):
     realized_return_fraction: Number
 
 
+class StrategyPerformanceDTO(DTO):
+    strategy_id: str
+    total_trades: int
+    open_trades: int
+    closed_trades: int
+    wins: int
+    losses: int
+    pushes: int
+    voids: int
+    total_staked: Number
+    realized_net_pnl: Number
+    realized_return_fraction: Number
+
+
 class PerformanceSummaryDTO(DTO):
     environment: str
     strategy_id: str | None = None
@@ -289,6 +303,7 @@ class PerformanceSummaryDTO(DTO):
     # "clean" vs flagged entries (see TradeDTO.entry_audit), so results can exclude bad data.
     breakdown_by_entry_audit: list[EntryAuditPerformanceDTO] = Field(default_factory=list)
     breakdown_by_strategy_version: list[StrategyVersionPerformanceDTO] = Field(default_factory=list)
+    breakdown_by_strategy: list[StrategyPerformanceDTO] = Field(default_factory=list)
     # Estimates (quantity x entry expected profit per contract), never realized results.
     open_staked: Number = Decimal(0)
     open_expected_net_pnl: OptionalNumber = None
@@ -381,8 +396,52 @@ class ClosingLineItemDTO(DTO):
     venue_move: OptionalNumber = None
 
 
+class PaperOrderDTO(DTO):
+    order_id: str
+    strategy_id: str
+    strategy_version: str
+    status: str
+    venue_ticker: str
+    contract_side: str
+    selection: str
+    event_id: str
+    scheduled_start: Timestamp
+    line_source: str | None = None
+    price: Number
+    quantity: Number
+    fee_per_contract: Number
+    placed_at: Timestamp
+    placed_ask: Number
+    placed_robust_fair: Number
+    placed_expected_profit: Number
+    last_confirmed_at: Timestamp
+    last_robust_fair: Number
+    max_unconfirmed_seconds: Number
+    closed_at: Timestamp | None = None
+    close_reason: str | None = None
+    fill_evidence: str | None = None
+    fill_volume_delta: OptionalNumber = None
+    fill_last_price: OptionalNumber = None
+    fill_ask: OptionalNumber = None
+    fill_ask_size: OptionalNumber = None
+    demo_trade_id: str | None = None
+
+
+class PaperOrderReportDTO(DTO):
+    """Simulated resting orders of the maker paper strategy. Never sent to a venue."""
+
+    strategy_id: str
+    strategy_version: str
+    margin: Number
+    counts_by_status: dict[str, int]
+    # Filled / (filled + cancelled + expired): the realised fill rate of decided orders.
+    fill_rate: OptionalNumber = None
+    items: list[PaperOrderDTO]
+
+
 class TradeClosingLineItemDTO(DTO):
     demo_trade_id: str
+    strategy_id: str
     strategy_version: str
     entry_audit: str
     line_source: str
@@ -428,6 +487,7 @@ class TradeClosingLineReportDTO(DTO):
     close_rule: str
     summary: ClosingLineCohortDTO
     clean_summary: ClosingLineCohortDTO
+    by_strategy: dict[str, ClosingLineCohortDTO]
     by_strategy_version: dict[str, ClosingLineCohortDTO]
     by_entry_audit: dict[str, ClosingLineCohortDTO]
     by_line_source: dict[str, ClosingLineCohortDTO]

@@ -81,6 +81,7 @@ state from a venue-authoritative settlement. See
 | GET | `/api/v1/performance/series` | cumulative realized P&L per day or hour |
 | GET | `/api/v1/monitoring` | runner health, persistent budget and prospective paper-record summary |
 | GET | `/api/v1/evaluation/closing-line` | closing-line value (`clv-v1`) of fee-clearing candidates; evidence, not P&L |
+| GET | `/api/v1/paper/maker/orders` | simulated resting orders of `ssd-paper-maker`: counts by status, fill rate, recent orders (`status`, `environment`, `limit`) |
 | GET | `/api/v1/evaluation/closing-line/trades` | closing-line value (`clv-trades-v1`) of the paper trades themselves, by version, entry audit and line source |
 
 ### Query parameters
