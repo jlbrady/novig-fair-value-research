@@ -29,6 +29,7 @@ from nfr.api.schemas import (
     OpportunityPage,
     PerformancePointDTO,
     PerformanceSummaryDTO,
+    TradeClosingLineReportDTO,
     TradeDTO,
     TradePage,
 )
@@ -523,6 +524,35 @@ def performance_series(
 CLOSING_LINE_TTL_SECONDS = 60.0
 _closing_line_cache: dict[tuple, tuple[float, ClosingLineReportDTO]] = {}
 _closing_line_lock = threading.Lock()
+
+
+@router.get("/evaluation/closing-line/trades", response_model=TradeClosingLineReportDTO)
+def trade_closing_line_report(
+    session: SessionDep,
+    environment: str | None = None,
+    close_window_minutes: Annotated[int, Query(ge=1, le=180)] = 30,
+) -> TradeClosingLineReportDTO:
+    """Closing-line value of the paper trades themselves (``clv-trades-v1``).
+
+    Each simulated fill is scored against the last valid reference before its event starts,
+    split by strategy version, entry audit and line source. Evidence, not realised P&L.
+    """
+
+    resolved = _environment(environment or default_environment())
+    key = ("trades", resolved, close_window_minutes)
+    with _closing_line_lock:
+        cached = _closing_line_cache.get(key)
+        if cached is not None and time.monotonic() < cached[0]:
+            return cached[1]
+        report = TradeClosingLineReportDTO.model_validate(
+            closing_line.trade_report(
+                environment=resolved,
+                close_window=timedelta(minutes=close_window_minutes),
+                session=session,
+            )
+        )
+        _closing_line_cache[key] = (time.monotonic() + CLOSING_LINE_TTL_SECONDS, report)
+        return report
 
 
 @router.get("/evaluation/closing-line", response_model=ClosingLineReportDTO)

@@ -323,3 +323,205 @@ def report(
         return run(session)
     with db.session_scope() as scoped:
         return run(scoped)
+
+
+# --- Closing-line value of the paper trades themselves (``clv-trades-v1``) -----------------
+
+TRADE_METHODOLOGY_VERSION = "clv-trades-v1"
+TRADE_ENTRY_RULE = (
+    "the paper trade's own simulated fill: entry price and fee per contract at the trade's quantity"
+)
+
+
+def _close_observation(
+    pre_start_recent: list[ObservationRow],
+    *,
+    entered_at: datetime,
+    scheduled_start: datetime,
+) -> ObservationRow | None:
+    """Last valid observation strictly before the start and not before the entry."""
+
+    return next(
+        (
+            observation
+            for observation in pre_start_recent
+            if entered_at <= observation.observed_at < scheduled_start and _valid(observation)
+        ),
+        None,
+    )
+
+
+def evaluate_trade(
+    trade: Any,
+    pre_start_recent: list[ObservationRow],
+    *,
+    scheduled_start: datetime,
+    now: datetime,
+    close_window: timedelta = DEFAULT_CLOSE_WINDOW,
+) -> dict[str, Any]:
+    """Pure CLV evaluation of one paper trade against the close of its market side.
+
+    Net CLV = closing fair probability - entry price - entry fee per contract: the expected
+    profit per contract had the trade been priced at the closing reference. Nothing at or
+    after ``scheduled_start`` is read.
+    """
+
+    entry_price = Decimal(trade.entry_price)
+    entry_fee = Decimal(trade.entry_fee_per_contract or 0)
+    entry_fair = (
+        Decimal(trade.entry_fair_probability) if trade.entry_fair_probability is not None else None
+    )
+    entered_at = trade.entry_observed_at or trade.opened_at
+    result: dict[str, Any] = {
+        "entry_observed_at": _iso(entered_at),
+        "entry_ask": _text(entry_price),
+        "entry_fee_per_contract": _text(entry_fee),
+        "entry_fair_probability": _text(entry_fair),
+        "entry_raw_edge": _text(entry_fair - entry_price if entry_fair is not None else None),
+        "close_observation_id": None,
+        "close_observed_at": None,
+        "close_minutes_before_start": None,
+        "close_fair_probability": None,
+        "close_ask": None,
+        "gross_clv": None,
+        "net_clv": None,
+        "fair_move": None,
+        "venue_move": None,
+    }
+    if now < scheduled_start:
+        return {**result, "status": "awaiting_close"}
+    close = _close_observation(
+        pre_start_recent, entered_at=entered_at, scheduled_start=scheduled_start
+    )
+    minutes = (
+        Decimal(str((scheduled_start - close.observed_at).total_seconds())) / Decimal(60)
+        if close
+        else None
+    )
+    if close is None or scheduled_start - close.observed_at > close_window:
+        return {
+            **result,
+            "status": "censored",
+            "close_observed_at": _iso(close.observed_at) if close else None,
+            "close_minutes_before_start": _text(minutes),
+        }
+    close_fair = Decimal(close.fair_probability)
+    close_ask = Decimal(close.market_price)
+    gross = close_fair - entry_price
+    return {
+        **result,
+        "status": "closed",
+        "close_observation_id": close.observation_id,
+        "close_observed_at": _iso(close.observed_at),
+        "close_minutes_before_start": _text(minutes),
+        "close_fair_probability": _text(close_fair),
+        "close_ask": _text(close_ask),
+        "gross_clv": _text(gross),
+        "net_clv": _text(gross - entry_fee),
+        "fair_move": _text(close_fair - entry_fair if entry_fair is not None else None),
+        "venue_move": _text(close_ask - entry_price),
+    }
+
+
+def trade_report(
+    *,
+    environment: str = "live",
+    now: datetime | None = None,
+    close_window: timedelta = DEFAULT_CLOSE_WINDOW,
+    session=None,
+) -> dict[str, Any]:
+    """CLV of every paper trade, split by strategy version, entry audit and line source.
+
+    Unlike :func:`report` (a proxy candidate set), this scores the strategy's actual
+    entries, so it answers "did the trades we took beat the close?" hours before they
+    settle. It is evidence about the entries, not realised P&L.
+    """
+
+    from nfr.persistence.models import DemoTradeRow
+
+    now = now or datetime.now(UTC)
+    if now.tzinfo is None:
+        raise ValueError("naive datetime refused")
+
+    def run(scoped) -> dict[str, Any]:
+        statement = (
+            select(DemoTradeRow, MarketRow, EventRow)
+            .join(MarketRow, MarketRow.market_id == DemoTradeRow.market_id)
+            .join(EventRow, EventRow.event_id == DemoTradeRow.event_id)
+        )
+        if environment != "all":
+            statement = statement.where(DemoTradeRow.data_environment == environment)
+        items: list[dict[str, Any]] = []
+        for trade, market, event in scoped.execute(statement).all():
+            recent = (
+                scoped.scalars(
+                    select(ObservationRow)
+                    .where(
+                        ObservationRow.market_id == market.market_id,
+                        ObservationRow.selection == trade.selection,
+                        ObservationRow.observed_at < event.scheduled_start,
+                    )
+                    .order_by(ObservationRow.observed_at.desc())
+                    .limit(CLOSE_SCAN_LIMIT)
+                ).all()
+                if now >= event.scheduled_start
+                else []
+            )
+            evaluated = evaluate_trade(
+                trade,
+                list(recent),
+                scheduled_start=event.scheduled_start,
+                now=now,
+                close_window=close_window,
+            )
+            items.append(
+                {
+                    "demo_trade_id": trade.demo_trade_id,
+                    "strategy_version": trade.strategy_version,
+                    "entry_audit": trade.entry_audit or "clean",
+                    "line_source": trade.entry_line_source or "unknown",
+                    "trade_status": trade.status,
+                    "realized_net_pnl": _text(
+                        Decimal(trade.net_pnl) if trade.net_pnl is not None else None
+                    ),
+                    "event_id": event.event_id,
+                    "event_name": event.display_name,
+                    "league": event.league,
+                    "market_type": market.market_type,
+                    "selection": trade.selection,
+                    "venue_ticker": market.venue_ticker,
+                    "scheduled_start": _iso(event.scheduled_start),
+                    **evaluated,
+                }
+            )
+
+        def split(key: str) -> dict[str, Any]:
+            groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+            for item in items:
+                groups[item[key]].append(item)
+            return {name: _cohort_summary(group) for name, group in sorted(groups.items())}
+
+        clean = [item for item in items if item["entry_audit"] == "clean"]
+        return {
+            "methodology_version": TRADE_METHODOLOGY_VERSION,
+            "generated_at": _iso(now),
+            "environment": environment,
+            "close_window_minutes": int(close_window.total_seconds() // 60),
+            "min_events_for_evidence": MIN_EVENTS_FOR_EVIDENCE,
+            "entry_rule": TRADE_ENTRY_RULE,
+            "close_rule": CLOSE_RULE,
+            "summary": _cohort_summary(items),
+            "clean_summary": _cohort_summary(clean),
+            "by_strategy_version": split("strategy_version"),
+            "by_entry_audit": split("entry_audit"),
+            "by_line_source": split("line_source"),
+            "items": sorted(
+                items,
+                key=lambda item: (item["status"] != "closed", item["scheduled_start"]),
+            ),
+        }
+
+    if session is not None:
+        return run(session)
+    with db.session_scope() as scoped:
+        return run(scoped)

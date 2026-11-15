@@ -2462,6 +2462,323 @@
         "title": "StrategyVersionPerformanceDTO",
         "type": "object"
       },
+      "TradeClosingLineItemDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "close_ask": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Ask"
+          },
+          "close_fair_probability": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Fair Probability"
+          },
+          "close_minutes_before_start": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Minutes Before Start"
+          },
+          "close_observation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Observation Id"
+          },
+          "close_observed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Observed At"
+          },
+          "demo_trade_id": {
+            "title": "Demo Trade Id",
+            "type": "string"
+          },
+          "entry_ask": {
+            "title": "Entry Ask",
+            "type": "number"
+          },
+          "entry_audit": {
+            "title": "Entry Audit",
+            "type": "string"
+          },
+          "entry_fair_probability": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Fair Probability"
+          },
+          "entry_fee_per_contract": {
+            "title": "Entry Fee Per Contract",
+            "type": "number"
+          },
+          "entry_observed_at": {
+            "title": "Entry Observed At",
+            "type": "string"
+          },
+          "entry_raw_edge": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Raw Edge"
+          },
+          "event_id": {
+            "title": "Event Id",
+            "type": "string"
+          },
+          "event_name": {
+            "title": "Event Name",
+            "type": "string"
+          },
+          "fair_move": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fair Move"
+          },
+          "gross_clv": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gross Clv"
+          },
+          "league": {
+            "title": "League",
+            "type": "string"
+          },
+          "line_source": {
+            "title": "Line Source",
+            "type": "string"
+          },
+          "market_type": {
+            "title": "Market Type",
+            "type": "string"
+          },
+          "net_clv": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Clv"
+          },
+          "realized_net_pnl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Realized Net Pnl"
+          },
+          "scheduled_start": {
+            "title": "Scheduled Start",
+            "type": "string"
+          },
+          "selection": {
+            "title": "Selection",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "closed",
+              "awaiting_close",
+              "censored"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "strategy_version": {
+            "title": "Strategy Version",
+            "type": "string"
+          },
+          "trade_status": {
+            "title": "Trade Status",
+            "type": "string"
+          },
+          "venue_move": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Venue Move"
+          },
+          "venue_ticker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Venue Ticker"
+          }
+        },
+        "required": [
+          "demo_trade_id",
+          "strategy_version",
+          "entry_audit",
+          "line_source",
+          "trade_status",
+          "event_id",
+          "event_name",
+          "league",
+          "market_type",
+          "selection",
+          "scheduled_start",
+          "status",
+          "entry_observed_at",
+          "entry_ask",
+          "entry_fee_per_contract"
+        ],
+        "title": "TradeClosingLineItemDTO",
+        "type": "object"
+      },
+      "TradeClosingLineReportDTO": {
+        "additionalProperties": false,
+        "description": "Closing-line value of the paper trades themselves (``clv-trades-v1``).\n\nScores each simulated fill against the last valid reference before the start. Evidence\nabout the entries; not realised profit.",
+        "properties": {
+          "by_entry_audit": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ClosingLineCohortDTO"
+            },
+            "title": "By Entry Audit",
+            "type": "object"
+          },
+          "by_line_source": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ClosingLineCohortDTO"
+            },
+            "title": "By Line Source",
+            "type": "object"
+          },
+          "by_strategy_version": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ClosingLineCohortDTO"
+            },
+            "title": "By Strategy Version",
+            "type": "object"
+          },
+          "clean_summary": {
+            "$ref": "#/components/schemas/ClosingLineCohortDTO"
+          },
+          "close_rule": {
+            "title": "Close Rule",
+            "type": "string"
+          },
+          "close_window_minutes": {
+            "title": "Close Window Minutes",
+            "type": "integer"
+          },
+          "entry_rule": {
+            "title": "Entry Rule",
+            "type": "string"
+          },
+          "environment": {
+            "title": "Environment",
+            "type": "string"
+          },
+          "generated_at": {
+            "title": "Generated At",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TradeClosingLineItemDTO"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "methodology_version": {
+            "title": "Methodology Version",
+            "type": "string"
+          },
+          "min_events_for_evidence": {
+            "title": "Min Events For Evidence",
+            "type": "integer"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/ClosingLineCohortDTO"
+          }
+        },
+        "required": [
+          "methodology_version",
+          "generated_at",
+          "environment",
+          "close_window_minutes",
+          "min_events_for_evidence",
+          "entry_rule",
+          "close_rule",
+          "summary",
+          "clean_summary",
+          "by_strategy_version",
+          "by_entry_audit",
+          "by_line_source",
+          "items"
+        ],
+        "title": "TradeClosingLineReportDTO",
+        "type": "object"
+      },
       "TradeDTO": {
         "additionalProperties": false,
         "properties": {
@@ -3043,6 +3360,65 @@
           }
         },
         "summary": "Closing Line Report"
+      }
+    },
+    "/api/v1/evaluation/closing-line/trades": {
+      "get": {
+        "description": "Closing-line value of the paper trades themselves (``clv-trades-v1``).\n\nEach simulated fill is scored against the last valid reference before its event starts,\nsplit by strategy version, entry audit and line source. Evidence, not realised P&L.",
+        "operationId": "trade_closing_line_report_api_v1_evaluation_closing_line_trades_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "environment",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
+            }
+          },
+          {
+            "in": "query",
+            "name": "close_window_minutes",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 180,
+              "minimum": 1,
+              "title": "Close Window Minutes",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TradeClosingLineReportDTO"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Trade Closing Line Report"
       }
     },
     "/api/v1/health": {

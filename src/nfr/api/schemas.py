@@ -381,6 +381,59 @@ class ClosingLineItemDTO(DTO):
     venue_move: OptionalNumber = None
 
 
+class TradeClosingLineItemDTO(DTO):
+    demo_trade_id: str
+    strategy_version: str
+    entry_audit: str
+    line_source: str
+    trade_status: str
+    realized_net_pnl: OptionalNumber = None
+    event_id: str
+    event_name: str
+    league: str
+    market_type: str
+    selection: str
+    venue_ticker: str | None = None
+    scheduled_start: str
+    status: ClosingLineStatus
+    entry_observed_at: str
+    entry_ask: Number
+    entry_fee_per_contract: Number
+    entry_fair_probability: OptionalNumber = None
+    entry_raw_edge: OptionalNumber = None
+    close_observation_id: str | None = None
+    close_observed_at: str | None = None
+    close_minutes_before_start: OptionalNumber = None
+    close_fair_probability: OptionalNumber = None
+    close_ask: OptionalNumber = None
+    gross_clv: OptionalNumber = None
+    net_clv: OptionalNumber = None
+    fair_move: OptionalNumber = None
+    venue_move: OptionalNumber = None
+
+
+class TradeClosingLineReportDTO(DTO):
+    """Closing-line value of the paper trades themselves (``clv-trades-v1``).
+
+    Scores each simulated fill against the last valid reference before the start. Evidence
+    about the entries; not realised profit.
+    """
+
+    methodology_version: str
+    generated_at: str
+    environment: str
+    close_window_minutes: int
+    min_events_for_evidence: int
+    entry_rule: str
+    close_rule: str
+    summary: ClosingLineCohortDTO
+    clean_summary: ClosingLineCohortDTO
+    by_strategy_version: dict[str, ClosingLineCohortDTO]
+    by_entry_audit: dict[str, ClosingLineCohortDTO]
+    by_line_source: dict[str, ClosingLineCohortDTO]
+    items: list[TradeClosingLineItemDTO]
+
+
 class ClosingLineReportDTO(DTO):
     """Closing-line value of fee-clearing candidates (methodology ``clv-v1``).
 
