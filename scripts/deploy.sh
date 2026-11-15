@@ -6,7 +6,8 @@
 #   scripts/deploy.sh <git-ref>       # a specific commit (e.g. for rollback)
 #   VERIFY_ONLY=1 scripts/deploy.sh   # only run the post-deploy health checks
 #
-# Steps: back up the database, runner state and current source on the server; rsync a clean
+# Steps: back up the database, runner state and current source on the server (keeping the
+# newest KEEP_BACKUPS of each kind, default 3; a database backup is ~800 MB); rsync a clean
 # `git archive` of the ref (never data/, secrets/, .env or backups/); rebuild while the runner
 # is idle between cycles; verify the API and that the runner completes two more cycles.
 set -euo pipefail
@@ -16,6 +17,7 @@ HOST="${DEPLOY_HOST:-root@162.243.122.231}"
 KEY="${DEPLOY_KEY:-$HOME/.ssh/sillysportsdash_server}"
 ROOT="${DEPLOY_ROOT:-/opt/sillysportsdash}"
 SERVICES="${SERVICES:-api runner}"
+KEEP_BACKUPS="${KEEP_BACKUPS:-3}"
 SSH=(ssh -i "$KEY" -o ConnectTimeout=15 "$HOST")
 
 # Remote health check: API responds, the runner advances two cycles without failures, and
@@ -51,7 +53,12 @@ echo "deploying $COMMIT ($REF) -> $HOST:$ROOT [$SERVICES]"
   sqlite3 data/research.db \".backup backups/research-pre-$COMMIT-\$T.db\"
   tar czf backups/runner-state-pre-$COMMIT-\$T.tar.gz data/runner/live \$(ls data/derived/paper_*_cursor.json 2>/dev/null)
   tar czf backups/source-pre-$COMMIT-\$T.tar.gz --exclude=./data --exclude=./backups --exclude=./secrets --exclude=./.env .
-  echo backup \$T: previous \$(cat DEPLOYED_COMMIT 2>/dev/null || echo unknown)"
+  echo backup \$T: previous \$(cat DEPLOYED_COMMIT 2>/dev/null || echo unknown)
+  # Retention: the newest $KEEP_BACKUPS deploy backups of each kind.
+  for kind in 'research-pre-*.db' 'runner-state-pre-*.tar.gz' 'source-pre-*.tar.gz'; do
+    ls -1t backups/\$kind 2>/dev/null | tail -n +$((KEEP_BACKUPS + 1)) | xargs -r rm -f
+  done
+  echo disk: \$(df -h --output=avail,pcent / | tail -1)"
 
 rsync -a -e "ssh -i $KEY" --exclude data --exclude secrets --exclude .env --exclude backups \
   "$RELEASE/" "$HOST:$ROOT/"
@@ -60,6 +67,7 @@ rsync -a -e "ssh -i $KEY" --exclude data --exclude secrets --exclude .env --excl
   status() { python3 -c \"import json;print(json.load(open('data/runner/live/heartbeat.json'))['status'])\"; }
   # Rebuild between cycles so no worker is interrupted mid-scan.
   for i in \$(seq 1 75); do [ \"\$(status)\" = waiting_interval ] && break; sleep 4; done
-  docker compose -f docker-compose.backend.yml up -d --build $SERVICES 2>&1"
+  docker compose -f docker-compose.backend.yml up -d --build $SERVICES 2>&1
+  install -m 0644 deploy/cron-sillysportsdash /etc/cron.d/sillysportsdash"
 "${SSH[@]}" "$VERIFY"
 echo "deployed $COMMIT"
