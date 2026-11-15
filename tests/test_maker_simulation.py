@@ -72,3 +72,21 @@ def test_simulated_order_is_scored_against_the_close_and_compared_to_taker():
     assert D(result["taker_net_clv"]) == D("0.54") - D("0.52") - order_fee_per_contract(
         D("0.52"), TAKER_COEFFICIENT
     )
+
+
+def test_raw_reader_walks_rotated_gzip_segments_then_the_live_file(tmp_path):
+    import gzip
+
+    from nfr.storage import iter_raw_lines
+    from research.maker_simulation import raw_lines
+
+    with gzip.open(tmp_path / "kalshi_rest-20261115T010000Z.jsonl.gz", "wb") as handle:
+        handle.write(b'{"n": 1}\n{"n": 2}\n')
+    with gzip.open(tmp_path / "kalshi_rest-20261115T020000Z.jsonl.gz", "wb") as handle:
+        handle.write(b'{"n": 3}\n')
+    (tmp_path / "kalshi_rest.jsonl").write_bytes(b'{"n": 4}\n')
+    (tmp_path / "owls_insight.jsonl").write_bytes(b'{"n": 99}\n')
+
+    expected = [b'{"n": 1}\n', b'{"n": 2}\n', b'{"n": 3}\n', b'{"n": 4}\n']
+    assert list(raw_lines(tmp_path)) == expected
+    assert list(iter_raw_lines(tmp_path, "kalshi_rest")) == expected

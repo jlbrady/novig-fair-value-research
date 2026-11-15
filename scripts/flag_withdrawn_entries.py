@@ -3,6 +3,8 @@
     python scripts/flag_withdrawn_entries.py            # dry run: print every verdict
     python scripts/flag_withdrawn_entries.py --apply    # write demo_trades.entry_audit
 
+Reads every owls_insight segment under --raw-dir (rotated .jsonl.gz files, then the live file).
+
 Until commit 32e91c7 the census priced alternate lines whose own `last_seen` lagged the
 market's by hours (lines Pinnacle had withdrawn when its main line moved). This replays each
 live spread/total trade against the raw Owls payload received just before its entry and sets
@@ -24,6 +26,7 @@ from sqlalchemy import text
 
 from nfr.persistence import db
 from nfr.providers import ALT_LINE_MAX_LAG_SECONDS
+from nfr.storage import iter_raw_lines
 
 FLAG = "withdrawn_reference_line"
 # Payloads received this long before an entry are candidates for the one it was priced from.
@@ -80,7 +83,7 @@ def _events(raw: dict) -> list[dict]:
     return data
 
 
-def audit(raw_path: Path, database_url: str | None = None, *, apply: bool = False) -> list[dict]:
+def audit(raw_dir: Path, database_url: str | None = None, *, apply: bool = False) -> list[dict]:
     engine = db.engine_for(database_url)
     with engine.connect() as connection:
         trades = connection.execute(
@@ -98,32 +101,31 @@ def audit(raw_path: Path, database_url: str | None = None, *, apply: bool = Fals
     entries = [(_ts(str(t[1])), t) for t in trades]
     earliest = min(at for at, _ in entries) - MATCH_WINDOW
     best: dict[str, tuple[float, str]] = {}
-    with raw_path.open("rb") as handle:
-        for line in handle:
-            found = _RECEIVED.search(line[-200:].decode("utf-8", "ignore"))
-            if not found or (received := _ts(found.group(1))) < earliest:
+    for line in iter_raw_lines(raw_dir, "owls_insight"):
+        found = _RECEIVED.search(line[-200:].decode("utf-8", "ignore"))
+        if not found or (received := _ts(found.group(1))) < earliest:
+            continue
+        near = [t for at, t in entries if timedelta(0) <= at - received <= MATCH_WINDOW]
+        body = line.decode("utf-8", "ignore") if near else ""
+        near = [t for t in near if t[4] in body]
+        if not near:
+            continue
+        events = _events(json.loads(body))
+        for t in near:
+            gap = (_ts(str(t[1])) - received).total_seconds()
+            if t[0] in best and best[t[0]][0] <= gap:
                 continue
-            near = [t for at, t in entries if timedelta(0) <= at - received <= MATCH_WINDOW]
-            body = line.decode("utf-8", "ignore") if near else ""
-            near = [t for t in near if t[4] in body]
-            if not near:
-                continue
-            events = _events(json.loads(body))
-            for t in near:
-                gap = (_ts(str(t[1])) - received).total_seconds()
-                if t[0] in best and best[t[0]][0] <= gap:
+            key = "spreads" if t[2] == "SPREAD" else "totals"
+            for event in events:
+                if event.get("home_team") != t[4] or event.get("away_team") != t[5]:
                     continue
-                key = "spreads" if t[2] == "SPREAD" else "totals"
-                for event in events:
-                    if event.get("home_team") != t[4] or event.get("away_team") != t[5]:
+                for book in event.get("bookmakers", []):
+                    if book.get("key") != "pinnacle":
                         continue
-                    for book in event.get("bookmakers", []):
-                        if book.get("key") != "pinnacle":
-                            continue
-                        for market in book.get("markets", []):
-                            if market.get("key") == key:
-                                verdict = classify(market, t[2], Decimal(str(t[3])), t[4], t[5])
-                                best[t[0]] = (gap, verdict)
+                    for market in book.get("markets", []):
+                        if market.get("key") == key:
+                            verdict = classify(market, t[2], Decimal(str(t[3])), t[4], t[5])
+                            best[t[0]] = (gap, verdict)
     results = [
         {
             "demo_trade_id": t[0],
@@ -148,10 +150,12 @@ def audit(raw_path: Path, database_url: str | None = None, *, apply: bool = Fals
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true", help="write entry_audit flags")
-    parser.add_argument("--raw", default="data/raw/owls_insight.jsonl", type=Path)
+    parser.add_argument(
+        "--raw-dir", default="data/raw", type=Path, help="reads owls_insight*.jsonl[.gz]"
+    )
     parser.add_argument("--database-url", default=None)
     args = parser.parse_args(argv)
-    results = audit(args.raw, args.database_url, apply=args.apply)
+    results = audit(args.raw_dir, args.database_url, apply=args.apply)
     for row in results:
         print(json.dumps(row))
     counts: dict[str, int] = {}
