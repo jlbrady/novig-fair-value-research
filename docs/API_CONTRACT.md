@@ -81,6 +81,7 @@ state from a venue-authoritative settlement. See
 | GET | `/api/v1/performance/series` | cumulative realized P&L per day or hour |
 | GET | `/api/v1/monitoring` | runner health, persistent budget and prospective paper-record summary |
 | GET | `/api/v1/evaluation/closing-line` | closing-line value (`clv-v1`) of fee-clearing candidates; evidence, not P&L |
+| GET | `/api/v1/evaluation/closing-line/trades` | closing-line value (`clv-trades-v1`) of the paper trades themselves, by version, entry audit and line source |
 
 ### Query parameters
 
@@ -101,7 +102,17 @@ max 200), `offset`.
 `/performance/series`: `strategy_id`, `environment`, `since`, `bucket=day|hour`.
 `/monitoring`: none; it is read-only and side-effect free.
 `/evaluation/closing-line`: `environment`, `lookback_days` (1–90, default 30),
-`close_window_minutes` (1–180, default 30), `limit` (default 100).
+`close_window_minutes` (1–180, default 30), `limit` (default 100), `entered_after`
+(ISO-8601 with offset; ignore entries observed earlier).
+`/evaluation/closing-line/trades`: `environment`, `close_window_minutes` (1–180, default 30).
+
+### Paper-trade closing-line value (`clv-trades-v1`)
+
+Scores each paper trade at its own simulated fill (entry price and fee per contract at the
+trade's quantity) against the last valid reference observation of the same market side
+strictly before the start, not earlier than the entry and within the close window. Net CLV =
+close fair − entry price − fee. `clean_summary` excludes trades with an `entry_audit` flag.
+Averages are clustered by event as in `clv-v1`; 30 events is the evidence bar. Cached 60 s.
 
 ### Closing-line value (`clv-v1`)
 
