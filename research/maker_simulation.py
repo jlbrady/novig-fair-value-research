@@ -26,6 +26,21 @@ Policy, for each market side, at the first valid observation with a fresh Pinnac
 * a filled bid is scored like ``clv-v1``: net CLV = closing fair - b - maker fee, the close
   being the last valid observation before the start within 30 minutes.
 
+``maker-sim-v1`` adds a second policy, ``fresh_reference`` (the candidate rules for
+``ssd-paper-maker`` 1.1.0), beside the frozen v0 policy:
+
+* **staleness cancel**: a resting bid is cancelled ``stale_after`` (120 s) after its last
+  confirmation by a valid observation, unless a valid observation confirms it first. A
+  Pinnacle line that is withdrawn, lags its market, or stops being scanned produces no valid
+  observation, so the bid comes down instead of resting on a price nobody is updating
+  (v0 left such bids up for hours, and they were filled when the market moved through them);
+* **re-quote**: after any cancel the side may bid again at the next valid observation; at
+  most one fill per side;
+* **every started fill is scored**: ``scored_net_clv`` is the Pinnacle closing-line value
+  when a close exists, else the Kalshi proxy ``kalshi_close_mid - b - fee``, the mid of the
+  side's last snapshot within 30 minutes before the start. v0's headline dropped fills with
+  no Pinnacle close ("censored"), which were mostly the stale ones.
+
 Data hygiene: alternate-line observations before the withdrawn-line fix (commit 32e91c7,
 2026-11-15T00:22Z) are ignored; their reference prices were often withdrawn quotes.
 
@@ -48,7 +63,8 @@ from datetime import datetime, timedelta
 from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
 
-METHODOLOGY_VERSION = "maker-sim-v0"
+METHODOLOGY_VERSION = "maker-sim-v1"
+STALE_AFTER = timedelta(seconds=120)
 MAKER_COEFFICIENT = Decimal("0.0175")
 TAKER_COEFFICIENT = Decimal("0.07")
 STAKE = Decimal(10)
@@ -197,6 +213,138 @@ def simulate_side(
     }
 
 
+def kalshi_close_mid(snapshots: list[Snapshot], start: datetime) -> Decimal | None:
+    """Mid of the side's last two-sided snapshot within CLOSE_WINDOW before ``start``."""
+
+    for snap in reversed(snapshots):
+        if snap.at >= start:
+            continue
+        if start - snap.at > CLOSE_WINDOW:
+            return None
+        if snap.bid is not None and snap.ask is not None:
+            return (snap.bid + snap.ask) / 2
+    return None
+
+
+def _score(result: dict, bid: Decimal, fee: Decimal, snapshots, side: Side, now: datetime):
+    """Add the Kalshi proxy and the every-fill score to a result dict, in place."""
+
+    mid = kalshi_close_mid(snapshots, side.start) if now >= side.start else None
+    result["kalshi_close_mid"] = str(mid) if mid is not None else None
+    filled = result["filled_at"] is not None and now >= side.start
+    proxy = mid - bid - fee if filled and mid is not None else None
+    result["kalshi_net_clv"] = str(proxy) if proxy is not None else None
+    if not filled:
+        result["scored_net_clv"], result["score_source"] = None, None
+    elif result.get("maker_net_clv") is not None:
+        result["scored_net_clv"], result["score_source"] = result["maker_net_clv"], "pinnacle"
+    elif proxy is not None:
+        result["scored_net_clv"], result["score_source"] = str(proxy), "kalshi_mid"
+    else:
+        result["scored_net_clv"], result["score_source"] = None, "unscored"
+    return result
+
+
+def reference_age_at(valid: list[Observation], at: datetime) -> float | None:
+    """Seconds since the last valid observation at or before ``at``."""
+
+    before = [o.at for o in valid if o.at <= at]
+    return (at - before[-1]).total_seconds() if before else None
+
+
+def simulate_side_v0(side, snapshots, now, margin, placed_after=None):
+    """The frozen v0 policy as a list of at most one order, scored on every fill."""
+
+    result = simulate_side(side, snapshots, now, margin, placed_after)
+    if result is None:
+        return []
+    valid = [o for o in side.observations if o.valid and o.at < side.start]
+    bid, fee = Decimal(result["bid"]), Decimal(result["maker_fee_per_contract"])
+    filled = _ts(result["filled_at"]) if result["filled_at"] else None
+    result["reference_age_at_fill"] = reference_age_at(valid, filled) if filled else None
+    result["end_reason"] = "cancel_ev" if result["cancelled_at"] else "start"
+    return [_score(result, bid, fee, snapshots, side, now)]
+
+
+def simulate_side_v1(
+    side: Side,
+    snapshots: list[Snapshot],
+    now: datetime,
+    margin: Decimal,
+    placed_after: datetime | None = None,
+    stale_after: timedelta = STALE_AFTER,
+) -> list[dict]:
+    """``fresh_reference`` policy: staleness cancel, re-quote, at most one fill per side."""
+
+    valid = [o for o in side.observations if o.valid and o.at < side.start]
+    close = valid[-1] if valid else None
+    closed = now >= side.start and close is not None and side.start - close.at <= CLOSE_WINDOW
+    results: list[dict] = []
+    i = 0
+    while i < len(valid):
+        placed = valid[i]
+        if placed_after is not None and placed.at < placed_after:
+            i += 1
+            continue
+        bid = choose_bid(placed.robust_fair, placed.ask, margin)
+        if bid is None:
+            i += 1
+            continue
+        fee = order_fee_per_contract(bid, MAKER_COEFFICIENT)
+        # Walk confirmations until an EV cancel, a staleness gap, or the start.
+        confirmed, end, reason, j = placed.at, side.start, "start", i + 1
+        while j < len(valid):
+            o = valid[j]
+            if o.at - confirmed > stale_after:
+                end, reason = confirmed + stale_after, "cancel_stale"
+                break
+            if o.robust_fair - bid - fee <= margin:
+                end, reason = o.at, "cancel_ev"
+                break
+            confirmed, j = o.at, j + 1
+        else:
+            if side.start - confirmed > stale_after:
+                end, reason = confirmed + stale_after, "cancel_stale"
+        end = min(end, side.start)
+        filled_at = fill_time(bid, placed.at, end, snapshots)
+        result = {
+            "ticker": side.ticker,
+            "side": side.side,
+            "event_id": side.event_id,
+            "league": side.league,
+            "market_type": side.market_type,
+            "line_source": side.line_source,
+            "placed_at": placed.at.isoformat(),
+            "ask_at_placement": str(placed.ask),
+            "bid": str(bid),
+            "maker_fee_per_contract": str(fee),
+            "expected_profit_at_placement": str(placed.robust_fair - bid - fee),
+            "cancelled_at": end.isoformat() if reason != "start" and not filled_at else None,
+            "end_reason": "filled" if filled_at else reason,
+            "filled_at": filled_at.isoformat() if filled_at else None,
+            "reference_age_at_fill": reference_age_at(valid, filled_at) if filled_at else None,
+            "status": "closed" if closed else "awaiting_close" if now < side.start else "censored",
+            "close_fair": str(close.fair) if closed else None,
+            "maker_net_clv": str(close.fair - bid - fee) if closed and filled_at else None,
+            "taker_net_clv": None,
+            "fair_move_after_fill": (
+                str(close.fair - next(o.fair for o in valid if o.at >= filled_at))
+                if closed and filled_at and any(o.at >= filled_at for o in valid)
+                else None
+            ),
+        }
+        results.append(_score(result, bid, fee, snapshots, side, now))
+        if filled_at:
+            break
+        # Re-quote from the next valid observation at or after the cancel.
+        i = (
+            j
+            if reason == "cancel_ev"
+            else next((k for k in range(j, len(valid)) if valid[k].at >= end), len(valid))
+        )
+    return results
+
+
 def _clustered(items: list[dict], key: str):
     by_event: dict[str, list[float]] = defaultdict(list)
     for item in items:
@@ -226,7 +374,35 @@ def summarize(results: list[dict]) -> dict:
         "fair_move_after_fill": _clustered(filled, "fair_move_after_fill"),
         "taker_net_clv_same_sides": _clustered(closed, "taker_net_clv"),
         "taker_net_clv_on_filled_sides": _clustered(filled, "taker_net_clv"),
+        **every_fill_summary(results),
     }
+
+
+def every_fill_summary(results: list[dict]) -> dict:
+    """Every fill whose event has started, however it is scored (the 1.1.0 primary metric)."""
+
+    started = [r for r in results if r["filled_at"] and r["status"] != "awaiting_close"]
+    sources: dict[str, int] = defaultdict(int)
+    for r in started:
+        sources[r.get("score_source") or "unscored"] += 1
+    ages = [
+        r["reference_age_at_fill"] for r in started if r.get("reference_age_at_fill") is not None
+    ]
+    return {
+        "fills_started": len(started),
+        "fills_by_score_source": dict(sorted(sources.items())),
+        "fills_reference_older_than_180s": sum(1 for a in ages if a > 180),
+        "scored_net_clv_every_fill": _clustered(started, "scored_net_clv"),
+        "kalshi_net_clv_every_fill": _clustered(started, "kalshi_net_clv"),
+        "end_reasons": dict(sorted(_count(r["end_reason"] for r in results).items())),
+    }
+
+
+def _count(values) -> dict[str, int]:
+    counts: dict[str, int] = defaultdict(int)
+    for value in values:
+        counts[value] += 1
+    return counts
 
 
 # --- I/O -----------------------------------------------------------------------------------
@@ -366,24 +542,34 @@ def main(argv=None) -> int:
         "placed_after": args.placed_after.isoformat() if args.placed_after else None,
         "by_margin": {},
     }
-    for margin in MARGINS:
-        results = [
-            result
-            for key, side in sides.items()
-            if (
-                result := simulate_side(
-                    side, snapshots.get(key, []), now, margin, args.placed_after
-                )
-            )
-            is not None
-        ]
-        by_line: dict[str, list[dict]] = defaultdict(list)
-        for result in results:
-            by_line[result["line_source"]].append(result)
-        report["by_margin"][str(margin)] = {
-            "summary": summarize(results),
-            "by_line_source": {k: summarize(v) for k, v in sorted(by_line.items())},
-        }
+    policies = {
+        "v0_frozen": lambda side, snaps, margin: simulate_side_v0(
+            side, snaps, now, margin, args.placed_after
+        ),
+        "v1_fresh_reference": lambda side, snaps, margin: simulate_side_v1(
+            side, snaps, now, margin, args.placed_after
+        ),
+        # Sensitivity only, not a candidate: the same rules with a 5-minute staleness limit.
+        "v1_stale_after_300s": lambda side, snaps, margin: simulate_side_v1(
+            side, snaps, now, margin, args.placed_after, timedelta(seconds=300)
+        ),
+    }
+    report["stale_after_seconds"] = STALE_AFTER.total_seconds()
+    for name, policy in policies.items():
+        report["by_margin"][name] = {}
+        for margin in MARGINS:
+            results = [
+                result
+                for key, side in sides.items()
+                for result in policy(side, snapshots.get(key, []), margin)
+            ]
+            by_line: dict[str, list[dict]] = defaultdict(list)
+            for result in results:
+                by_line[result["line_source"]].append(result)
+            report["by_margin"][name][str(margin)] = {
+                "summary": summarize(results),
+                "by_line_source": {k: summarize(v) for k, v in sorted(by_line.items())},
+            }
     if args.out:
         args.out.write_text(json.dumps(report, indent=2))
     print(json.dumps(report, indent=2))

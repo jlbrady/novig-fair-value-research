@@ -105,3 +105,52 @@ def test_placed_after_restricts_placement_but_not_the_lifecycle():
     )
     assert later["placed_at"] == (T0 + timedelta(minutes=20)).isoformat()
     assert simulate_side(side, history, START, D(0), START) is None
+
+
+# --- maker-sim-v1: fresh_reference policy ----------------------------------------------
+
+
+def obs(minutes, fair="0.56", ask="0.52", valid=True):
+    return Observation(T0 + timedelta(minutes=minutes), D(ask), D(fair), D(fair), valid)
+
+
+def test_v1_cancels_a_bid_whose_line_vanishes_so_a_later_print_is_not_a_fill():
+    from research.maker_simulation import simulate_side_v0, simulate_side_v1
+
+    side = Side("KX-T", "yes", "evt", "NBA", "SPREAD", "alternate", START)
+    side.observations = [obs(0), obs(1)]  # the line then disappears from the feed
+    history = [snap(0, 10, "0.52"), snap(60, 20, "0.40")]  # picked off an hour later
+    now = START + timedelta(hours=1)
+
+    [v0] = simulate_side_v0(side, history, now, D("0.005"))
+    assert v0["filled_at"] is not None and v0["status"] == "censored"
+    assert v0["reference_age_at_fill"] == 59 * 60
+
+    [v1] = simulate_side_v1(side, history, now, D("0.005"))
+    assert v1["filled_at"] is None and v1["end_reason"] == "cancel_stale"
+    assert v1["cancelled_at"] == (T0 + timedelta(minutes=3)).isoformat()
+
+
+def test_v1_requotes_after_a_cancel_and_scores_every_fill_with_a_kalshi_fallback():
+    from research.maker_simulation import every_fill_summary, simulate_side_v1
+
+    side = Side("KX-T", "yes", "evt", "NBA", "SPREAD", "main", START)
+    # placed at 0, line vanishes, comes back at 30 and the requoted bid fills at 31
+    side.observations = [obs(0), obs(30), obs(31)]
+    history = [
+        snap(0, 10, "0.52"),
+        snap(31, 12, "0.45"),
+        Snapshot(START - timedelta(minutes=10), D("0.50"), D("0.54"), D("0.52"), D(12)),
+    ]
+    now = START + timedelta(minutes=1)
+    first, second = simulate_side_v1(side, history, now, D("0.005"))
+    assert first["end_reason"] == "cancel_stale" and first["filled_at"] is None
+    assert second["filled_at"] == (T0 + timedelta(minutes=31)).isoformat()
+    # no valid observation within 30 minutes of the start: Pinnacle close censored,
+    # scored against the Kalshi mid (0.50 + 0.54) / 2 instead
+    assert second["status"] == "censored" and second["score_source"] == "kalshi_mid"
+    fee = order_fee_per_contract(D("0.51"), MAKER_COEFFICIENT)
+    assert D(second["scored_net_clv"]) == D("0.52") - D("0.51") - fee
+    summary = every_fill_summary([first, second])
+    assert summary["fills_started"] == 1 and summary["fills_by_score_source"] == {"kalshi_mid": 1}
+    assert summary["end_reasons"] == {"cancel_stale": 1, "filled": 1}

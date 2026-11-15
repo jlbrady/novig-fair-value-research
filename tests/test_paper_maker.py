@@ -22,6 +22,12 @@ from nfr.services import record
 from tests.test_paper_demo import NOW, FinalizedClient, qualifying_row
 
 
+@pytest.fixture(autouse=True)
+def active_strategy(monkeypatch):
+    """The 1.0.0 lifecycle tests run with the (now retired) strategy switched back on."""
+    monkeypatch.setattr("nfr.paper_maker.MAKER_ACTIVE", True)
+
+
 @pytest.fixture
 def store(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'maker.db'}")
@@ -194,3 +200,22 @@ async def test_maker_fills_settle_with_the_taker_ledger_and_stay_out_of_opportun
         # 10/0.49 contracts pay $1 each, less the $10 stake and the maker fee
         expected = D("10.00") / D("0.49") - D("10.00") - trade.entry_fees_total
         assert abs(trade.net_pnl - expected) < D("0.000001")
+
+
+def test_retired_strategy_cancels_resting_orders_and_places_or_fills_nothing(store, monkeypatch):
+    from nfr.paper_maker import MAKER_RETIREMENT_REASON
+
+    first = row_at(NOW)
+    cycle([first], [market(first)], NOW)
+    monkeypatch.setattr("nfr.paper_maker.MAKER_ACTIVE", False)
+    later = NOW + timedelta(seconds=60)
+    second = row_at(later)
+    # a print through the bid would have been a fill; retired, it is not
+    result = cycle([second], [market(second, volume="130", last="0.4700")], later)
+    assert result["active"] is False and result["retired_cancelled"] == 1
+    [order] = orders()
+    assert order["status"] == "cancelled" and order["reason"] == MAKER_RETIREMENT_REASON
+    assert order["trade"] is None
+    assert (
+        cycle([second], [market(second)], later + timedelta(seconds=60))["retired_cancelled"] == 0
+    )

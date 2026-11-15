@@ -83,7 +83,39 @@ extra innings, soccer totals are regulation-only, and tennis is match winner. In
 lines, soccer three-way winners, player props, futures and live markets are excluded. A missing
 or unsupported lifecycle rejects the entry rather than creating an unresolved position.
 
-## Strategy `ssd-paper-maker` (version `1.0.0`, from 2026-11-15)
+## Strategy `ssd-paper-maker` (version `1.0.0`, 2026-11-15; **retired** the same day)
+
+### Retired: stale-reference defect
+
+Retired on 2026-11-15 before its evidence bar, because the run could not answer its question
+honestly. `MAKER_ACTIVE = False` in `src/nfr/paper_maker.py`: no placement, no fill checks;
+resting orders were cancelled with `close_reason = "strategy retired: stale-reference defect
+(maker-sim-v1)"`; the 20 filled paper trades are kept unchanged and settle as recorded.
+
+- **The defect.** "Ineligible rows neither confirm nor cancel" meant that a line which left
+  the feed (Pinnacle withdrew the alternate line, or it stopped being scanned) kept its bid
+  resting with no price behind it. 10 of the 20 live fills came on such bids, 15 minutes to
+  15 hours after the last fresh confirmation, with no observation of that line before or
+  after the fill. A real resting order there is exactly what informed sellers pick off.
+- **It hid itself.** Those lines had no close, so their trades were `censored` and left out of
+  the primary measure (7 of the 20). The offline simulation's +1.04¢ lead had the same
+  survivorship: its stale fills were the censored ones.
+- **Corrected simulation** (`maker-sim-v1`, `fresh_reference` policy: cancel 120 s after the
+  last valid confirmation, re-quote at the next one, score every started fill against the
+  Pinnacle close or else the Kalshi mid in the 30 minutes before the start). All data to
+  2026-11-15T22:50Z, margin 0.5¢:
+
+  | Policy | Started fills | Every fill, net CLV by event | Kalshi-mid check |
+  | --- | --- | --- | --- |
+  | v0 frozen (1.0.0) | 38 (18 on references older than 180 s) | +0.27¢ ± 0.39¢ (23 events) | −0.65¢ ± 0.35¢ |
+  | v1 fresh reference | 41 (none stale) | **−0.06¢ ± 0.41¢ (19 events)** | −0.76¢ ± 0.44¢ |
+
+  Every margin (0, 0.5, 1, 2¢) is at or below zero under v1, and a 300 s staleness limit
+  (sensitivity) is no better. With honest cancels the maker edge is about zero, so there is
+  no 1.1.0: the idea is dropped rather than tuned further.
+
+### Original 1.0.0 rules (kept for the record)
+
 
 A second, independent paper strategy: simulated **resting bids** instead of taker fills. It
 is a prospective, out-of-sample test of the lead found offline by

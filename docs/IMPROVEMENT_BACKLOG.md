@@ -23,6 +23,7 @@ listing 4–10 s → ~0.4 s); hourly gzip rotation of raw archives.
 | Realized (11 settled) | +$29.99 (two longshot wins) | noise |
 | Maker simulation `maker-sim-v0`, margin 0 (808 orders, 342 closed) | 8% filled; filled bids +0.44¢ ± 0.42¢ (15 events); fair moved −0.57¢ after fill | adverse selection is real |
 | Maker simulation, margin 0.5¢ | 6% filled; **+1.05¢ ± 0.38¢ (12 events)**; main lines +0.52¢ ± 0.43¢ | the only positive lead; 4 margins tested, so partly luck |
+| Maker simulation `maker-sim-v1`, stale bids cancelled after 120 s, margin 0.5¢ | 41 fills, every fill scored: **−0.06¢ ± 0.41¢ (19 events)**; Kalshi-mid check −0.76¢ ± 0.44¢ | the maker lead was survivorship; no edge |
 | Same sides bought at the ask | −2.09¢ ± 0.04¢ (66 events) | the taker cost: spread + 1.75¢ fee |
 
 Kalshi fees (public `GET /series`, 2026-11-14): every series we trade (NBA, NFL, NHL,
@@ -31,7 +32,7 @@ order pays 0.0175 × P × (1−P) (a quarter of the taker fee), not zero.
 
 | Rank | Item | Evidence / reason |
 | --- | --- | --- |
-| 1 | Prospective maker paper strategy — **running from 2026-11-15** (`ssd-paper-maker` 1.0.0) | Evaluate only by the pre-registered rule in `docs/PAPER_DEMO_CONTRACT.md` (30 closed events with fills). Original plan: turn `research/maker_simulation.py` into a live paper strategy (`ssd-paper-maker`) that records a resting bid each cycle (margin 0.5¢), cancels on adverse moves, and fills by the same conservative rule from the next `/markets` snapshots. Run it beside the taker strategy so its result accumulates out of sample; the 12-event lead must survive data it was not chosen on. No extra provider requests: it reads the snapshots the runner already fetches. |
+| 1 | ~~Prospective maker paper strategy~~ — **retired 2026-11-15** | 1.0.0 kept bids resting on lines that had left the feed; half its fills were those, and they were censored out of the score. With stale bids cancelled (`maker-sim-v1` fresh_reference) filled bids are −0.06¢ ± 0.41¢ (19 events). See `docs/PAPER_DEMO_CONTRACT.md`. Lesson for any resting-order idea: cancel when the reference is not freshly confirmed, and score every fill. |
 | 2 | Re-run both CLV reports after Sunday's NFL slate | `/api/v1/evaluation/closing-line?entered_after=2026-11-15T00:22:00Z` and `/api/v1/evaluation/closing-line/trades` (clean rows); `python3 research/maker_simulation.py` on the server. Also check the `censored` share near kickoff. |
 | 3 | Persistence filter | Require an edge on two or three consecutive cycles before entry; test offline with the reports above first. |
 | 4 | Shrink the fair toward the Kalshi mid | Pinnacle moved against entries by ~0.5–1¢ while Kalshi barely moved: the venue price carries information. Fit `w × Pinnacle + (1 − w) × Kalshi mid` once a few hundred events have closed. |
