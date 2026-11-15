@@ -18,7 +18,7 @@ trade sizing, execution assumptions, settlement and P&L.
 - Missing, stale, ambiguous or exceptional settlement remains unresolved. It is never mapped to
   win, loss, push or void without authoritative venue evidence.
 
-## Strategy `ssd-paper-ev` (current version `2.1.0`)
+## Strategy `ssd-paper-ev` (current version `2.2.0`)
 
 Owner decision, 2026-11-14: enter whenever the trade is strictly profitable in expectation
 after the real fee. There is no allowance stack.
@@ -53,6 +53,14 @@ proportional de-vig only. It opened 27 positions in its first hour, nearly all 8
 whose edge disappeared under power or Shin de-vig (the favourite–longshot bias of proportional
 de-vig). Those trades keep version `2.0.0` and settle normally, which makes them a measured
 control group. `2.1.0` (2026-11-14) adds the robust de-vig.
+
+`2.2.0` (2026-11-14) subtracts an adverse-drift haircut of 0.5¢ (`PAPER_ADVERSE_DRIFT`) from
+the fair probability: expected profit = robust fair − 0.5¢ − ask − fee, and must be above
+zero. Evidence, from the closing-line report over the first 38 closed events: after a side is
+flagged, Pinnacle's fair value moved against it by 0.49¢ ± 0.21¢ per contract (0.65¢ ±
+0.26¢ excluding alternate lines); candidates with under 0.5¢ of net edge had a closing-line
+value of +0.02¢ ± 0.16¢, i.e. none. The haircut is an estimate and should be re-measured as
+more events close; it is a cost in the profit calculation, not an arbitrary threshold.
 
 No qualifying opportunity is a valid outcome. The system must not manufacture a trade to fill
 the page.

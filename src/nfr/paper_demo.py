@@ -34,14 +34,23 @@ from nfr.sports import settlement_policy
 # ssd-paper-ev    2.1.0  (2026-11-14) the fair probability in that rule is the least
 #                        favourable of proportional, power and Shin de-vig. 2.0.0 trades
 #                        (almost all longshots) keep their version and settle unchanged.
+# ssd-paper-ev    2.2.0  (2026-11-14) expected profit also subtracts PAPER_ADVERSE_DRIFT, the
+#                        measured move of the fair value against a flagged side between
+#                        entry and close. Earlier versions settle unchanged.
 PAPER_STRATEGY_ID = "ssd-paper-ev"
-PAPER_STRATEGY_VERSION = "2.1.0"
+PAPER_STRATEGY_VERSION = "2.2.0"
 PAPER_STAKE = Decimal("10.00")
 PAPER_MAX_OPEN = 50
 PAPER_MAX_OPEN_PER_EVENT = 1
 PAPER_MAX_SOURCE_AGE_SECONDS = Decimal(120)
 # Strictly positive expected profit per contract after fees; no allowance stack.
 PAPER_MIN_NET_EDGE = Decimal(0)
+# Selection-bias haircut on the fair probability. Sides are flagged when the reference is
+# momentarily high, and it reverts: over the first 38 closed events (clv-v1, 2026-11-14)
+# Pinnacle's fair moved against the flagged side by 0.49c +/- 0.21c per contract by event
+# (0.65c +/- 0.26c excluding alternate lines), and candidates with under 0.5c of net edge
+# showed zero closing-line value. Re-estimate from /evaluation/closing-line as events close.
+PAPER_ADVERSE_DRIFT = Decimal("0.005")
 REQUIRED_SCORING_VERSION = "v3-robust-devig"
 PAPER_EXECUTION_ASSUMPTION = "assumed_taker_fill_at_observed_ask"
 PAPER_UNRESOLVED_AFTER = timedelta(hours=48)
@@ -84,14 +93,14 @@ def paper_key(row: Mapping[str, Any]) -> str:
 
 
 def expected_profit_per_contract(row: Mapping[str, Any]) -> Decimal | None:
-    """Strict expected profit of one $1-payout contract: robust fair - ask - fee."""
+    """Expected profit of one $1-payout contract: robust fair - drift - ask - fee."""
 
     fair = _decimal(row.get("robust_fair_probability"))
     ask = _decimal(row.get("ask"))
     fee = _decimal(row.get("fee_per_contract"))
     if fair is None or ask is None or fee is None:
         return None
-    return fair - ask - fee
+    return fair - PAPER_ADVERSE_DRIFT - ask - fee
 
 
 @dataclass(frozen=True)
@@ -199,8 +208,8 @@ def assess_row(
         return rejection("fee evidence is unavailable or invalid")
     if net_edge is None or net_edge <= PAPER_MIN_NET_EDGE:
         return rejection(
-            f"expected profit {net_edge} per contract after the fee is not above zero "
-            "under the least favourable de-vig"
+            f"expected profit {net_edge} per contract after the fee and the "
+            "adverse-drift haircut is not above zero under the least favourable de-vig"
         )
     return PaperDecision(
         qualified=True,
