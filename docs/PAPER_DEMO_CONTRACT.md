@@ -94,9 +94,9 @@ resting orders were cancelled with `close_reason = "strategy retired: stale-refe
 
 - **The defect.** "Ineligible rows neither confirm nor cancel" meant that a line which left
   the feed (Pinnacle withdrew the alternate line, or it stopped being scanned) kept its bid
-  resting with no price behind it. 10 of the 20 live fills came on such bids, 15 minutes to
-  15 hours after the last fresh confirmation, with no observation of that line before or
-  after the fill. A real resting order there is exactly what informed sellers pick off.
+  resting with no price behind it. 10 of the 20 live fills (counted at retirement) came on
+  such bids, 15 minutes to 15 hours after the last fresh confirmation, with no valid
+  confirmation in between; 8 of those 10 lines were never observed again. A real resting order there is exactly what informed sellers pick off.
 - **It hid itself.** Those lines had no close, so their trades were `censored` and left out of
   the primary measure (7 of the 20). The offline simulation's +1.04¢ lead had the same
   survivorship: its stale fills were the censored ones.
@@ -112,7 +112,11 @@ resting orders were cancelled with `close_reason = "strategy retired: stale-refe
 
   Every margin (0, 0.5, 1, 2¢) is at or below zero under v1, and a 300 s staleness limit
   (sensitivity) is no better. With honest cancels the maker edge is about zero, so there is
-  no 1.1.0: the idea is dropped rather than tuned further.
+  no 1.1.0: the idea is dropped rather than tuned further. This is no evidence of an edge,
+  not proof of none: the interval is roughly −0.9¢ to +0.8¢. The Kalshi-mid check is not
+  calibrated (it runs about 1¢ below the Pinnacle close on fills that have both), so it is
+  a cross-check, not a second measure. The pre-registered run was stopped early; reviving
+  the idea means a new version with a fresh count, not flipping the flag back.
 
 ### Original 1.0.0 rules (kept for the record)
 
