@@ -296,6 +296,10 @@ def test_performance_splits_line_sources_and_separates_expected_from_realized(pa
     summary = performance.summary(strategy_id=PAPER_STRATEGY_ID)
 
     assert [row["entry_audit"] for row in summary["breakdown_by_entry_audit"]] == ["clean"]
+    assert [
+        (row["strategy_version"], row["total_trades"])
+        for row in summary["breakdown_by_strategy_version"]
+    ] == [("2.2.0", 2)]
     assert {row["line_source"] for row in summary["breakdown_by_line_source"]} == {
         "main",
         "alternate",
