@@ -184,6 +184,8 @@ class ObservationRow(Base):
 
     __table_args__ = (
         Index("ix_observations_opportunity_observed", "opportunity_id", "observed_at"),
+        Index("ix_observations_observed_at", "observed_at"),
+        Index("ix_observations_market_selection_observed", "market_id", "selection", "observed_at"),
     )
 
 
