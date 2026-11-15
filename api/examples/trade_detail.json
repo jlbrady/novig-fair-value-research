@@ -2,6 +2,7 @@
   "closed_at": "2026-09-18T12:36:00Z",
   "data_environment": "synthetic",
   "demo_trade_id": "trd_028603f12ae7a2d55861249021d46e2f",
+  "entry_audit": null,
   "entry_available_liquidity": 500.0,
   "entry_expected_return": -0.035,
   "entry_fair_probability": 0.45,

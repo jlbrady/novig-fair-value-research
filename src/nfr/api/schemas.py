@@ -165,6 +165,8 @@ class TradeDTO(DTO):
     # "main" or "alternate" Pinnacle reference line; null for trades before v1.2.
     entry_line_source: str | None = None
     entry_observation_id: str | None = None
+    # Post-hoc data-quality flag ("withdrawn_reference_line"); null when the entry is clean.
+    entry_audit: str | None = None
     settlement_price: OptionalNumber = None
     payout: OptionalNumber = None
     gross_pnl: OptionalNumber = None
@@ -232,6 +234,20 @@ class LineSourcePerformanceDTO(DTO):
     realized_return_fraction: Number
 
 
+class EntryAuditPerformanceDTO(DTO):
+    entry_audit: str
+    total_trades: int
+    open_trades: int
+    closed_trades: int
+    wins: int
+    losses: int
+    pushes: int
+    voids: int
+    total_staked: Number
+    realized_net_pnl: Number
+    realized_return_fraction: Number
+
+
 class PerformanceSummaryDTO(DTO):
     environment: str
     strategy_id: str | None = None
@@ -256,6 +272,8 @@ class PerformanceSummaryDTO(DTO):
     until: str | None = None
     breakdown_by_league: list[LeaguePerformanceDTO] = Field(default_factory=list)
     breakdown_by_line_source: list[LineSourcePerformanceDTO] = Field(default_factory=list)
+    # "clean" vs flagged entries (see TradeDTO.entry_audit), so results can exclude bad data.
+    breakdown_by_entry_audit: list[EntryAuditPerformanceDTO] = Field(default_factory=list)
     # Estimates (quantity x entry expected profit per contract), never realized results.
     open_staked: Number = Decimal(0)
     open_expected_net_pnl: OptionalNumber = None

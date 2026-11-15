@@ -1,6 +1,21 @@
 {
   "average_entry_expected_return": -0.05375,
   "average_entry_probability_edge": 0.01125,
+  "breakdown_by_entry_audit": [
+    {
+      "closed_trades": 4,
+      "entry_audit": "clean",
+      "losses": 1,
+      "open_trades": 1,
+      "pushes": 1,
+      "realized_net_pnl": 54.6031746,
+      "realized_return_fraction": 0.13650794,
+      "total_staked": 400.0,
+      "total_trades": 5,
+      "voids": 1,
+      "wins": 1
+    }
+  ],
   "breakdown_by_league": [
     {
       "closed_trades": 4,
