@@ -111,8 +111,8 @@ docker compose -f docker-compose.backend.yml up -d api runner     # start or res
    `scripts/export_openapi.py` and `scripts/export_examples.py`; a test fails if you forget.
 4. **Deploy** from your machine, which holds the server key: `scripts/deploy.sh`. It
    - backs up the database, runner state and the current source to
-     `/opt/sillysportsdash/backups/`, keeping the newest 3 of each (`KEEP_BACKUPS`), and
-     prints the free disk space;
+     `/opt/sillysportsdash/backups/` (each database backup is ~800 MB and is never deleted
+     automatically; prune old ones by hand), and prints the free disk space;
    - rsyncs a clean `git archive` of `origin/main` (never `data/`, `secrets/` or `.env`) and
      writes `DEPLOYED_COMMIT`;
    - rebuilds while the runner is idle between cycles, and installs the hourly raw-archive
