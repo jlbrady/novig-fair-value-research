@@ -25,20 +25,59 @@ def _odds_value(price, odds_format):
     return american_to_decimal(price) if odds_format == "american" else Decimal(str(price))
 
 
-def _alternate_points(outcome):
-    """Map provider alternate point -> raw price, discarding malformed entries."""
+# An alternate line counts as quoted only if the provider saw it within this many seconds
+# of the market's own last sighting. Pinnacle drops alternates as its main line moves, but
+# the feed keeps the last price it saw for each point with that point's `last_seen`; a line
+# withdrawn hours ago would otherwise price a Kalshi strike from a stale number.
+ALT_LINE_MAX_LAG_SECONDS = 60
+
+
+def _seen(value):
+    try:
+        return utc(value) if value else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _alternate_points(outcome, reference=None):
+    """Map provider alternate point -> raw price, discarding malformed or withdrawn entries.
+
+    `reference` is the market's latest sighting. When it is known, a point is kept only if
+    its own `last_seen` is within ALT_LINE_MAX_LAG_SECONDS of it; a point with no
+    `last_seen` is then unverifiable and dropped. Without a reference (feeds that publish
+    no per-line sightings) every well-formed point is kept.
+    """
     points = {}
     for alt in outcome.get("alternateLines") or []:
         try:
             point = Decimal(str(alt["point"]))
         except (KeyError, TypeError, InvalidOperation):
             continue
-        if point.is_finite():
-            points[point] = alt.get("price")
+        if not point.is_finite():
+            continue
+        if reference is not None:
+            seen = _seen(alt.get("last_seen"))
+            if seen is None or (reference - seen).total_seconds() > ALT_LINE_MAX_LAG_SECONDS:
+                continue
+        points[point] = alt.get("price")
     return points
 
 
-def alternate_line_pairings(market_type, outcomes, main_strike, canonical):
+def alternate_reference(market, outcomes):
+    """Latest provider sighting for a market: its `last_seen`, else the newest alternate's."""
+    seen = _seen(market.get("last_seen"))
+    if seen is not None:
+        return seen
+    sightings = [
+        s
+        for o in outcomes
+        for alt in o.get("alternateLines") or []
+        if (s := _seen(alt.get("last_seen"))) is not None
+    ]
+    return max(sightings) if sightings else None
+
+
+def alternate_line_pairings(market_type, outcomes, main_strike, canonical, reference=None):
     """Two-way alternate lines at sustained half-point strikes.
 
     A sharp book migrates its main line as a game approaches, so the strike a Kalshi
@@ -46,19 +85,22 @@ def alternate_line_pairings(market_type, outcomes, main_strike, canonical):
     alternate line. Only mirrored pairings (home ``-p`` against away ``+p``, or an
     identical total point on both sides) at half-point strikes are emitted, so the
     pairing rule that guards the main line applies unchanged. Each pairing is returned
-    whole: a line quoted on one side only is not a market. The provider supplies no
-    per-line timestamp, so alternates carry the market-level clock.
+    whole: a line quoted on one side only is not a market. Points the provider has not
+    seen alongside the market (see `_alternate_points`) are withdrawn lines and excluded.
+    Kept alternates carry the market-level clock.
     """
     pairings, first_points, second_points = [], {}, {}
     if market_type == "TOTAL":
         sides = {o["name"].upper(): o for o in outcomes}
         first, second = sides["OVER"], sides["UNDER"]
-        first_points, second_points = _alternate_points(first), _alternate_points(second)
+        first_points = _alternate_points(first, reference)
+        second_points = _alternate_points(second, reference)
         candidates = [(p, p) for p in sorted(first_points.keys() & second_points.keys())]
     else:
         first = next(o for o in outcomes if o["name"] == canonical.home_team)
         second = next(o for o in outcomes if o["name"] == canonical.away_team)
-        first_points, second_points = _alternate_points(first), _alternate_points(second)
+        first_points = _alternate_points(first, reference)
+        second_points = _alternate_points(second, reference)
         candidates = [(p, -p) for p in sorted(first_points) if -p in second_points]
     for first_point, second_point in candidates:
         if abs(first_point) % 1 != Decimal(".5") or first_point == main_strike:
@@ -189,7 +231,11 @@ def normalize(
                     )
                     if market_type != "MONEY":
                         for pairing in alternate_line_pairings(
-                            market_type, outcomes, strike, canonical
+                            market_type,
+                            outcomes,
+                            strike,
+                            canonical,
+                            alternate_reference(market, outcomes),
                         ):
                             try:
                                 for _, _, alt_price in pairing:

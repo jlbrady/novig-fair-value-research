@@ -230,3 +230,56 @@ def test_real_near_kickoff_capture_recovers_the_named_strike():
     fair = estimate(buff, "HOME", utc("2026-09-17T23:54:25Z"), Risk())
     assert fair.valid
     assert fair.probability == pytest.approx(D("0.4827086071703757"), abs=D("1e-12"))
+
+
+def _seen_market(home_alts, away_alts, market_seen="2026-09-17T17:59:30Z"):
+    payload = body(home_point=8, away_point=-8, home_alts=home_alts, away_alts=away_alts)
+    payload["data"][0]["bookmakers"][0]["markets"][0]["last_seen"] = market_seen
+    return payload
+
+
+def test_withdrawn_alternate_lines_are_not_priced():
+    # Regression (DAL@CLE, 2026-11-14): the main line moved from about +3 to +8, but the
+    # feed still listed "Cleveland -4.5 at +140" with last_seen 15 hours earlier. Pricing
+    # it valued a ~15% Kalshi contract at ~40%.
+    quotes, _ = norm(
+        _seen_market(
+            home_alts=[
+                {"point": -4.5, "price": 140, "last_seen": "2026-09-17T03:00:00Z"},
+                {"point": 7.5, "price": 108, "last_seen": "2026-09-17T17:59:30Z"},
+            ],
+            away_alts=[
+                {"point": 4.5, "price": -170, "last_seen": "2026-09-17T17:59:29Z"},
+                {"point": -7.5, "price": -122, "last_seen": "2026-09-17T17:59:30Z"},
+            ],
+        )
+    )
+    assert strike(quotes, "-4.5") == []  # home side withdrawn: no two-way market
+    assert {str(q.raw_odds) for q in strike(quotes, "7.5")} == {"108", "-122"}
+
+
+def test_alternate_without_sighting_is_dropped_when_feed_reports_sightings():
+    quotes, _ = norm(
+        _seen_market(
+            home_alts=[{"point": 7.5, "price": 108}],
+            away_alts=[{"point": -7.5, "price": -122, "last_seen": "2026-09-17T17:59:30Z"}],
+        )
+    )
+    assert strike(quotes, "7.5") == []
+
+
+def test_alternate_within_lag_of_market_sighting_is_kept():
+    quotes, _ = norm(
+        _seen_market(
+            home_alts=[{"point": 7.5, "price": 108, "last_seen": "2026-09-17T17:58:40Z"}],
+            away_alts=[{"point": -7.5, "price": -122, "last_seen": "2026-09-17T17:58:40Z"}],
+        )
+    )
+    assert len(strike(quotes, "7.5")) == 2
+    quotes, _ = norm(
+        _seen_market(
+            home_alts=[{"point": 7.5, "price": 108, "last_seen": "2026-09-17T17:58:00Z"}],
+            away_alts=[{"point": -7.5, "price": -122, "last_seen": "2026-09-17T17:58:00Z"}],
+        )
+    )
+    assert strike(quotes, "7.5") == []
