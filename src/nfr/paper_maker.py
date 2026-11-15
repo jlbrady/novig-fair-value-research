@@ -59,6 +59,13 @@ MAKER_FEE_COEFFICIENT = Decimal("0.07") / 4  # 0.0175
 # A paper safety cap, far above the open positions expected at a ~6% fill rate.
 MAKER_MAX_OPEN_POSITIONS = 200
 MAKER_EXECUTION_ASSUMPTION = "simulated_maker_fill_print_through_bid"
+# Retired 2026-11-15 (see docs/PAPER_DEMO_CONTRACT.md, "ssd-paper-maker: retired"): 1.0.0 left
+# bids resting on lines that had vanished from the feed, and those were the fills. With stale
+# bids cancelled (maker-sim-v1 fresh_reference) the simulated edge is about zero. A retired
+# strategy places nothing and checks no fills; its resting orders are cancelled with
+# MAKER_RETIREMENT_REASON and its filled trades settle as recorded.
+MAKER_ACTIVE = False
+MAKER_RETIREMENT_REASON = "strategy retired: stale-reference defect (maker-sim-v1)"
 CENT = Decimal("0.01")
 
 
@@ -230,6 +237,28 @@ def _open_fill(scoped, order: PaperOrderRow, now: datetime) -> DemoTradeRow:
     return trade
 
 
+def _retire(scoped, now: datetime) -> dict[str, Any]:
+    """Cancel every resting order of the retired strategy; place and fill nothing."""
+
+    resting = scoped.scalars(
+        select(PaperOrderRow).where(
+            PaperOrderRow.strategy_id == MAKER_STRATEGY_ID,
+            PaperOrderRow.status == "resting",
+        )
+    ).all()
+    for order in resting:
+        order.status, order.closed_at = "cancelled", now
+        order.close_reason = MAKER_RETIREMENT_REASON
+    scoped.flush()
+    return {
+        "strategy_id": MAKER_STRATEGY_ID,
+        "strategy_version": MAKER_STRATEGY_VERSION,
+        "active": False,
+        "retired_cancelled": len(resting),
+        "resting": 0,
+    }
+
+
 def process_maker_cycle(
     rows: list[Mapping[str, Any]],
     markets: list[Mapping[str, Any]],
@@ -266,6 +295,8 @@ def process_maker_cycle(
             "ineligible_rows": 0,
         }
         fills: list[dict[str, Any]] = []
+        if not MAKER_ACTIVE:
+            return _retire(scoped, now)
         resting = scoped.scalars(
             select(PaperOrderRow).where(
                 PaperOrderRow.strategy_id == MAKER_STRATEGY_ID,
