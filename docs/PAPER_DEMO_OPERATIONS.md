@@ -52,7 +52,7 @@ ambiguous settlement stays unresolved and is never converted into P&L.
 ## One bounded cycle
 
 Run one scan first. This spends provider quota, persists observations/opportunities, applies
-`ssd-paper-ev` (2.1.0), and polls started open positions for authoritative settlement:
+`ssd-paper-ev` (2.2.0), and polls started open positions for authoritative settlement:
 
 ```bash
 .venv/bin/python -m research.board_census \
