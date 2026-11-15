@@ -397,5 +397,10 @@ def test_init_db_enables_wal_and_observation_read_indexes(tmp_path):
         assert connection.exec_driver_sql("PRAGMA journal_mode").scalar() == "wal"
         assert connection.exec_driver_sql("PRAGMA busy_timeout").scalar() == 30_000
     names = {index["name"] for index in inspect(engine).get_indexes("observations")}
-    assert {"ix_observations_observed_at", "ix_observations_market_selection_observed"} <= names
+    assert {
+        "ix_observations_observed_at",
+        "ix_observations_market_selection_observed",
+        "ix_observations_environment_observed",
+        "ix_observations_source_ingested",
+    } <= names
     db.init_db(url)  # idempotent on an existing store

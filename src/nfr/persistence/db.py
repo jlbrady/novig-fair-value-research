@@ -144,6 +144,17 @@ def _migrate_observation_read_path(engine: Engine) -> None:
             "CREATE INDEX IF NOT EXISTS ix_observations_market_selection_observed "
             "ON observations (market_id, selection, observed_at)"
         ),
+        # The environment filter alone is unselective (almost every row is live), so the
+        # planner used it and then sorted the table; this serves filter and order together.
+        (
+            "CREATE INDEX IF NOT EXISTS ix_observations_environment_observed "
+            "ON observations (data_environment, observed_at)"
+        ),
+        # /health: latest ingest per source without scanning the table.
+        (
+            "CREATE INDEX IF NOT EXISTS ix_observations_source_ingested "
+            "ON observations (source, ingested_at)"
+        ),
     ]
     with engine.begin() as connection:
         for statement in statements:
