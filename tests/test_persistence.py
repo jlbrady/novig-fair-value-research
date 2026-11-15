@@ -383,3 +383,19 @@ def test_concurrent_identical_scans_create_no_duplicates_and_no_errors(tmp_path,
         assert scoped.scalar(select(func.count()).select_from(repositories.MarketRow)) == 1
         assert scoped.scalar(select(func.count()).select_from(repositories.OpportunityRow)) == 1
         assert scoped.scalar(select(func.count()).select_from(repositories.ObservationRow)) == 1
+
+
+def test_init_db_enables_wal_and_observation_read_indexes(tmp_path):
+    from sqlalchemy import inspect
+
+    from nfr.persistence import db
+
+    url = f"sqlite:///{tmp_path / 'wal.db'}"
+    db.init_db(url)
+    engine = db.engine_for(url)
+    with engine.connect() as connection:
+        assert connection.exec_driver_sql("PRAGMA journal_mode").scalar() == "wal"
+        assert connection.exec_driver_sql("PRAGMA busy_timeout").scalar() == 30_000
+    names = {index["name"] for index in inspect(engine).get_indexes("observations")}
+    assert {"ix_observations_observed_at", "ix_observations_market_selection_observed"} <= names
+    db.init_db(url)  # idempotent on an existing store

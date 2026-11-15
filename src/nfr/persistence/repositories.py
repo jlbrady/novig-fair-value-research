@@ -425,35 +425,47 @@ class ObservationRepository:
     ):
         """Every stored observation, including unattached census/rejection rows."""
 
+        filters = []
+        if scope == "attached":
+            filters.append(ObservationRow.opportunity_id.is_not(None))
+        elif scope == "census":
+            filters.append(ObservationRow.opportunity_id.is_(None))
+        if decision:
+            filters.append(ObservationRow.decision == decision)
+        if research_decision:
+            filters.append(ObservationRow.research_decision == research_decision)
+        if source:
+            filters.append(ObservationRow.source == source)
+        if selection:
+            filters.append(ObservationRow.selection == selection.upper())
+        if environment != "all":
+            filters.append(ObservationRow.data_environment == environment)
+        if observed_after:
+            filters.append(ObservationRow.observed_at >= observed_after)
+        if observed_before:
+            filters.append(ObservationRow.observed_at <= observed_before)
+        event_filters = []
+        if sport:
+            event_filters.append(EventRow.sport == sport)
+        if league:
+            event_filters.append(EventRow.league == league)
+
         statement = (
             select(ObservationRow, MarketRow, EventRow)
             .join(MarketRow, MarketRow.market_id == ObservationRow.market_id)
             .join(EventRow, EventRow.event_id == MarketRow.event_id)
+            .where(*filters, *event_filters)
         )
-        if scope == "attached":
-            statement = statement.where(ObservationRow.opportunity_id.is_not(None))
-        elif scope == "census":
-            statement = statement.where(ObservationRow.opportunity_id.is_(None))
-        if decision:
-            statement = statement.where(ObservationRow.decision == decision)
-        if research_decision:
-            statement = statement.where(ObservationRow.research_decision == research_decision)
-        if source:
-            statement = statement.where(ObservationRow.source == source)
-        if selection:
-            statement = statement.where(ObservationRow.selection == selection.upper())
-        if sport:
-            statement = statement.where(EventRow.sport == sport)
-        if league:
-            statement = statement.where(EventRow.league == league)
-        if environment != "all":
-            statement = statement.where(ObservationRow.data_environment == environment)
-        if observed_after:
-            statement = statement.where(ObservationRow.observed_at >= observed_after)
-        if observed_before:
-            statement = statement.where(ObservationRow.observed_at <= observed_before)
-
-        total = self.session.scalar(select(func.count()).select_from(statement.subquery()))
+        if event_filters:
+            total = self.session.scalar(select(func.count()).select_from(statement.subquery()))
+        else:
+            # Market and event rows always exist (foreign keys), so without a sport/league
+            # filter the joins cannot drop rows: count the observations alone.
+            total = self.session.scalar(
+                select(func.count()).select_from(
+                    select(ObservationRow.observation_id).where(*filters).subquery()
+                )
+            )
         rows = self.session.execute(
             statement.order_by(ObservationRow.observed_at.desc()).limit(limit).offset(offset)
         ).all()

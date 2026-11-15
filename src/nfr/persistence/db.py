@@ -15,6 +15,9 @@ def default_database_url() -> str:
     return Settings().database_url
 
 
+SQLITE_BUSY_TIMEOUT_MS = 30_000
+
+
 def engine_for(database_url: str | None = None) -> Engine:
     url = database_url or default_database_url()
     if url.startswith("sqlite:///") and not url.endswith(":memory:"):
@@ -27,6 +30,9 @@ def engine_for(database_url: str | None = None) -> Engine:
         def _foreign_keys(dbapi_connection, _record):  # pragma: no cover - driver hook
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA foreign_keys=ON")
+            # Wait for a competing writer (runner vs API vs maintenance) instead of failing
+            # after the driver's default 5 s.
+            cursor.execute(f"PRAGMA busy_timeout={SQLITE_BUSY_TIMEOUT_MS}")
             cursor.close()
 
     return engine
@@ -55,6 +61,7 @@ def init_db(database_url: str | None = None) -> None:
     engine = engine_for(database_url)
     Base.metadata.create_all(engine)
     _migrate_paper_trade_provenance(engine)
+    _migrate_observation_read_path(engine)
     with engine.begin() as connection:
         connection.execute(
             text(
@@ -120,6 +127,30 @@ def _migrate_paper_trade_provenance(engine: Engine) -> None:
                 "AND (settlement_status IS NULL OR settlement_status = 'pending')"
             )
         )
+
+
+def _migrate_observation_read_path(engine: Engine) -> None:
+    """WAL journaling and observation indexes for the read API (2026-11-14).
+
+    In the default rollback-journal mode every runner commit blocks all API reads, and the
+    newest-first observation listing sorted ~500k rows with no index. WAL lets readers
+    proceed during writes; the mode is persistent in the database file. Index creation on a
+    large table takes a write lock for its duration, so run it while the runner is stopped.
+    """
+
+    statements = [
+        "CREATE INDEX IF NOT EXISTS ix_observations_observed_at ON observations (observed_at)",
+        (
+            "CREATE INDEX IF NOT EXISTS ix_observations_market_selection_observed "
+            "ON observations (market_id, selection, observed_at)"
+        ),
+    ]
+    with engine.begin() as connection:
+        for statement in statements:
+            connection.execute(text(statement))
+    if engine.dialect.name == "sqlite" and ":memory:" not in str(engine.url):
+        with engine.connect() as connection:
+            connection.exec_driver_sql("PRAGMA journal_mode=WAL")
 
 
 def drop_all(database_url: str | None = None) -> None:
