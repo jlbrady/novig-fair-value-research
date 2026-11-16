@@ -78,6 +78,10 @@ KALSHI_429_RETRY_DELAY_SECONDS = 2.0
 KALSHI_MAX_DISCOVERY_ATTEMPTS = 2
 ADAPTIVE_SETTLEMENT_RESERVE = 3
 UPCOMING_PRIORITY_SECONDS = 6 * 3600
+# An active opportunity not observed for this long is expired (it reactivates on the next
+# qualifying row). Gaps this long between observations of a line are rare (3 of ~106k in
+# a 6-hour sample on 2026-11-16), so this only catches lines that left the feed.
+OPPORTUNITY_MAX_SILENCE_SECONDS = 900
 # Owls allows 300,000 requests per month and reports what is left in
 # x-ratelimit-remaining-month. The runner budgets only short windows, so when the previous
 # cycle saw less than about one normal day (6/min x 1440) left, drop to one read per cycle
@@ -725,6 +729,7 @@ async def run(
     deferred_series_by_league = {}
     adaptive_runs = []
     paper_entries, settlements, maker_cycles = [], [], []
+    sweeps: list = []
     async with httpx.AsyncClient(timeout=15) as http:
         client = KalshiClient(http, settings, store)
         for index in range(polls):
@@ -827,6 +832,22 @@ async def run(
                         persist_scan_rows, rows, database_url=database_url
                     )
                     stored.append(stored_summary)
+                    # Lines that stop being observed (a withdrawn Pinnacle alternate, a
+                    # market that delists) never get a row that moves them out of
+                    # "active", and nothing else expires opportunities whose event has
+                    # started. Sweep both every cycle; a sweep failure never blocks a cycle.
+                    try:
+                        from nfr.services.record import expire_silent_opportunities
+
+                        sweeps.append(
+                            await asyncio.to_thread(
+                                expire_silent_opportunities,
+                                scored_at,
+                                OPPORTUNITY_MAX_SILENCE_SECONDS,
+                            )
+                        )
+                    except Exception as error:  # noqa: BLE001
+                        sweeps.append(f"error: {type(error).__name__}: {str(error)[:160]}")
                     if paper:
                         from nfr.paper_demo import (
                             PAPER_STRATEGY_ID,
@@ -917,6 +938,7 @@ async def run(
         "persisted": stored,
         "paper": paper_entries,
         "maker": maker_cycles,
+        "opportunity_sweeps": sweeps,
         "settlements": settlements,
         "requests_used": budget.counts,
         "request_limits": budget.limits,

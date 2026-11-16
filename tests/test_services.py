@@ -324,3 +324,18 @@ def test_an_event_that_already_started_is_marked_event_started(store):
 
     with db.session_scope() as session:
         assert session.scalars(select(OpportunityRow)).one().current_status == "event_started"
+
+
+def test_sweep_moves_a_recently_observed_active_opportunity_once_its_event_starts(store):
+    start = datetime.now(UTC) + timedelta(minutes=5)
+    record.record_scan([scan_row(scheduled_start=start.isoformat())])
+    with db.session_scope() as session:
+        assert session.scalars(select(OpportunityRow)).one().current_status == "active"
+
+    # observed moments ago, so not silent, but the event has started
+    changed = record.expire_silent_opportunities(
+        start + timedelta(minutes=1), max_silence_seconds=3600
+    )
+    assert changed == 1
+    with db.session_scope() as session:
+        assert session.scalars(select(OpportunityRow)).one().current_status == "event_started"
