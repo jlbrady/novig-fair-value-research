@@ -426,8 +426,10 @@ def expire_silent_opportunities(
 
     An opportunity whose event has already started becomes ``event_started`` instead; the
     distinction is what lets the API answer "was this live when we stopped seeing it?".
+    An active opportunity whose event has started is transitioned even if it was observed
+    recently: the opportunities are pregame, so none can still be active after the start.
     """
-    from sqlalchemy import select
+    from sqlalchemy import or_, select
 
     from nfr.persistence.models import EventRow, OpportunityRow
 
@@ -441,7 +443,7 @@ def expire_silent_opportunities(
             .join(EventRow, EventRow.event_id == OpportunityRow.event_id)
             .where(
                 OpportunityRow.current_status == "active",
-                OpportunityRow.last_detected_at < cutoff,
+                or_(OpportunityRow.last_detected_at < cutoff, EventRow.scheduled_start <= now),
             )
         ).all()
         changed = 0
