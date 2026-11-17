@@ -200,6 +200,20 @@ def _totals_line(strike, ticker_suffix):
     )
 
 
+def test_a_start_time_change_does_not_reopen_the_same_game(paper_store):
+    # Bug hunt H5: a provider start-time correction mints a new event identity; the cap must
+    # still see the open position through the venue game ticker.
+    first = process_scan_rows([qualifying_row()], now=NOW)
+    moved = _totals_line("8.5", "8") | {
+        "scheduled_start": "2026-10-01T23:15:00+00:00",
+        "kalshi_ticker": "KXMLBTOTAL-26OCT012305HOM0AWY0-8",
+    }
+    second = process_scan_rows([moved], now=NOW + timedelta(minutes=1))
+
+    assert first["opened"] == 1 and second["opened"] == 0
+    assert second["decisions"][0]["reason"].startswith("correlated exposure")
+
+
 def test_correlated_lines_on_one_event_open_a_single_position(paper_store):
     # Production saw four fee-clearing alternate totals on one game at once. They are one
     # correlated bet: only the first may open, the rest are rejected with an explicit reason.
@@ -302,7 +316,7 @@ def test_performance_splits_line_sources_and_separates_expected_from_realized(pa
     assert [
         (row["strategy_version"], row["total_trades"])
         for row in summary["breakdown_by_strategy_version"]
-    ] == [("2.3.0", 2)]
+    ] == [(PAPER_STRATEGY_VERSION, 2)]
     assert {row["line_source"] for row in summary["breakdown_by_line_source"]} == {
         "main",
         "alternate",
@@ -397,3 +411,29 @@ async def test_out_of_range_scalar_value_is_never_guessed(paper_store):
     with db.session_scope() as session:
         trade = session.scalars(select(DemoTradeRow)).one()
         assert trade.status == "open" and trade.net_pnl is None
+
+
+def test_an_unresolved_position_does_not_hold_the_open_cap(paper_store, monkeypatch):
+    # Bug hunt M3: a market that closes without a result is marked unresolved after 48 h and
+    # stays "open"; it must not block new entries once enough of them accumulate.
+    import asyncio
+
+    import nfr.paper_demo as paper
+
+    monkeypatch.setattr(paper, "PAPER_MAX_OPEN", 1)
+    assert process_scan_rows([qualifying_row()], now=NOW)["opened"] == 1
+    settled = asyncio.run(
+        settle_open_paper_trades(
+            FinalizedClient(result="", status="closed"), now=datetime(2026, 10, 4, 3, tzinfo=UTC)
+        )
+    )
+    assert settled["unresolved"] == 1
+    later = qualifying_row(
+        index=10,
+        received_at="2026-10-05T11:59:59+00:00",
+        latest_quote_received_at="2026-10-05T11:59:55+00:00",
+        scheduled_start="2026-10-20T23:05:00+00:00",
+        kalshi_ticker="KXMLBGAME-26OCT202305HOMXAWYX-HOM",
+        kalshi_event_ticker="KXMLBGAME-26OCT202305HOMXAWYX",
+    )
+    assert process_scan_rows([later], now=datetime(2026, 10, 5, 12, tzinfo=UTC))["opened"] == 1

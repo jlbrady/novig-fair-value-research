@@ -42,7 +42,7 @@ from nfr.sports import settlement_policy
 #                        estimate came mostly from data priced before the withdrawn-line fix;
 #                        post-fix closing-line value decides whether a haircut returns.
 PAPER_STRATEGY_ID = "ssd-paper-ev"
-PAPER_STRATEGY_VERSION = "2.3.0"
+PAPER_STRATEGY_VERSION = "2.4.0"
 PAPER_STAKE = Decimal("10.00")
 PAPER_MAX_OPEN = 50
 PAPER_MAX_OPEN_PER_EVENT = 1
@@ -78,6 +78,21 @@ def _aware(value: Any) -> datetime | None:
     except (TypeError, ValueError):
         return None
     return parsed if parsed.tzinfo is not None else None
+
+
+def venue_game_key(ticker: str | None) -> str | None:
+    """The game part of a Kalshi ticker, shared by its moneyline, spread and total series.
+
+    ``KXNFLSPREAD-26NOV22PITPHI-PIT3`` -> ``26NOV22PITPHI``. ``None`` when not parseable.
+    """
+
+    parts = str(ticker or "").split("-")
+    return parts[1] if len(parts) >= 3 and parts[1] else None
+
+
+def _trade_ticker(session, trade: DemoTradeRow) -> str | None:
+    market = session.get(MarketRow, trade.market_id)
+    return market.venue_ticker if market is not None else None
 
 
 def paper_key(row: Mapping[str, Any]) -> str:
@@ -311,15 +326,30 @@ def process_scan_rows(
                 continue
             key = paper_key(row)
             existing = trades.by_paper_key(key)
-            open_trades = trades.open_for_strategy(PAPER_STRATEGY_ID)
+            # A trade whose market never finalized (marked unresolved) is not exposure the
+            # strategy can manage; it must not hold the open-position cap forever.
+            open_trades = [
+                trade
+                for trade in trades.open_for_strategy(PAPER_STRATEGY_ID)
+                if trade.settlement_status != "unresolved"
+            ]
             opportunity = scoped.get(OpportunityRow, opportunity_id)
             event_id = opportunity.event_id if opportunity is not None else None
+            row_game = venue_game_key(row.get("kalshi_ticker"))
             # A re-observation of the position already held is a duplicate, not new exposure;
-            # the cap counts every open position of the strategy, whatever its version.
+            # the cap counts every open position of the strategy, whatever its version. The
+            # event is matched by stored event *or* by the venue game: a provider start-time
+            # change mints a new event identity for the same game.
             event_open = sum(
                 1
                 for trade in open_trades
-                if trade.event_id == event_id
+                if (
+                    trade.event_id == event_id
+                    or (
+                        row_game is not None
+                        and venue_game_key(_trade_ticker(scoped, trade)) == row_game
+                    )
+                )
                 and (existing is None or trade.demo_trade_id != existing.demo_trade_id)
             )
             decision = assess_row(
