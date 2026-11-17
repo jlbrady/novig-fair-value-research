@@ -248,7 +248,14 @@ class OpportunityRepository:
             statement = statement.where(OpportunityRow.first_detected_at <= filters.detected_before)
         total = self.session.scalar(select(func.count()).select_from(statement.subquery()))
         rows = self.session.execute(
-            statement.order_by(OpportunityRow.last_detected_at.desc()).limit(limit).offset(offset)
+            # Immutable sort key with a unique tiebreaker (bug hunt H9): last_detected_at
+            # changes every cycle, so offset pages taken a cycle apart duplicated and dropped
+            # rows. Only a newly created opportunity can now shift the pages.
+            statement.order_by(
+                OpportunityRow.first_detected_at.desc(), OpportunityRow.opportunity_id.desc()
+            )
+            .limit(limit)
+            .offset(offset)
         ).all()
         return [(opportunity, observation) for opportunity, observation in rows], int(total or 0)
 
@@ -387,7 +394,9 @@ class ObservationRepository:
             )
         )
         rows = self.session.scalars(
-            base.order_by(ObservationRow.observed_at.desc()).limit(limit).offset(offset)
+            base.order_by(ObservationRow.observed_at.desc(), ObservationRow.observation_id.desc())
+            .limit(limit)
+            .offset(offset)
         ).all()
         return list(rows), int(total or 0)
 
@@ -403,7 +412,9 @@ class ObservationRepository:
             )
         )
         rows = self.session.scalars(
-            base.order_by(ObservationRow.observed_at.desc()).limit(limit).offset(offset)
+            base.order_by(ObservationRow.observed_at.desc(), ObservationRow.observation_id.desc())
+            .limit(limit)
+            .offset(offset)
         ).all()
         return list(rows), int(total or 0)
 
@@ -467,7 +478,11 @@ class ObservationRepository:
                 )
             )
         rows = self.session.execute(
-            statement.order_by(ObservationRow.observed_at.desc()).limit(limit).offset(offset)
+            statement.order_by(
+                ObservationRow.observed_at.desc(), ObservationRow.observation_id.desc()
+            )
+            .limit(limit)
+            .offset(offset)
         ).all()
         return [(observation, market, event) for observation, market, event in rows], int(
             total or 0
@@ -566,7 +581,9 @@ class TradeRepository:
             select(func.count()).select_from(statement.order_by(None).subquery())
         )
         rows = self.session.scalars(
-            statement.order_by(DemoTradeRow.opened_at.desc()).limit(limit).offset(offset)
+            statement.order_by(DemoTradeRow.opened_at.desc(), DemoTradeRow.demo_trade_id.desc())
+            .limit(limit)
+            .offset(offset)
         ).all()
         return list(rows), int(total or 0)
 
