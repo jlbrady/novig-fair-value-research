@@ -81,13 +81,21 @@ def _aware(value: Any) -> datetime | None:
 
 
 def venue_game_key(ticker: str | None) -> str | None:
-    """The game part of a Kalshi ticker, shared by its moneyline, spread and total series.
+    """League stem and game part of a Kalshi ticker, shared by its moneyline, spread and total
+    series.
 
-    ``KXNFLSPREAD-26NOV22PITPHI-PIT3`` -> ``26NOV22PITPHI``. ``None`` when not parseable.
+    ``KXNFLSPREAD-26NOV22PITPHI-PIT3`` -> ``KXNFL:26NOV22PITPHI``. ``None`` when not parseable.
     """
 
     parts = str(ticker or "").split("-")
-    return parts[1] if len(parts) >= 3 and parts[1] else None
+    if len(parts) < 3 or not parts[0] or not parts[1]:
+        return None
+    stem = parts[0]
+    for suffix in ("GAME", "SPREAD", "TOTAL", "MATCH"):
+        if stem.endswith(suffix) and len(stem) > len(suffix):
+            stem = stem[: -len(suffix)]
+            break
+    return f"{stem}:{parts[1]}"
 
 
 def _trade_ticker(session, trade: DemoTradeRow) -> str | None:

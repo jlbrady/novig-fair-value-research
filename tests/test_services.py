@@ -133,6 +133,18 @@ def test_a_never_positive_row_is_a_census_observation_without_an_opportunity(sto
         assert session.scalar(select(func.count()).select_from(OpportunityRow)) == 0
 
 
+def test_an_invalid_reference_never_creates_an_opportunity(store):
+    # Bug hunt H6: a one-sided Pinnacle pair leaves the fair at a placeholder 0.5, which
+    # looks like a 20c edge against a 0.30 ask. It is a census observation, not an opportunity.
+    summary = record.record_scan(
+        [scan_row(raw_edge="0.2000", fair_probability="0.5000", ask="0.3000", fair_valid=False)]
+    )
+
+    assert summary.recorded == 1 and summary.opportunities_created == 0
+    with db.session_scope() as session:
+        assert session.scalar(select(func.count()).select_from(OpportunityRow)) == 0
+
+
 @pytest.mark.parametrize(
     ("overrides", "reason"),
     [
