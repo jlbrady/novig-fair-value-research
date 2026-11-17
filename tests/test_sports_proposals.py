@@ -95,3 +95,15 @@ def test_moneyline_proposal_requires_a_temporally_consistent_market():
     # with both dates present only the consistent one is proposed
     both = proposals(quotes, same_game + other_date)
     assert [p["kalshi_market"]["ticker"] for p in both] == ["KXNFLGAME-26SEP18BUFDET-BUF"]
+
+
+def test_a_provider_market_pairing_with_two_venue_events_is_dropped():
+    # Same-day repeat pairing (an MLB doubleheader): game 1's venue occurrence is 3 h before
+    # game 2's provider start and game 2's is 3 h after it, so both sit inside the window.
+    # Pricing either from game 2's odds could value game 1's in-play contract (bug hunt C1).
+    start = NOW + timedelta(hours=1)
+    quotes = owls_market(start)
+    game1 = venue_event("KXNFLGAME-26SEP18BUFDETG1", start - timedelta(hours=3))
+    game2 = venue_event("KXNFLGAME-26SEP18BUFDETG2", start + timedelta(hours=3))
+    assert len(proposals(quotes, game2)) == 1
+    assert proposals(quotes, game1 + game2) == []
