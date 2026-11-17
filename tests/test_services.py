@@ -351,3 +351,17 @@ def test_sweep_moves_a_recently_observed_active_opportunity_once_its_event_start
     assert changed == 1
     with db.session_scope() as session:
         assert session.scalars(select(OpportunityRow)).one().current_status == "event_started"
+
+
+def test_day_buckets_are_eastern_calendar_days():
+    # Bug hunt M9: a 9 pm ET settlement (02:00 UTC next day) belongs to that ET day, and the
+    # bucket starts at Eastern midnight so the dashboard's ET label names the right day.
+    from nfr.services.performance import _bucket_end, _bucket_start
+
+    start = _bucket_start(datetime(2026, 11, 17, 2, 0, tzinfo=UTC), "day")
+    assert start == datetime(2026, 11, 16, 5, 0, tzinfo=UTC)
+    assert _bucket_end(start, "day") == datetime(2026, 11, 17, 5, 0, tzinfo=UTC)
+    # daylight saving ends 2026-11-01: that ET day is 25 hours long
+    fall = _bucket_start(datetime(2026, 11, 1, 12, 0, tzinfo=UTC), "day")
+    assert fall == datetime(2026, 11, 1, 4, 0, tzinfo=UTC)
+    assert _bucket_end(fall, "day") == datetime(2026, 11, 2, 5, 0, tzinfo=UTC)

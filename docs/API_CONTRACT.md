@@ -100,7 +100,7 @@ max 200), `offset`.
 `/trades`: `status` (repeatable), `sport`, `event_id`, `opened_after`, `opened_before`,
 `strategy_id`, `environment`, `limit`, `offset`.
 `/performance/summary`: `strategy_id`, `environment`.
-`/performance/series`: `strategy_id`, `environment`, `since`, `bucket=day|hour`.
+`/performance/series`: `strategy_id`, `environment`, `since`, `bucket=day|hour`. Day buckets are America/New_York calendar days (`bucket_start` is Eastern midnight in UTC; `bucket_end` the next one, 23 or 25 h later on daylight-saving changes); hour buckets are UTC hours.
 `/monitoring`: none; it is read-only and side-effect free.
 `/evaluation/closing-line`: `environment`, `lookback_days` (1–90, default 30),
 `close_window_minutes` (1–180, default 30), `limit` (default 100), `entered_after`
