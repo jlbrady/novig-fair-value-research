@@ -52,10 +52,13 @@ def raw_segments(raw_dir, stream):
     (see ``scripts/rotate_raw.sh``), then the live ``<stream>.jsonl``."""
 
     raw_dir = Path(raw_dir)
-    rotated = sorted(raw_dir.glob(f"{stream}-*.jsonl.gz"))
-    rotated += sorted(raw_dir.glob(f"{stream}-*.jsonl"))  # renamed, not yet compressed
+    compressed = sorted(raw_dir.glob(f"{stream}-*.jsonl.gz"))
+    done = {path.with_suffix("") for path in compressed}
+    # A renamed segment not yet compressed is read as-is; once its .gz exists (the rotation
+    # is about to delete it) only the .gz is read, so no line is counted twice.
+    pending = [p for p in sorted(raw_dir.glob(f"{stream}-*.jsonl")) if p not in done]
     live = raw_dir / f"{stream}.jsonl"
-    return [*sorted(rotated), *([live] if live.exists() else [])]
+    return [*sorted([*compressed, *pending]), *([live] if live.exists() else [])]
 
 
 def iter_raw_lines(raw_dir, stream):

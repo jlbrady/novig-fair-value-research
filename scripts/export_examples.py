@@ -27,6 +27,9 @@ def response_set() -> dict[str, object]:
     with tempfile.TemporaryDirectory() as tmp:
         database_url = f"sqlite:///{Path(tmp) / 'examples.db'}"
         os.environ["DATABASE_URL"] = database_url
+        # Health reads runner files under the data dir; an empty one keeps the example
+        # independent of whatever runner state the exporting machine has.
+        os.environ["DATA_DIR"] = str(Path(tmp) / "data")
         os.environ.setdefault("API_ALLOWED_ORIGINS", "http://localhost:3000")
 
         from fastapi.testclient import TestClient
@@ -68,7 +71,20 @@ def response_set() -> dict[str, object]:
         trades = client.get("/api/v1/trades", params={"environment": "all", "limit": 50}).json()
         summary = client.get("/api/v1/performance/summary", params={"environment": "all"}).json()
         series = client.get("/api/v1/performance/series", params={"environment": "all"}).json()
-        health = client.get("/api/v1/health").json()
+        # Health freshness depends on the wall clock; pin it one minute after the seed's
+        # newest ingest so the committed example is deterministic.
+        from datetime import datetime, timedelta
+
+        from nfr.api import routes
+
+        newest = max(client.get("/api/v1/health").json()["last_ingest_at"].values())
+        pinned = datetime.fromisoformat(newest) + timedelta(minutes=1)
+        original_clock = routes.health_clock
+        routes.health_clock = lambda: pinned
+        try:
+            health = client.get("/api/v1/health").json()
+        finally:
+            routes.health_clock = original_clock
         return {
             "health.json": health,
             "opportunities.json": opportunities,

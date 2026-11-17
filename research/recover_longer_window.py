@@ -10,12 +10,17 @@ from datetime import timedelta
 from pathlib import Path
 
 from nfr.domain import utc
-from nfr.storage import dumps
+from nfr.storage import dumps, iter_raw_lines
 
 
 def load(path):
     with path.open() as source:
         return [json.loads(line) for line in source]
+
+
+def load_raw(root, stream):
+    """Every segment of a raw stream, not only the live file (bug hunt M6)."""
+    return [json.loads(line) for line in iter_raw_lines(root / "raw", stream)]
 
 
 def main():
@@ -30,9 +35,7 @@ def main():
     ]
     mappings = [r["mapping"] for r in checks]
     sources = [
-        r
-        for r in load(root / "raw/owls_insight.jsonl")
-        if envelope <= utc(r["received_timestamp"]) <= end
+        r for r in load_raw(root, "owls_insight") if envelope <= utc(r["received_timestamp"]) <= end
     ]
     source_ids = {r["id"] for r in sources}
     quotes = [
@@ -60,15 +63,9 @@ def main():
                 }
             )
     rest = [
-        r
-        for r in load(root / "raw/kalshi_rest.jsonl")
-        if envelope <= utc(r["received_timestamp"]) <= end
+        r for r in load_raw(root, "kalshi_rest") if envelope <= utc(r["received_timestamp"]) <= end
     ]
-    ws = [
-        r
-        for r in load(root / "raw/kalshi_ws.jsonl")
-        if envelope <= utc(r["received_timestamp"]) <= end
-    ]
+    ws = [r for r in load_raw(root, "kalshi_ws") if envelope <= utc(r["received_timestamp"]) <= end]
     summary = {
         "started_at": start,
         "completed_at": end,

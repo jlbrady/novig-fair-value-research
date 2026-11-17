@@ -21,6 +21,16 @@ runner already stored.
   probability. It deliberately excludes the strategy's allowances, because it measures
   them.
 
+Methodology ``clv-v2`` (2026-11-16, bug hunt H1) scores entry and close on the **robust** fair
+probability the strategy decides on (``allowances.robust_fair_probability``: the least
+favourable of proportional, power and Shin de-vig). ``clv-v1`` used the proportional de-vig,
+which is never below the robust one and over-weights longshots, so its CLV was biased toward
+"edge". The entry rule is the same in spirit: robust fair - ask - fee > 0. ``basis =
+"proportional"`` reproduces ``clv-v1`` exactly for studies pre-registered on it, and every
+``clv-v2`` item and summary also carries the proportional figure as a secondary column. Since
+``clv-v2`` the close must be strictly after the entry observation (bug hunt M13): an entry with
+no later valid observation is censored rather than scored against itself.
+
 Correlated lines on one game are not independent experiments, so the primary averages are
 clustered: each event's candidates are averaged first, then the events are averaged.
 """
@@ -38,12 +48,22 @@ from sqlalchemy import select
 from nfr.persistence import db
 from nfr.persistence.models import EventRow, MarketRow, ObservationRow, OpportunityRow
 
-METHODOLOGY_VERSION = "clv-v1"
+METHODOLOGY_VERSION = "clv-v2"
+PROPORTIONAL_METHODOLOGY_VERSION = "clv-v1"
+BASES = ("robust", "proportional")
 ENTRY_RULE = (
+    "first stored observation with a valid fresh reference whose robust fair probability "
+    "minus the ask exceeds the modelled fee (allowances not applied)"
+)
+PROPORTIONAL_ENTRY_RULE = (
     "first stored observation with a valid fresh reference whose raw edge exceeds the "
     "modelled fee (allowances not applied)"
 )
 CLOSE_RULE = (
+    "last valid observation strictly after the entry and strictly before the scheduled "
+    "start, within the close window, after the event has started"
+)
+PROPORTIONAL_CLOSE_RULE = (
     "last valid observation strictly before the scheduled start, within the close window, "
     "after the event has started"
 )
@@ -55,21 +75,36 @@ MIN_EVENTS_FOR_EVIDENCE = 30
 CLOSE_SCAN_LIMIT = 50
 
 
-def _valid(observation: ObservationRow) -> bool:
+def fair_of(observation: ObservationRow, basis: str = "robust") -> Decimal | None:
+    """The observation's fair probability on ``basis``; ``None`` when not recorded."""
+
+    if basis == "proportional":
+        return (
+            Decimal(observation.fair_probability)
+            if observation.fair_probability is not None
+            else None
+        )
+    robust = (observation.allowances or {}).get("robust_fair_probability")
+    return Decimal(str(robust)) if robust not in (None, "", "None") else None
+
+
+def _valid(observation: ObservationRow, basis: str = "robust") -> bool:
     allowances = observation.allowances or {}
     return (
         allowances.get("fair_valid") is True
         and observation.fair_probability is not None
+        and fair_of(observation, basis) is not None
         and observation.market_price is not None
         and observation.fee_per_contract is not None
         and observation.raw_edge is not None
     )
 
 
-def _fee_clearing(observation: ObservationRow) -> bool:
-    return _valid(observation) and Decimal(observation.raw_edge) > Decimal(
-        observation.fee_per_contract
-    )
+def _fee_clearing(observation: ObservationRow, basis: str = "robust") -> bool:
+    if not _valid(observation, basis):
+        return False
+    edge = fair_of(observation, basis) - Decimal(observation.market_price)
+    return edge > Decimal(observation.fee_per_contract)
 
 
 def _iso(moment: datetime | None) -> str | None:
@@ -97,6 +132,7 @@ def evaluate_candidate(
     scheduled_start: datetime,
     now: datetime,
     close_window: timedelta = DEFAULT_CLOSE_WINDOW,
+    basis: str = "robust",
 ) -> dict[str, Any] | None:
     """Pure evaluation of one market side.
 
@@ -109,7 +145,7 @@ def evaluate_candidate(
         (
             observation
             for observation in entry_candidates
-            if observation.observed_at < scheduled_start and _fee_clearing(observation)
+            if observation.observed_at < scheduled_start and _fee_clearing(observation, basis)
         ),
         None,
     )
@@ -117,7 +153,7 @@ def evaluate_candidate(
         return None
     entry_ask = Decimal(entry.market_price)
     entry_fee = Decimal(entry.fee_per_contract)
-    entry_fair = Decimal(entry.fair_probability)
+    entry_fair = fair_of(entry, basis)
     result: dict[str, Any] = {
         # Pinnacle main vs alternate reference line; "unknown" for rows scored before v2.
         "line_source": (entry.allowances or {}).get("line_source") or "unknown",
@@ -126,7 +162,7 @@ def evaluate_candidate(
         "entry_ask": _text(entry_ask),
         "entry_fee_per_contract": _text(entry_fee),
         "entry_fair_probability": _text(entry_fair),
-        "entry_raw_edge": _text(Decimal(entry.raw_edge)),
+        "entry_raw_edge": _text(entry_fair - entry_ask),
         "entry_net_edge": _text(Decimal(entry.net_edge) if entry.net_edge is not None else None),
         "close_observation_id": None,
         "close_observed_at": None,
@@ -138,6 +174,9 @@ def evaluate_candidate(
         "fair_move": None,
         "venue_move": None,
     }
+    if basis == "robust":
+        result["entry_fair_probability_proportional"] = _text(fair_of(entry, "proportional"))
+        result["net_clv_proportional"] = None
     if now < scheduled_start:
         return {**result, "status": "awaiting_close"}
     close = next(
@@ -145,8 +184,12 @@ def evaluate_candidate(
             observation
             for observation in pre_start_recent
             if observation.observed_at < scheduled_start
-            and observation.observed_at >= entry.observed_at
-            and _valid(observation)
+            and (
+                observation.observed_at > entry.observed_at
+                if basis == "robust"
+                else observation.observed_at >= entry.observed_at
+            )
+            and _valid(observation, basis)
         ),
         None,
     )
@@ -164,9 +207,13 @@ def evaluate_candidate(
                 else None
             ),
         }
-    close_fair = Decimal(close.fair_probability)
+    close_fair = fair_of(close, basis)
     close_ask = Decimal(close.market_price)
     gross = close_fair - entry_ask
+    if basis == "robust":
+        result["net_clv_proportional"] = _text(
+            fair_of(close, "proportional") - entry_ask - entry_fee
+        )
     return {
         **result,
         "status": "closed",
@@ -205,10 +252,24 @@ def _cohort_summary(items: list[dict[str, Any]]) -> dict[str, Any]:
         "positive_share": (
             _text(Decimal(sum(value > 0 for value in net)) / Decimal(len(net))) if net else None
         ),
-        "mean_entry_raw_edge": _text(_mean([Decimal(item["entry_raw_edge"]) for item in closed])),
-        "mean_fair_move": _text(_mean([Decimal(item["fair_move"]) for item in closed])),
+        "mean_entry_raw_edge": _text(
+            _mean([Decimal(i["entry_raw_edge"]) for i in closed if i["entry_raw_edge"] is not None])
+        ),
+        "mean_fair_move": _text(
+            _mean([Decimal(i["fair_move"]) for i in closed if i["fair_move"] is not None])
+        ),
         "sample_sufficient": len(by_event) >= MIN_EVENTS_FOR_EVIDENCE,
+        # Secondary, clv-v2 only: the same closed set scored on the proportional de-vig.
+        "mean_net_clv_by_event_proportional": _text(_proportional_event_mean(closed)),
     }
+
+
+def _proportional_event_mean(closed: list[dict[str, Any]]) -> Decimal | None:
+    by_event: dict[str, list[Decimal]] = defaultdict(list)
+    for item in closed:
+        if item.get("net_clv_proportional") is not None:
+            by_event[item["event_id"]].append(Decimal(item["net_clv_proportional"]))
+    return _mean([_mean(values) for values in by_event.values()])
 
 
 def report(
@@ -220,6 +281,7 @@ def report(
     limit: int = 100,
     entered_after: datetime | None = None,
     session=None,
+    basis: str = "robust",
 ) -> dict[str, Any]:
     """CLV evaluation of fee-clearing candidates for events starting inside ``lookback``.
 
@@ -230,6 +292,8 @@ def report(
     now = now or datetime.now(UTC)
     if now.tzinfo is None:
         raise ValueError("naive datetime refused")
+    if basis not in BASES:
+        raise ValueError(f"unknown basis {basis!r}")
 
     def run(scoped) -> dict[str, Any]:
         statement = (
@@ -249,7 +313,7 @@ def report(
             ).all()
             if entered_after is not None:
                 observations = [o for o in observations if o.observed_at >= entered_after]
-            if not any(_fee_clearing(observation) for observation in observations):
+            if not any(_fee_clearing(observation, basis) for observation in observations):
                 continue
             # Close candidates include observations that never had a positive raw edge and so
             # carry no opportunity id; read them by market side, newest first, before start.
@@ -269,6 +333,7 @@ def report(
                 scheduled_start=event.scheduled_start,
                 now=now,
                 close_window=close_window,
+                basis=basis,
             )
             if evaluated is None:
                 continue
@@ -297,15 +362,19 @@ def report(
             line_sources[item["line_source"]].append(item)
             leagues[item["league"]].append(item)
             families[f"{item['league']}:{item['market_type']}"].append(item)
+        robust = basis == "robust"
         return {
-            "methodology_version": METHODOLOGY_VERSION,
+            "methodology_version": (
+                METHODOLOGY_VERSION if robust else PROPORTIONAL_METHODOLOGY_VERSION
+            ),
+            "fair_basis": basis,
             "generated_at": _iso(now),
             "environment": environment,
             "lookback_days": lookback.days,
             "close_window_minutes": int(close_window.total_seconds() // 60),
             "min_events_for_evidence": MIN_EVENTS_FOR_EVIDENCE,
-            "entry_rule": ENTRY_RULE,
-            "close_rule": CLOSE_RULE,
+            "entry_rule": ENTRY_RULE if robust else PROPORTIONAL_ENTRY_RULE,
+            "close_rule": CLOSE_RULE if robust else PROPORTIONAL_CLOSE_RULE,
             "summary": _cohort_summary(items),
             "by_league": {name: _cohort_summary(group) for name, group in sorted(leagues.items())},
             "by_family": {name: _cohort_summary(group) for name, group in sorted(families.items())},
@@ -321,13 +390,15 @@ def report(
 
     if session is not None:
         return run(session)
-    with db.session_scope() as scoped:
+    with db.session_scope(read_only=True) as scoped:
         return run(scoped)
 
 
 # --- Closing-line value of the paper trades themselves (``clv-trades-v1``) -----------------
 
-TRADE_METHODOLOGY_VERSION = "clv-trades-v1"
+# clv-trades-v2 (2026-11-16): the close is scored on the robust fair, and must be strictly
+# after the entry. clv-trades-v1 used the proportional fair (bug hunt H1, M13).
+TRADE_METHODOLOGY_VERSION = "clv-trades-v2"
 TRADE_ENTRY_RULE = (
     "the paper trade's own simulated fill: entry price and fee per contract at the trade's quantity"
 )
@@ -339,13 +410,13 @@ def _close_observation(
     entered_at: datetime,
     scheduled_start: datetime,
 ) -> ObservationRow | None:
-    """Last valid observation strictly before the start and not before the entry."""
+    """Last valid observation strictly before the start and strictly after the entry."""
 
     return next(
         (
             observation
             for observation in pre_start_recent
-            if entered_at <= observation.observed_at < scheduled_start and _valid(observation)
+            if entered_at < observation.observed_at < scheduled_start and _valid(observation)
         ),
         None,
     )
@@ -358,6 +429,7 @@ def evaluate_trade(
     scheduled_start: datetime,
     now: datetime,
     close_window: timedelta = DEFAULT_CLOSE_WINDOW,
+    entry_observation: ObservationRow | None = None,
 ) -> dict[str, Any]:
     """Pure CLV evaluation of one paper trade against the close of its market side.
 
@@ -368,7 +440,9 @@ def evaluate_trade(
 
     entry_price = Decimal(trade.entry_price)
     entry_fee = Decimal(trade.entry_fee_per_contract or 0)
-    entry_fair = (
+    # The trade stores the proportional fair; the robust one comes from its entry observation.
+    entry_fair = fair_of(entry_observation) if entry_observation is not None else None
+    entry_fair_proportional = (
         Decimal(trade.entry_fair_probability) if trade.entry_fair_probability is not None else None
     )
     entered_at = trade.entry_observed_at or trade.opened_at
@@ -378,6 +452,8 @@ def evaluate_trade(
         "entry_fee_per_contract": _text(entry_fee),
         "entry_fair_probability": _text(entry_fair),
         "entry_raw_edge": _text(entry_fair - entry_price if entry_fair is not None else None),
+        "entry_fair_probability_proportional": _text(entry_fair_proportional),
+        "net_clv_proportional": None,
         "close_observation_id": None,
         "close_observed_at": None,
         "close_minutes_before_start": None,
@@ -405,12 +481,13 @@ def evaluate_trade(
             "close_observed_at": _iso(close.observed_at) if close else None,
             "close_minutes_before_start": _text(minutes),
         }
-    close_fair = Decimal(close.fair_probability)
+    close_fair = fair_of(close)
     close_ask = Decimal(close.market_price)
     gross = close_fair - entry_price
     return {
         **result,
         "status": "closed",
+        "net_clv_proportional": _text(fair_of(close, "proportional") - entry_price - entry_fee),
         "close_observation_id": close.observation_id,
         "close_observed_at": _iso(close.observed_at),
         "close_minutes_before_start": _text(minutes),
@@ -421,6 +498,27 @@ def evaluate_trade(
         "fair_move": _text(close_fair - entry_fair if entry_fair is not None else None),
         "venue_move": _text(close_ask - entry_price),
     }
+
+
+def _entry_observation(scoped, trade) -> ObservationRow | None:
+    """The observation a trade entered on: by id, else by its market side and entry instant
+    (trades opened before ``entry_observation_id`` was recorded)."""
+
+    if trade.entry_observation_id:
+        found = scoped.get(ObservationRow, trade.entry_observation_id)
+        if found is not None:
+            return found
+    if trade.entry_observed_at is None:
+        return None
+    return scoped.scalars(
+        select(ObservationRow)
+        .where(
+            ObservationRow.market_id == trade.market_id,
+            ObservationRow.selection == trade.selection,
+            ObservationRow.observed_at == trade.entry_observed_at,
+        )
+        .limit(1)
+    ).first()
 
 
 def trade_report(
@@ -473,6 +571,7 @@ def trade_report(
                 scheduled_start=event.scheduled_start,
                 now=now,
                 close_window=close_window,
+                entry_observation=_entry_observation(scoped, trade),
             )
             items.append(
                 {
@@ -505,6 +604,7 @@ def trade_report(
         clean = [item for item in items if item["entry_audit"] == "clean"]
         return {
             "methodology_version": TRADE_METHODOLOGY_VERSION,
+            "fair_basis": "robust",
             "generated_at": _iso(now),
             "environment": environment,
             "close_window_minutes": int(close_window.total_seconds() // 60),
@@ -525,5 +625,5 @@ def trade_report(
 
     if session is not None:
         return run(session)
-    with db.session_scope() as scoped:
+    with db.session_scope(read_only=True) as scoped:
         return run(scoped)

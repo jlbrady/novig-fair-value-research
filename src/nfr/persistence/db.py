@@ -16,6 +16,7 @@ def default_database_url() -> str:
 
 
 SQLITE_BUSY_TIMEOUT_MS = 30_000
+READ_ONLY_OPTION = "nfr_read_only"
 
 
 def engine_for(database_url: str | None = None) -> Engine:
@@ -34,6 +35,22 @@ def engine_for(database_url: str | None = None) -> Engine:
             # after the driver's default 5 s.
             cursor.execute(f"PRAGMA busy_timeout={SQLITE_BUSY_TIMEOUT_MS}")
             cursor.close()
+            # pysqlite emits no BEGIN before a SAVEPOINT, so each nested block committed on
+            # its own and a session rollback undid only plain UPDATEs (bug hunt H7). Take
+            # transaction control from the driver and begin explicitly (SQLAlchemy's
+            # documented pysqlite recipe), so a failed scan or paper batch rolls back whole.
+            dbapi_connection.isolation_level = None
+
+        @event.listens_for(engine, "begin")
+        def _begin(connection):  # pragma: no cover - driver hook
+            # Writers take the write lock up front: a deferred transaction that reads and
+            # then writes cannot upgrade while another writer holds the lock (WAL returns
+            # SQLITE_BUSY at once, without the busy timeout). Read-only sessions (the API)
+            # keep a deferred BEGIN so they never queue behind the runner.
+            if connection.get_execution_options().get(READ_ONLY_OPTION):
+                connection.exec_driver_sql("BEGIN")
+            else:
+                connection.exec_driver_sql("BEGIN IMMEDIATE")
 
     return engine
 
@@ -43,8 +60,13 @@ def session_factory(engine: Engine | None = None) -> sessionmaker[Session]:
 
 
 @contextmanager
-def session_scope(database_url: str | None = None) -> Iterator[Session]:
-    factory = session_factory(engine_for(database_url))
+def session_scope(database_url: str | None = None, *, read_only: bool = False) -> Iterator[Session]:
+    """One transaction. ``read_only`` sessions do not take SQLite's write lock."""
+
+    engine = engine_for(database_url)
+    if read_only:
+        engine = engine.execution_options(**{READ_ONLY_OPTION: True})
+    factory = session_factory(engine)
     session = factory()
     try:
         yield session
@@ -160,8 +182,13 @@ def _migrate_observation_read_path(engine: Engine) -> None:
         for statement in statements:
             connection.execute(text(statement))
     if engine.dialect.name == "sqlite" and ":memory:" not in str(engine.url):
-        with engine.connect() as connection:
-            connection.exec_driver_sql("PRAGMA journal_mode=WAL")
+        # Outside any transaction: the begin hook would otherwise wrap it in BEGIN, and SQLite
+        # refuses to change the journal mode inside a transaction.
+        raw = engine.raw_connection()
+        try:
+            raw.cursor().execute("PRAGMA journal_mode=WAL")
+        finally:
+            raw.close()
 
 
 def drop_all(database_url: str | None = None) -> None:

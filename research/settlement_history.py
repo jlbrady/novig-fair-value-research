@@ -29,7 +29,7 @@ from pathlib import Path
 
 import httpx
 
-from nfr.storage import Store, dumps
+from nfr.storage import Store, dumps, iter_raw_lines
 
 BASE = "https://external-api.kalshi.com/trade-api/v2"
 OUT = Path("data/derived/settlement_history.json")
@@ -165,8 +165,8 @@ def saved_pages(root=Path("data")):
     guess, so the offline sample is the same set of markets the online run classified.
     """
     by_series, cutoff = {}, None
-    path = Path(root) / "raw" / "kalshi_rest.jsonl"
-    for line in path.open():
+    # Every segment, not only the live file (which holds at most ~1 h since rotation).
+    for line in iter_raw_lines(Path(root) / "raw", "kalshi_rest"):
         record = json.loads(line)
         metadata = record.get("metadata") or {}
         if metadata.get("purpose") != RAW_PURPOSE:

@@ -1,4 +1,4 @@
-"""Closing-line value evaluation (clv-v1): entry/close selection, no look-ahead, clustering."""
+"""Closing-line value evaluation (clv-v2; clv-v1 via basis="proportional"): entry/close selection, no look-ahead, clustering."""
 
 from __future__ import annotations
 
@@ -42,6 +42,8 @@ def observed(index, minutes_before_start, **overrides):
         "net_edge": "-0.0500",
     }
     values.update(overrides)
+    # Most tests use one fair value; the robust-basis tests set the two apart explicitly.
+    values.setdefault("robust_fair_probability", values["fair_probability"])
     return scan_row(index, **values)
 
 
@@ -96,8 +98,8 @@ def test_candidates_wait_until_start_and_are_censored_without_a_near_start_close
     statuses = {item["event_name"]: item["status"] for item in after["items"]}
     assert sorted(statuses.values()) == ["censored", "closed"]
     censored = next(item for item in after["items"] if item["status"] == "censored")
-    # The only observation is the entry, 600 minutes out: outside the 30-minute window.
-    assert Decimal(censored["close_minutes_before_start"]) == Decimal(600)
+    # The only observation is the entry itself, which is never its own close (bug hunt M13).
+    assert censored["close_minutes_before_start"] is None
     assert censored["net_clv"] is None
 
 
@@ -153,7 +155,7 @@ def test_api_serves_live_only_by_default(store):
         live = client.get("/api/v1/evaluation/closing-line").json()
         both = client.get("/api/v1/evaluation/closing-line", params={"environment": "all"})
 
-    assert live["methodology_version"] == "clv-v1"
+    assert live["methodology_version"] == "clv-v2"
     assert live["summary"]["candidates"] == 1
     assert {item["data_environment"] for item in live["items"]} == {"live"}
     assert both.json()["summary"]["candidates"] == 2
@@ -214,3 +216,49 @@ def test_entered_after_ignores_earlier_entries(store):
         "+00:00", "Z"
     )
     assert len(closing_line.report(now=START + timedelta(hours=1))["items"]) == 2
+
+
+def test_clv_is_scored_on_the_robust_fair_with_proportional_as_a_secondary_column(store):
+    # Bug hunt H1: the strategy decides on the robust de-vig; scoring CLV on the (higher)
+    # proportional one reported an edge even when Pinnacle never moved.
+    longshot = {"ask": "0.2000", "fee_per_contract": "0.0112"}
+    unchanged = {"fair_probability": "0.2294", "robust_fair_probability": "0.2135"}
+    record.record_scan(
+        [
+            observed(0, 120, raw_edge="0.0294", **longshot, **unchanged),
+            observed(0, 10, raw_edge="0.0294", **longshot, **unchanged),
+        ]
+    )
+
+    robust = closing_line.report(now=START + timedelta(hours=1))
+    [item] = robust["items"]
+    assert robust["methodology_version"] == "clv-v2" and robust["fair_basis"] == "robust"
+    assert Decimal(item["net_clv"]) == Decimal("0.0023")
+    assert Decimal(item["net_clv_proportional"]) == Decimal("0.0182")
+    assert Decimal(robust["summary"]["mean_net_clv_by_event_proportional"]) == Decimal("0.0182")
+
+    legacy = closing_line.report(now=START + timedelta(hours=1), basis="proportional")
+    assert legacy["methodology_version"] == "clv-v1"
+    assert Decimal(legacy["items"][0]["net_clv"]) == Decimal("0.0182")
+
+
+def test_an_entry_is_never_its_own_close(store):
+    # Bug hunt M13: an entry inside the close window with no later valid observation used to
+    # be "closed" against itself, reporting its own entry edge as CLV.
+    record.record_scan([observed(0, 10, **edge("0.5300"))])
+
+    [item] = closing_line.report(now=START + timedelta(hours=1))["items"]
+    assert item["status"] == "censored" and item["net_clv"] is None
+
+
+def test_closing_line_cache_is_bounded_and_computes_each_key_once(store):
+    # Bug hunt M14: every distinct public query added a cache entry forever, and one global
+    # lock queued all requests behind any compute.
+    from nfr.api import routes
+
+    calls = []
+    for index in range(routes.CLOSING_LINE_CACHE_MAX + 10):
+        routes._cached_report(("k", index), lambda index=index: calls.append(index) or index)
+    assert len(routes._closing_line_cache) == routes.CLOSING_LINE_CACHE_MAX
+    assert routes._cached_report(("k", 41), lambda: calls.append("again")) == 41
+    assert "again" not in calls

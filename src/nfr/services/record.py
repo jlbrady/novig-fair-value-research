@@ -221,7 +221,9 @@ def record_row(
     opportunities = OpportunityRepository(session)
     opportunity_id: str | None = None
     created_opportunity = False
-    qualifying = raw_edge is not None and raw_edge > 0
+    # An opportunity needs a usable reference: an invalid one (one-sided or incoherent
+    # Pinnacle pair) prices the side at a placeholder 0.5 and would show a fake edge.
+    qualifying = raw_edge is not None and raw_edge > 0 and row.get("fair_valid") is True
     if qualifying:
         status = "active" if start > ingested_at else "event_started"
         opportunity_row, created_opportunity = opportunities.upsert(

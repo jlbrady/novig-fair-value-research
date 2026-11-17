@@ -136,6 +136,8 @@ class OpportunityDTO(DTO):
     status_reason: str | None = None
     # R-7: display-ready label for the selection (participant name or Over/Under + strike).
     selection_label: str | None = None
+    # Spread line from the selected side's point of view (AWAY = -strike); null otherwise.
+    selection_line: OptionalNumber = None
 
 
 class TradeDTO(DTO):
@@ -182,6 +184,9 @@ class TradeDTO(DTO):
     # opportunities (contract conformance found the previous twin type drifting).
     event: EventSummary | None = None
     market: MarketSummary | None = None
+    # Display-ready selection, as on opportunities (spreads carry the side's signed line).
+    selection_label: str | None = None
+    selection_line: OptionalNumber = None
 
 
 class OpportunityPage(DTO):
@@ -340,6 +345,13 @@ class HealthDTO(DTO):
     schema_version: str = "unknown"
     data_environment: Environment = "live"
     last_ingest_at: dict[str, str] = {}
+    # Freshness (bug hunt M8): "degraded" also when the newest ingest is older than
+    # ``max_ingest_age_seconds`` or the runner is stale; the reasons say which.
+    ingest_age_seconds: OptionalNumber = None
+    max_ingest_age_seconds: int = 600
+    runner_status: str | None = None
+    runner_stale: bool = False
+    degraded_reasons: list[str] = []
 
 
 ClosingLineStatus = Literal["closed", "awaiting_close", "censored"]
@@ -361,6 +373,8 @@ class ClosingLineCohortDTO(DTO):
     mean_entry_raw_edge: OptionalNumber = None
     mean_fair_move: OptionalNumber = None
     sample_sufficient: bool
+    # clv-v2 secondary column: the same closed set scored on the proportional de-vig.
+    mean_net_clv_by_event_proportional: OptionalNumber = None
 
 
 class ClosingLineItemDTO(DTO):
@@ -394,6 +408,8 @@ class ClosingLineItemDTO(DTO):
     net_clv: OptionalNumber = None
     fair_move: OptionalNumber = None
     venue_move: OptionalNumber = None
+    entry_fair_probability_proportional: OptionalNumber = None
+    net_clv_proportional: OptionalNumber = None
 
 
 class PaperOrderDTO(DTO):
@@ -474,16 +490,19 @@ class TradeClosingLineItemDTO(DTO):
     net_clv: OptionalNumber = None
     fair_move: OptionalNumber = None
     venue_move: OptionalNumber = None
+    entry_fair_probability_proportional: OptionalNumber = None
+    net_clv_proportional: OptionalNumber = None
 
 
 class TradeClosingLineReportDTO(DTO):
-    """Closing-line value of the paper trades themselves (``clv-trades-v1``).
+    """Closing-line value of the paper trades themselves (``clv-trades-v2``: robust fair).
 
     Scores each simulated fill against the last valid reference before the start. Evidence
     about the entries; not realised profit.
     """
 
     methodology_version: str
+    fair_basis: str = "robust"
     generated_at: str
     environment: str
     close_window_minutes: int
@@ -500,13 +519,14 @@ class TradeClosingLineReportDTO(DTO):
 
 
 class ClosingLineReportDTO(DTO):
-    """Closing-line value of fee-clearing candidates (methodology ``clv-v1``).
+    """Closing-line value of fee-clearing candidates (methodology ``clv-v2``: robust fair).
 
     Evidence about whether apparent edges are real, computed from stored observations
     only. It is not a trade record and not realised profit.
     """
 
     methodology_version: str
+    fair_basis: str = "robust"
     generated_at: str
     environment: str
     lookback_days: int

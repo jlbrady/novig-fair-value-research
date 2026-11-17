@@ -38,6 +38,7 @@ from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -56,6 +57,9 @@ OUT = ARTIFACT_ROOT / "board_census.json"
 MULTIPLIERS = ARTIFACT_ROOT / "fee_multiplier_table.json"
 SERIES_CURSOR = ARTIFACT_ROOT / "paper_series_cursor.json"
 LEAGUE_CURSOR = ARTIFACT_ROOT / "paper_league_cursor.json"
+# Last Owls x-ratelimit-remaining-month seen by any cycle. Kept apart from OUT so a cycle
+# whose Owls reads all failed, or a crashed or torn OUT, cannot turn the quota guard off.
+OWLS_QUOTA = ARTIFACT_ROOT / "owls_quota.json"
 SETTLEMENT_CURSOR = ARTIFACT_ROOT / "paper_settlement_cursor.json"
 DEFAULT_LEAGUES = PAPER_LEAGUE_PRIORITY
 DEFAULT_OWLS_LIMIT = 6
@@ -76,6 +80,7 @@ EVALUATION_STAKE = Decimal("10.00")
 KALSHI_DISCOVERY_INTERVAL_SECONDS = 1.1
 KALSHI_429_RETRY_DELAY_SECONDS = 2.0
 KALSHI_MAX_DISCOVERY_ATTEMPTS = 2
+KALSHI_MAX_PAGES_PER_SERIES = 4
 ADAPTIVE_SETTLEMENT_RESERVE = 3
 UPCOMING_PRIORITY_SECONDS = 6 * 3600
 # An active opportunity not observed for this long is expired (it reactivates on the next
@@ -338,6 +343,14 @@ def executable_ask(market, side, yes_side):
 
 def contract_sides(market_type):
     return ("OVER", "UNDER") if market_type == "TOTAL" else ("HOME", "AWAY")
+
+
+def _sweep_silent_opportunities(now, database_url=None):
+    from nfr.persistence import db
+    from nfr.services.record import expire_silent_opportunities
+
+    with db.session_scope(database_url) as session:
+        return expire_silent_opportunities(now, OPPORTUNITY_MAX_SILENCE_SECONDS, session=session)
 
 
 def dislocation_rows(pairs, markets, now, risk, strategy, multipliers):
@@ -655,20 +668,41 @@ def append_rows(rows, path=ROWS):
         handle.writelines(dumps(row) + "\n" for row in rows)
 
 
-def stored_owls_monthly_remaining(path=OUT):
-    """Lowest x-ratelimit-remaining-month the previous cycle observed, or ``None``."""
-
-    try:
-        payload = json.loads(Path(path).read_text())
-    except (OSError, TypeError, ValueError):
-        return None
+def monthly_remaining_of(rate_limits) -> int | None:
     values = []
-    for headers in (payload.get("provider_rate_limits") or {}).values():
+    for headers in (rate_limits or {}).values():
         try:
             values.append(int((headers or {}).get("x-ratelimit-remaining-month")))
         except (TypeError, ValueError):
             continue
     return min(values) if values else None
+
+
+def stored_owls_monthly_remaining(path=OUT, quota_path=None):
+    """Lowest x-ratelimit-remaining-month the previous cycle observed, else the last one any
+    cycle observed (``quota_path``), or ``None`` (bug hunt M1: the guard must fail closed)."""
+
+    try:
+        payload = json.loads(Path(path).read_text())
+        found = monthly_remaining_of(payload.get("provider_rate_limits"))
+        if found is not None:
+            return found
+    except (OSError, TypeError, ValueError, AttributeError):
+        pass
+    try:
+        return int(json.loads(Path(quota_path or OWLS_QUOTA).read_text())["remaining"])
+    except (OSError, TypeError, ValueError, KeyError):
+        return None
+
+
+def write_atomic(path, text: str) -> None:
+    """Write via a unique temp file and ``os.replace`` so a reader never sees a torn file."""
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    temp.write_text(text)
+    os.replace(temp, path)
 
 
 def owls_limit_for_quota(owls_limit, monthly_remaining):
@@ -686,6 +720,39 @@ def stored_next_events(path=OUT):
         return {}
     values = payload.get("next_event_by_league")
     return dict(values) if isinstance(values, dict) else {}
+
+
+async def _read_market_page(client, budget, ticker, cursor, index, errors, retries):
+    """One ``/markets`` page of an open series, with one 429 retry; ``None`` on failure."""
+
+    params = {"series_ticker": ticker, "status": "open", "limit": 1000}
+    if cursor:
+        params["cursor"] = cursor
+    for attempt in range(KALSHI_MAX_DISCOVERY_ATTEMPTS):
+        try:
+            budget.reserve("kalshi_rest")
+            return await client.markets(**params)
+        except BudgetExceeded as error:
+            errors.append({"poll": index, "series": ticker, "error": f"budget: {error}"[:100]})
+            return None
+        except RuntimeError as error:
+            message = str(error)
+            if "HTTP 429" in message and attempt + 1 < KALSHI_MAX_DISCOVERY_ATTEMPTS:
+                retries.append(
+                    {
+                        "poll": index,
+                        "series": ticker,
+                        "attempt": attempt + 1,
+                        "delay_seconds": KALSHI_429_RETRY_DELAY_SECONDS,
+                        "error": message[:80],
+                    }
+                )
+                await asyncio.sleep(KALSHI_429_RETRY_DELAY_SECONDS)
+                continue
+            errors.append({"poll": index, "series": ticker, "error": message[:80]})
+            await asyncio.sleep(KALSHI_DISCOVERY_INTERVAL_SECONDS)
+            return None
+    return None
 
 
 async def run(
@@ -730,6 +797,7 @@ async def run(
     adaptive_runs = []
     paper_entries, settlements, maker_cycles = [], [], []
     sweeps: list = []
+    step_errors: list[dict[str, Any]] = []
     async with httpx.AsyncClient(timeout=15) as http:
         client = KalshiClient(http, settings, store)
         for index in range(polls):
@@ -751,6 +819,7 @@ async def run(
             )
             quotes = []
             for league in poll_leagues:
+                source = None
                 try:
                     budget.reserve("owls")
                     league_request_counts[league] += 1
@@ -762,60 +831,60 @@ async def run(
                     quotes += await source.record_once()
                     provider_events[league] = source.last_provider_events
                     provider_failures[league] = source.last_failures
-                    provider_rate_limits[league] = dict(source.last_rate_limit)
                 except BudgetExceeded:
                     break
                 except (RuntimeError, ValueError) as error:
                     errors.append({"poll": index, "league": league, "error": str(error)[:80]})
+                finally:
+                    # Headers are captured even when the read itself failed (e.g. a 429 as
+                    # the quota runs out); the quota guard needs exactly those.
+                    if source is not None and getattr(source, "last_rate_limit", None):
+                        provider_rate_limits[league] = dict(source.last_rate_limit)
             plan = adaptive_series_plan(quotes, poll_leagues, rest_limit)
             series = plan["series"]
             requested_series.extend(series)
             deferred_series_by_league = plan["deferred_by_league"]
             adaptive_runs.append(plan)
             markets = []
-            for ticker in series:
-                payload = None
-                for attempt in range(KALSHI_MAX_DISCOVERY_ATTEMPTS):
-                    try:
-                        budget.reserve("kalshi_rest")
-                        payload = await client.markets(
-                            series_ticker=ticker, status="open", limit=1000
-                        )
-                    except BudgetExceeded as error:
+            for position, ticker in enumerate(series):
+                # Follow the listing cursor (bug hunt H4: full college slates exceed one
+                # 1000-market page). A further page is read only while reads remain for every
+                # series still to list plus the settlement reserve, and at most
+                # KALSHI_MAX_PAGES_PER_SERIES pages; a cut-short listing is reported.
+                page_cursor = None
+                for page in range(KALSHI_MAX_PAGES_PER_SERIES):
+                    if page and (
+                        budget.limits["kalshi_rest"] - budget.counts["kalshi_rest"]
+                        <= ADAPTIVE_SETTLEMENT_RESERVE + (len(series) - position - 1)
+                    ):
                         errors.append(
-                            {"poll": index, "series": ticker, "error": f"budget: {error}"[:100]}
+                            {
+                                "poll": index,
+                                "series": ticker,
+                                "error": "Kalshi discovery pagination incomplete: read budget",
+                            }
                         )
                         break
-                    except RuntimeError as error:
-                        message = str(error)
-                        if "HTTP 429" in message and attempt + 1 < KALSHI_MAX_DISCOVERY_ATTEMPTS:
-                            retries.append(
-                                {
-                                    "poll": index,
-                                    "series": ticker,
-                                    "attempt": attempt + 1,
-                                    "delay_seconds": KALSHI_429_RETRY_DELAY_SECONDS,
-                                    "error": message[:80],
-                                }
-                            )
-                            await asyncio.sleep(KALSHI_429_RETRY_DELAY_SECONDS)
-                            continue
-                        errors.append({"poll": index, "series": ticker, "error": message[:80]})
+                    payload = await _read_market_page(
+                        client, budget, ticker, page_cursor, index, errors, retries
+                    )
+                    if payload is None:
                         break
-                    break
-                if payload is None:
+                    markets += [
+                        m for m in payload.get("markets", []) if m.get("status") == "active"
+                    ]
+                    page_cursor = payload.get("cursor") or None
                     await asyncio.sleep(KALSHI_DISCOVERY_INTERVAL_SECONDS)
-                    continue
-                if payload.get("cursor"):
+                    if not page_cursor:
+                        break
+                else:
                     errors.append(
                         {
                             "poll": index,
                             "series": ticker,
-                            "error": "Kalshi discovery pagination incomplete at 1000 markets",
+                            "error": "Kalshi discovery pagination incomplete: page cap",
                         }
                     )
-                markets += [m for m in payload.get("markets", []) if m.get("status") == "active"]
-                await asyncio.sleep(KALSHI_DISCOVERY_INTERVAL_SECONDS)
             pairs = defaultdict(list)
             for quote in quotes:
                 pairs[quote.market.key].append(quote)
@@ -827,46 +896,58 @@ async def run(
             all_rows += rows
             await asyncio.to_thread(append_rows, rows)
             if persist:
+                # Each step has its own failure boundary (bug hunt H2): one failing step is
+                # recorded in ``step_errors`` (the runner counts the cycle as failed) and never
+                # skips the others. Settlement does not depend on this cycle's rows, so it runs
+                # even when recording them failed.
+                stored_summary = None
                 try:
                     stored_summary = await asyncio.to_thread(
                         persist_scan_rows, rows, database_url=database_url
                     )
                     stored.append(stored_summary)
-                    # Lines that stop being observed (a withdrawn Pinnacle alternate, a
-                    # market that delists) never get a row that moves them out of
-                    # "active", and nothing else expires opportunities whose event has
-                    # started. Sweep both every cycle; a sweep failure never blocks a cycle.
-                    try:
-                        from nfr.services.record import expire_silent_opportunities
+                except Exception as error:  # noqa: BLE001
+                    message = f"{type(error).__name__}: {str(error)[:160]}"
+                    stored.append({"error": message})
+                    step_errors.append({"poll": index, "step": "persist", "error": message})
+                # Lines that stop being observed (a withdrawn Pinnacle alternate, a market
+                # that delists) never get a row that moves them out of "active", and nothing
+                # else expires opportunities whose event has started. Sweep both every cycle.
+                try:
+                    sweeps.append(
+                        await asyncio.to_thread(
+                            _sweep_silent_opportunities, scored_at, database_url
+                        )
+                    )
+                except Exception as error:  # noqa: BLE001
+                    message = f"{type(error).__name__}: {str(error)[:160]}"
+                    sweeps.append(f"error: {message}")
+                    step_errors.append({"poll": index, "step": "sweep", "error": message})
+                if paper:
+                    from nfr.paper_demo import (
+                        PAPER_STRATEGY_ID,
+                        process_scan_rows,
+                        settle_open_paper_trades,
+                    )
+                    from nfr.paper_maker import MAKER_STRATEGY_ID, process_maker_cycle
 
-                        sweeps.append(
-                            await asyncio.to_thread(
-                                expire_silent_opportunities,
-                                scored_at,
-                                OPPORTUNITY_MAX_SILENCE_SECONDS,
+                    if stored_summary is not None:
+                        try:
+                            paper_entries.append(
+                                await asyncio.to_thread(
+                                    process_scan_rows,
+                                    rows,
+                                    scan_summary=stored_summary,
+                                    database_url=database_url,
+                                    now=scored_at,
+                                )
                             )
-                        )
-                    except Exception as error:  # noqa: BLE001
-                        sweeps.append(f"error: {type(error).__name__}: {str(error)[:160]}")
-                    if paper:
-                        from nfr.paper_demo import (
-                            PAPER_STRATEGY_ID,
-                            process_scan_rows,
-                            settle_open_paper_trades,
-                        )
-                        from nfr.paper_maker import MAKER_STRATEGY_ID, process_maker_cycle
-
-                        paper_entries.append(
-                            await asyncio.to_thread(
-                                process_scan_rows,
-                                rows,
-                                scan_summary=stored_summary,
-                                database_url=database_url,
-                                now=scored_at,
-                            )
-                        )
+                        except Exception as error:  # noqa: BLE001
+                            message = f"{type(error).__name__}: {str(error)[:160]}"
+                            paper_entries.append({"error": message})
+                            step_errors.append({"poll": index, "step": "paper", "error": message})
                         # The maker strategy reads only this cycle's rows and /markets pages.
-                        # Its failure is recorded and never blocks taker entries or settlement.
+                        # Its failure never blocks taker entries or settlement.
                         try:
                             maker_cycles.append(
                                 await asyncio.to_thread(
@@ -879,9 +960,10 @@ async def run(
                                 )
                             )
                         except Exception as error:  # noqa: BLE001
-                            maker_cycles.append(
-                                {"error": f"{type(error).__name__}: {str(error)[:160]}"}
-                            )
+                            message = f"{type(error).__name__}: {str(error)[:160]}"
+                            maker_cycles.append({"error": message})
+                            step_errors.append({"poll": index, "step": "maker", "error": message})
+                    try:
                         settlements.append(
                             await settle_open_paper_trades(
                                 client,
@@ -892,11 +974,10 @@ async def run(
                                 strategy_ids=(PAPER_STRATEGY_ID, MAKER_STRATEGY_ID),
                             )
                         )
-                # The store is a second output, not the measurement: any failure at that
-                # boundary is recorded in the run artifact so a broken store is visible,
-                # and the already-verified census rows are never lost.
-                except Exception as error:  # noqa: BLE001
-                    stored.append({"error": f"{type(error).__name__}: {str(error)[:160]}"})
+                    except Exception as error:  # noqa: BLE001
+                        message = f"{type(error).__name__}: {str(error)[:160]}"
+                        settlements.append({"error": message})
+                        step_errors.append({"poll": index, "step": "settlement", "error": message})
             if index + 1 < polls:
                 await asyncio.sleep(interval)
     # Retain urgency hints for leagues deferred this cycle; replace hints for every
@@ -940,6 +1021,9 @@ async def run(
         "maker": maker_cycles,
         "opportunity_sweeps": sweeps,
         "settlements": settlements,
+        # Any failed store/paper/settlement step fails the cycle for the runner (bug hunt H2).
+        "step_errors": step_errors,
+        "cycle_ok": not step_errors,
         "requests_used": budget.counts,
         "request_limits": budget.limits,
         "reference_policy_seconds": str(RESEARCH_POLICY_SECONDS),
@@ -972,7 +1056,11 @@ async def run(
                 "one provider realtime slate per league per cycle; the SDK route has no "
                 "date or cursor parameter"
             ),
-            "venue_pagination": "one 1000-market page per selected series; cursor is reported",
+            "venue_pagination": (
+                f"up to {KALSHI_MAX_PAGES_PER_SERIES} 1000-market pages per selected series "
+                "while reads remain for the other series and settlement; a cut-short listing "
+                "is reported in errors"
+            ),
             "integer_and_quarter_lines": "unsupported (push/split lifecycle)",
             "soccer_three_way": "unsupported (draw payout not modeled)",
             "exceptional_settlement": "tracked as unresolved, never inferred",
@@ -987,7 +1075,13 @@ async def run(
         },
         **summarize(all_rows),
     }
-    OUT.write_text(dumps(summary) + "\n")
+    write_atomic(OUT, dumps(summary) + "\n")
+    remaining = monthly_remaining_of(provider_rate_limits)
+    if remaining is not None:
+        write_atomic(
+            OWLS_QUOTA,
+            json.dumps({"remaining": remaining, "observed_at": summary["retrieved_at"]}) + "\n",
+        )
     return summary
 
 
@@ -1035,6 +1129,8 @@ def main(argv=None):
         json.dumps(
             {
                 **summary["overall"],
+                "cycle_ok": summary["cycle_ok"],
+                "step_errors": summary["step_errors"],
                 "requests_used": summary["requests_used"],
                 "request_limits": summary["request_limits"],
             },

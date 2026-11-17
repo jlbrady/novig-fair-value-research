@@ -42,7 +42,7 @@ from nfr.sports import settlement_policy
 #                        estimate came mostly from data priced before the withdrawn-line fix;
 #                        post-fix closing-line value decides whether a haircut returns.
 PAPER_STRATEGY_ID = "ssd-paper-ev"
-PAPER_STRATEGY_VERSION = "2.3.0"
+PAPER_STRATEGY_VERSION = "2.4.0"
 PAPER_STAKE = Decimal("10.00")
 PAPER_MAX_OPEN = 50
 PAPER_MAX_OPEN_PER_EVENT = 1
@@ -78,6 +78,29 @@ def _aware(value: Any) -> datetime | None:
     except (TypeError, ValueError):
         return None
     return parsed if parsed.tzinfo is not None else None
+
+
+def venue_game_key(ticker: str | None) -> str | None:
+    """League stem and game part of a Kalshi ticker, shared by its moneyline, spread and total
+    series.
+
+    ``KXNFLSPREAD-26NOV22PITPHI-PIT3`` -> ``KXNFL:26NOV22PITPHI``. ``None`` when not parseable.
+    """
+
+    parts = str(ticker or "").split("-")
+    if len(parts) < 3 or not parts[0] or not parts[1]:
+        return None
+    stem = parts[0]
+    for suffix in ("GAME", "SPREAD", "TOTAL", "MATCH"):
+        if stem.endswith(suffix) and len(stem) > len(suffix):
+            stem = stem[: -len(suffix)]
+            break
+    return f"{stem}:{parts[1]}"
+
+
+def _trade_ticker(session, trade: DemoTradeRow) -> str | None:
+    market = session.get(MarketRow, trade.market_id)
+    return market.venue_ticker if market is not None else None
 
 
 def paper_key(row: Mapping[str, Any]) -> str:
@@ -311,15 +334,30 @@ def process_scan_rows(
                 continue
             key = paper_key(row)
             existing = trades.by_paper_key(key)
-            open_trades = trades.open_for_strategy(PAPER_STRATEGY_ID)
+            # A trade whose market never finalized (marked unresolved) is not exposure the
+            # strategy can manage; it must not hold the open-position cap forever.
+            open_trades = [
+                trade
+                for trade in trades.open_for_strategy(PAPER_STRATEGY_ID)
+                if trade.settlement_status != "unresolved"
+            ]
             opportunity = scoped.get(OpportunityRow, opportunity_id)
             event_id = opportunity.event_id if opportunity is not None else None
+            row_game = venue_game_key(row.get("kalshi_ticker"))
             # A re-observation of the position already held is a duplicate, not new exposure;
-            # the cap counts every open position of the strategy, whatever its version.
+            # the cap counts every open position of the strategy, whatever its version. The
+            # event is matched by stored event *or* by the venue game: a provider start-time
+            # change mints a new event identity for the same game.
             event_open = sum(
                 1
                 for trade in open_trades
-                if trade.event_id == event_id
+                if (
+                    trade.event_id == event_id
+                    or (
+                        row_game is not None
+                        and venue_game_key(_trade_ticker(scoped, trade)) == row_game
+                    )
+                )
                 and (existing is None or trade.demo_trade_id != existing.demo_trade_id)
             )
             decision = assess_row(
@@ -450,9 +488,8 @@ async def settle_open_paper_trades(
     all_tickers = list(dict.fromkeys(item["ticker"] for item in ordered))
     cursor = _read_cursor(cursor_path) % len(all_tickers) if all_tickers else 0
     tickers = (all_tickers[cursor:] + all_tickers[:cursor])[:max_markets]
-    if cursor_path is not None and all_tickers:
-        _write_cursor(cursor_path, (cursor + len(tickers)) % len(all_tickers))
-    settled = unresolved = pending_count = errors = requests_used = 0
+    counts = {"settled": 0, "unresolved": 0, "pending": 0, "errors": 0}
+    requests_used = attempted = 0
     details: list[dict[str, Any]] = []
     for ticker in tickers:
         if budget is not None:
@@ -460,85 +497,35 @@ async def settle_open_paper_trades(
                 budget.reserve("kalshi_rest")
                 requests_used += 1
             except BudgetExceeded as error:
-                errors += 1
+                counts["errors"] += 1
                 details.append({"ticker": ticker, "error": f"budget: {error}"})
                 break
+        # The cursor advances only past tickers actually read (bug hunt M2): with fewer reads
+        # than open tickers, the next cycle resumes where this one stopped.
+        attempted += 1
         try:
             response = _market_payload(await client.market(ticker))
         except Exception as error:  # noqa: BLE001 - a transient venue failure stays pending
-            errors += 1
+            counts["errors"] += 1
             details.append({"ticker": ticker, "error": f"{type(error).__name__}: {error}"})
             continue
-
-        venue_result = str(response.get("result") or "").lower()
-        venue_status = str(response.get("status") or "").lower()
-        settlement_at = _aware(response.get("settlement_ts"))
-        yes_payout = _yes_payout(response, venue_result)
-        if venue_status == "finalized" and yes_payout is not None and settlement_at:
-            for item in [entry for entry in pending if entry["ticker"] == ticker]:
-                yes_side = str(item["yes_side"] or "").upper()
-                selection = str(item["selection"]).upper()
-                # A reviewed binary market maps YES to its recorded canonical side. The other
-                # canonical side is NO. If the mapping is absent, refuse to infer settlement.
-                if not yes_side or selection not in {yes_side, _other_side(yes_side)}:
-                    trading.mark_demo_trade_unresolved(
-                        item["trade_id"],
-                        note="stored canonical selection does not map to the market YES/NO sides",
-                        observed_at=now,
-                    )
-                    unresolved += 1
-                    continue
-                payout = yes_payout if selection == yes_side else Decimal(1) - yes_payout
-                # A scalar settlement (e.g. a tennis retirement) pays a fraction of $1; it is
-                # an authoritative venue payout, recorded as "closed" at that price.
-                outcome = "won" if payout == 1 else "lost" if payout == 0 else "closed"
-                trading.settle_demo_trade(
-                    item["trade_id"],
-                    result=outcome,
-                    settlement_price=payout,
-                    closed_at=settlement_at,
-                    settlement_source="kalshi_market_result",
-                    settlement_observed_at=now,
-                    settlement_note=(
-                        f"Kalshi finalized result={venue_result}"
-                        + (f" yes_payout={yes_payout}" if venue_result == "scalar" else "")
-                    ),
-                )
-                with db.session_scope(database_url) as scoped:
-                    trade = scoped.get(DemoTradeRow, item["trade_id"])
-                    if trade is not None:
-                        event = scoped.get(EventRow, trade.event_id)
-                        opportunity = scoped.get(OpportunityRow, trade.opportunity_id)
-                        if event is not None:
-                            event.state = "final"
-                            event.result = venue_result
-                        if opportunity is not None:
-                            opportunity.current_status = "settled"
-                            opportunity.last_detected_at = max(
-                                opportunity.last_detected_at, settlement_at
-                            )
-                settled += 1
-                details.append(
-                    {
-                        "ticker": ticker,
-                        "trade_id": item["trade_id"],
-                        "status": outcome,
-                    }
-                )
+        items = [entry for entry in pending if entry["ticker"] == ticker]
+        try:
+            # One transaction per ticker: the trade and its event/opportunity finalize
+            # together, in the store this pass reads (``database_url``; bug hunt M4).
+            with db.session_scope(database_url) as scoped:
+                outcome = _apply_market_result(scoped, ticker, response, items, now)
+        except Exception as error:  # noqa: BLE001 - one bad ticker must not stop the pass
+            counts["errors"] += 1
+            details.append({"ticker": ticker, "error": f"{type(error).__name__}: {error}"})
             continue
-
-        event_started = min(item["started_at"] for item in pending if item["ticker"] == ticker)
-        if venue_status in {"closed", "finalized"} and now - event_started > PAPER_UNRESOLVED_AFTER:
-            note = (
-                "venue market is closed without an authoritative finalized yes/no result "
-                "and settlement timestamp"
-            )
-            for item in [entry for entry in pending if entry["ticker"] == ticker]:
-                trading.mark_demo_trade_unresolved(item["trade_id"], note=note, observed_at=now)
-                unresolved += 1
-            details.append({"ticker": ticker, "status": "unresolved", "reason": note})
-        else:
-            pending_count += sum(1 for item in pending if item["ticker"] == ticker)
+        for key in ("settled", "unresolved", "pending"):
+            counts[key] += outcome[key]
+        details.extend(outcome["details"])
+    if cursor_path is not None and all_tickers:
+        _write_cursor(cursor_path, (cursor + attempted) % len(all_tickers))
+    settled, unresolved = counts["settled"], counts["unresolved"]
+    pending_count, errors = counts["pending"], counts["errors"]
 
     return {
         "strategy_id": PAPER_STRATEGY_ID,
@@ -550,6 +537,78 @@ async def settle_open_paper_trades(
         "errors": errors,
         "details": details,
     }
+
+
+def _apply_market_result(scoped, ticker, response, items, now) -> dict[str, Any]:
+    """Settle or mark unresolved every open position on ``ticker`` inside ``scoped``."""
+
+    out: dict[str, Any] = {"settled": 0, "unresolved": 0, "pending": 0, "details": []}
+    venue_result = str(response.get("result") or "").lower()
+    venue_status = str(response.get("status") or "").lower()
+    settlement_at = _aware(response.get("settlement_ts"))
+    yes_payout = _yes_payout(response, venue_result)
+    if venue_status == "finalized" and yes_payout is not None and settlement_at:
+        for item in items:
+            yes_side = str(item["yes_side"] or "").upper()
+            selection = str(item["selection"]).upper()
+            # A reviewed binary market maps YES to its recorded canonical side. The other
+            # canonical side is NO. If the mapping is absent, refuse to infer settlement.
+            if not yes_side or selection not in {yes_side, _other_side(yes_side)}:
+                trading.mark_demo_trade_unresolved(
+                    item["trade_id"],
+                    note="stored canonical selection does not map to the market YES/NO sides",
+                    observed_at=now,
+                    session=scoped,
+                )
+                out["unresolved"] += 1
+                continue
+            payout = yes_payout if selection == yes_side else Decimal(1) - yes_payout
+            # A scalar settlement (e.g. a tennis retirement) pays a fraction of $1; it is
+            # an authoritative venue payout, recorded as "closed" at that price.
+            outcome = "won" if payout == 1 else "lost" if payout == 0 else "closed"
+            trading.settle_demo_trade(
+                item["trade_id"],
+                result=outcome,
+                settlement_price=payout,
+                closed_at=settlement_at,
+                settlement_source="kalshi_market_result",
+                settlement_observed_at=now,
+                settlement_note=(
+                    f"Kalshi finalized result={venue_result}"
+                    + (f" yes_payout={yes_payout}" if venue_result == "scalar" else "")
+                ),
+                session=scoped,
+            )
+            trade = scoped.get(DemoTradeRow, item["trade_id"])
+            if trade is not None:
+                event = scoped.get(EventRow, trade.event_id)
+                opportunity = scoped.get(OpportunityRow, trade.opportunity_id)
+                if event is not None:
+                    event.state = "final"
+                    event.result = venue_result
+                if opportunity is not None:
+                    opportunity.current_status = "settled"
+                    opportunity.last_detected_at = max(opportunity.last_detected_at, settlement_at)
+            out["settled"] += 1
+            out["details"].append(
+                {"ticker": ticker, "trade_id": item["trade_id"], "status": outcome}
+            )
+        return out
+    event_started = min(item["started_at"] for item in items)
+    if venue_status in {"closed", "finalized"} and now - event_started > PAPER_UNRESOLVED_AFTER:
+        note = (
+            "venue market is closed without an authoritative finalized yes/no result "
+            "and settlement timestamp"
+        )
+        for item in items:
+            trading.mark_demo_trade_unresolved(
+                item["trade_id"], note=note, observed_at=now, session=scoped
+            )
+            out["unresolved"] += 1
+        out["details"].append({"ticker": ticker, "status": "unresolved", "reason": note})
+    else:
+        out["pending"] += len(items)
+    return out
 
 
 def _yes_payout(market: Mapping[str, Any], result: str) -> Decimal | None:

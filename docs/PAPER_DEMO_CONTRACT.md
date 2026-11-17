@@ -18,7 +18,7 @@ trade sizing, execution assumptions, settlement and P&L.
 - Missing, stale, ambiguous or exceptional settlement remains unresolved. It is never mapped to
   win, loss, push or void without authoritative venue evidence.
 
-## Strategy `ssd-paper-ev` (current version `2.3.0`)
+## Strategy `ssd-paper-ev` (current version `2.4.0`)
 
 Owner decision, 2026-11-14: enter whenever the trade is strictly profitable in expectation
 after the real fee. There is no allowance stack.
@@ -35,9 +35,13 @@ after the real fee. There is no allowance stack.
 - the source reference must be valid, at most 120 seconds old and scored after receipt;
 - the event must not have started, and the market must not be in-play;
 - displayed size at the ask must cover the full quantity;
-- at most one open position per event, counted across versions. When several lines on an event
-  qualify in one scan, the highest expected profit is taken first;
-- at most 50 open positions; one position per `(venue_ticker, selection, strategy_version)`;
+- at most one open position per event, counted across versions. The event is matched by stored
+  event identity *or* by the Kalshi game ticker (the ticker part shared by its moneyline, spread
+  and total series), so a provider start-time change cannot open a second position on the same
+  game. When several lines on an event qualify in one scan, the highest expected profit is
+  taken first;
+- at most 50 open positions, not counting positions marked unresolved (their market never
+  finalized); one position per `(venue_ticker, selection, strategy_version)`;
 - each trade records `entry_line_source` (`main` or `alternate` Pinnacle line) and
   `entry_observation_id`.
 
@@ -67,6 +71,12 @@ mostly from candidates priced before the withdrawn-line fix (`32e91c7`); on post
 (6 events) the fair value moved +0.09¢ toward the entry, which is noise. The haircut returns
 only if `/api/v1/evaluation/closing-line?entered_after=2026-11-15T00:22:00Z` shows a
 significant adverse move.
+
+`2.4.0` (2026-11-16) is an integrity release from the 2026-11-16 bug hunt; the profit rule is
+unchanged. A Pinnacle market that pairs with more than one Kalshi event in the start window is
+dropped (an MLB doubleheader could price game 1's in-play contract from game 2's odds); the
+per-event cap also matches the Kalshi game ticker; unresolved positions no longer hold the
+50-position cap.
 
 No qualifying opportunity is a valid outcome. The system must not manufacture a trade to fill
 the page.

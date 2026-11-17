@@ -5,11 +5,14 @@ from __future__ import annotations
 import os
 import threading
 import time
+from collections import OrderedDict
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import AwareDatetime
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -35,6 +38,7 @@ from nfr.api.schemas import (
     TradeDTO,
     TradePage,
 )
+from nfr.config import Settings
 from nfr.persistence import db
 from nfr.persistence.models import (
     DemoTradeRow,
@@ -58,7 +62,7 @@ MAX_LIMIT = 200
 
 
 def session_dependency():
-    with db.session_scope() as session:
+    with db.session_scope(read_only=True) as session:
         yield session
 
 
@@ -163,6 +167,7 @@ def _opportunity_dto(
         best_observed_at=metrics.get("best_observed_at"),
         status_reason=_status_reason(opportunity, observation),
         selection_label=_selection_label(event, market, opportunity.selection),
+        selection_line=selection_line(market, opportunity.selection),
     )
 
 
@@ -184,9 +189,32 @@ def _status_reason(opportunity: OpportunityRow, observation: ObservationRow | No
     return STATUS_REASONS.get(opportunity.current_status, opportunity.current_status)
 
 
-def _selection_label(event: EventRow, market: MarketRow, selection: str) -> str:
-    """Display-ready selection: the participant for HOME/AWAY, Over/Under plus strike."""
+def selection_line(market: MarketRow, selection: str) -> Decimal | None:
+    """The line from the selected side's point of view, or ``None`` for non-spreads.
+
+    Spread strikes are stored home-anchored (``nfr.providers``): HOME holds the strike and
+    AWAY holds its negation, so "away -1.5" is stored as strike +1.5 (bug hunt H10).
+    """
+
+    if (market.market_type or "").upper() != "SPREAD" or market.strike in (None, ""):
+        return None
+    strike = Decimal(str(market.strike))
     token = (selection or "").upper()
+    return strike if token == "HOME" else -strike if token == "AWAY" else None
+
+
+def _signed(value: Decimal) -> str:
+    return f"+{value}" if value > 0 else str(value)
+
+
+def _selection_label(event: EventRow, market: MarketRow, selection: str) -> str:
+    """Display-ready selection: the participant (with its own spread line) for HOME/AWAY,
+    Over/Under plus strike."""
+    token = (selection or "").upper()
+    line = selection_line(market, token)
+    if line is not None:
+        team = event.home_participant if token == "HOME" else event.away_participant
+        return f"{team} {_signed(line)}"
     if token == "HOME":
         return event.home_participant
     if token == "AWAY":
@@ -205,10 +233,36 @@ def _selection_label(event: EventRow, market: MarketRow, selection: str) -> str:
 @router.get("/health", response_model=HealthDTO)
 def health(session: SessionDep) -> HealthDTO:
     try:
-        session.execute(select(func.count()).select_from(OpportunityRow))
-        database = "ok"
+        return _health(session)
     except SQLAlchemyError:  # pragma: no cover - only on a broken database
-        database = "unavailable"
+        return HealthDTO(
+            status="degraded",
+            service=SERVICE_NAME,
+            version=API_VERSION,
+            database="unavailable",
+            opportunities=0,
+            observations=0,
+            trades=0,
+            degraded_reasons=["database unavailable"],
+        )
+
+
+# The runner ingests every minute; ten minutes without a new observation means it stopped
+# recording (or every provider read failed), whatever the runner's own status says.
+HEALTH_MAX_INGEST_AGE_SECONDS = 600
+
+
+def health_clock() -> datetime:
+    """Reference instant for health freshness; replaced only by deterministic exports."""
+
+    return datetime.now(UTC)
+
+
+def _health(session) -> HealthDTO:
+    from nfr.runner import read_status
+
+    session.execute(select(func.count()).select_from(OpportunityRow))
+    database = "ok"
     counts = {
         "opportunities": session.scalar(select(func.count()).select_from(OpportunityRow)) or 0,
         "observations": session.scalar(select(func.count()).select_from(ObservationRow)) or 0,
@@ -231,14 +285,31 @@ def health(session: SessionDep) -> HealthDTO:
         ).all()
         if ingested is not None
     }
+    newest = session.scalar(select(func.max(ObservationRow.ingested_at)))
+    ingest_age = (
+        max(0.0, (health_clock() - newest.astimezone(UTC)).total_seconds())
+        if newest is not None
+        else None
+    )
+    runner = read_status(Path(Settings().data_dir))
+    reasons = []
+    if ingest_age is not None and ingest_age > HEALTH_MAX_INGEST_AGE_SECONDS:
+        reasons.append(f"no new observation for {int(ingest_age)} s")
+    if runner.get("stale"):
+        reasons.append(f"runner is stale ({runner.get('status')})")
     return HealthDTO(
-        status="ok" if database == "ok" else "degraded",
+        status="ok" if not reasons else "degraded",
         service=SERVICE_NAME,
         version=API_VERSION,
         database=database,
         schema_version=schema_version,
         data_environment=data_environment,
         last_ingest_at=last_ingest,
+        ingest_age_seconds=round(ingest_age, 1) if ingest_age is not None else None,
+        max_ingest_age_seconds=HEALTH_MAX_INGEST_AGE_SECONDS,
+        runner_status=runner.get("status"),
+        runner_stale=bool(runner.get("stale")),
+        degraded_reasons=reasons,
         **counts,
     )
 
@@ -252,8 +323,8 @@ def list_opportunities(
     market_type: str | None = None,
     is_live: bool | None = None,
     min_expected_value: str | None = None,
-    detected_after: datetime | None = None,
-    detected_before: datetime | None = None,
+    detected_after: AwareDatetime | None = None,
+    detected_before: AwareDatetime | None = None,
     environment: str | None = None,
     limit: Limit = 50,
     offset: Offset = 0,
@@ -385,8 +456,8 @@ def list_all_observations(
     selection: Literal["HOME", "AWAY", "OVER", "UNDER", "YES", "NO"] | None = None,
     sport: str | None = None,
     league: str | None = None,
-    observed_after: datetime | None = None,
-    observed_before: datetime | None = None,
+    observed_after: AwareDatetime | None = None,
+    observed_before: AwareDatetime | None = None,
     environment: str | None = None,
     limit: Limit = 50,
     offset: Offset = 0,
@@ -428,8 +499,8 @@ def list_trades(
     status: Annotated[list[str] | None, Query()] = None,
     sport: str | None = None,
     event_id: str | None = None,
-    opened_after: datetime | None = None,
-    opened_before: datetime | None = None,
+    opened_after: AwareDatetime | None = None,
+    opened_before: AwareDatetime | None = None,
     strategy_id: str | None = None,
     environment: str | None = None,
     limit: Limit = 50,
@@ -455,10 +526,20 @@ def list_trades(
                 update={
                     "event": _trade_event(event) if event else None,
                     "market": _market_dto(market) if market else None,
+                    **_trade_selection(event, market, row.selection),
                 }
             )
         )
     return TradePage(items=items, total=total, limit=limit, offset=offset)
+
+
+def _trade_selection(event, market, selection) -> dict:
+    if event is None or market is None:
+        return {}
+    return {
+        "selection_label": _selection_label(event, market, selection),
+        "selection_line": selection_line(market, selection),
+    }
 
 
 def _trade_event(event: EventRow):
@@ -478,6 +559,7 @@ def get_trade(demo_trade_id: str, session: SessionDep) -> TradeDTO:
         update={
             "event": _trade_event(event) if event else None,
             "market": _market_dto(market) if market else None,
+            **_trade_selection(event, market, row.selection),
         }
     )
 
@@ -502,7 +584,7 @@ def performance_series(
     session: SessionDep,
     strategy_id: str | None = None,
     environment: str | None = None,
-    since: datetime | None = None,
+    since: AwareDatetime | None = None,
     bucket: str = "day",
 ) -> list[PerformancePointDTO]:
     if bucket not in {"day", "hour"}:
@@ -524,8 +606,42 @@ def performance_series(
 # short TTL cache bounds the work to about one computation per minute regardless of viewers.
 # ``generated_at`` in the payload tells clients how old the figure is.
 CLOSING_LINE_TTL_SECONDS = 60.0
-_closing_line_cache: dict[tuple, tuple[float, ClosingLineReportDTO]] = {}
+_closing_line_cache: OrderedDict[tuple, tuple[float, object]] = OrderedDict()
+# Guards the cache and the in-flight table only; never held during a compute (bug hunt M14).
 _closing_line_lock = threading.Lock()
+_closing_line_inflight: dict[tuple, threading.Lock] = {}
+# Distinct query parameters are public input: bound the number of cached reports.
+CLOSING_LINE_CACHE_MAX = 32
+
+
+def _cached_report(key: tuple, compute):
+    """Serve a fresh cached report, else compute it once per key (single flight)."""
+
+    with _closing_line_lock:
+        hit = _closing_line_cache.get(key)
+        if hit is not None and time.monotonic() < hit[0]:
+            _closing_line_cache.move_to_end(key)
+            return hit[1]
+        key_lock = _closing_line_inflight.setdefault(key, threading.Lock())
+    with key_lock:
+        with _closing_line_lock:
+            hit = _closing_line_cache.get(key)
+            if hit is not None and time.monotonic() < hit[0]:
+                return hit[1]
+        try:
+            report = compute()
+        finally:
+            with _closing_line_lock:
+                _closing_line_inflight.pop(key, None)
+        with _closing_line_lock:
+            now = time.monotonic()
+            _closing_line_cache[key] = (now + CLOSING_LINE_TTL_SECONDS, report)
+            _closing_line_cache.move_to_end(key)
+            for stale in [k for k, (expiry, _) in _closing_line_cache.items() if expiry <= now]:
+                del _closing_line_cache[stale]
+            while len(_closing_line_cache) > CLOSING_LINE_CACHE_MAX:
+                _closing_line_cache.popitem(last=False)
+        return report
 
 
 @router.get("/paper/maker/orders", response_model=PaperOrderReportDTO)
@@ -591,7 +707,7 @@ def trade_closing_line_report(
     environment: str | None = None,
     close_window_minutes: Annotated[int, Query(ge=1, le=180)] = 30,
 ) -> TradeClosingLineReportDTO:
-    """Closing-line value of the paper trades themselves (``clv-trades-v1``).
+    """Closing-line value of the paper trades themselves (``clv-trades-v2``).
 
     Each simulated fill is scored against the last valid reference before its event starts,
     split by strategy version, entry audit and line source. Evidence, not realised P&L.
@@ -599,19 +715,16 @@ def trade_closing_line_report(
 
     resolved = _environment(environment or default_environment())
     key = ("trades", resolved, close_window_minutes)
-    with _closing_line_lock:
-        cached = _closing_line_cache.get(key)
-        if cached is not None and time.monotonic() < cached[0]:
-            return cached[1]
-        report = TradeClosingLineReportDTO.model_validate(
+    return _cached_report(
+        key,
+        lambda: TradeClosingLineReportDTO.model_validate(
             closing_line.trade_report(
                 environment=resolved,
                 close_window=timedelta(minutes=close_window_minutes),
                 session=session,
             )
-        )
-        _closing_line_cache[key] = (time.monotonic() + CLOSING_LINE_TTL_SECONDS, report)
-        return report
+        ),
+    )
 
 
 @router.get("/evaluation/closing-line", response_model=ClosingLineReportDTO)
@@ -621,9 +734,9 @@ def closing_line_report(
     lookback_days: Annotated[int, Query(ge=1, le=90)] = 30,
     close_window_minutes: Annotated[int, Query(ge=1, le=180)] = 30,
     limit: Limit = 100,
-    entered_after: datetime | None = None,
+    entered_after: AwareDatetime | None = None,
 ) -> ClosingLineReportDTO:
-    """Closing-line value of fee-clearing candidates (``clv-v1``), from stored observations.
+    """Closing-line value of fee-clearing candidates (``clv-v2``), from stored observations.
 
     ``entered_after`` (ISO-8601 with offset) restricts entries to observations at or after
     that instant, e.g. to exclude data recorded before a pricing fix.
@@ -633,14 +746,12 @@ def closing_line_report(
     """
 
     resolved = _environment(environment or default_environment())
-    if entered_after is not None and entered_after.tzinfo is None:
-        raise HTTPException(status_code=422, detail="entered_after needs a UTC offset")
+    if entered_after is not None:
+        entered_after = entered_after.astimezone(UTC)  # one cache key per instant
     key = (resolved, lookback_days, close_window_minutes, limit, entered_after)
-    with _closing_line_lock:
-        cached = _closing_line_cache.get(key)
-        if cached is not None and time.monotonic() < cached[0]:
-            return cached[1]
-        report = ClosingLineReportDTO.model_validate(
+    return _cached_report(
+        key,
+        lambda: ClosingLineReportDTO.model_validate(
             closing_line.report(
                 environment=resolved,
                 lookback=timedelta(days=lookback_days),
@@ -649,9 +760,8 @@ def closing_line_report(
                 entered_after=entered_after,
                 session=session,
             )
-        )
-        _closing_line_cache[key] = (time.monotonic() + CLOSING_LINE_TTL_SECONDS, report)
-        return report
+        ),
+    )
 
 
 @router.get("/monitoring", response_model=MonitoringDTO)

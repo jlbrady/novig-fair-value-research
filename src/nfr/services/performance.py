@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
@@ -189,16 +190,22 @@ def summary(*, strategy_id: str | None = None, environment: str = "live", sessio
 
     if session is not None:
         return run(session)
-    with db.session_scope() as scoped:
+    with db.session_scope(read_only=True) as scoped:
         return run(scoped)
 
 
+# Day buckets are US Eastern calendar days, the day the dashboard labels them with (bug hunt
+# M9: UTC-midnight buckets were labelled one day early in Eastern time, and an evening game
+# settled after 00:00 UTC fell into the next day).
+DAY_BUCKET_ZONE = ZoneInfo("America/New_York")
+
+
 def _bucket_start(moment: datetime, bucket: str) -> datetime:
-    moment = moment.astimezone(UTC)
     if bucket == "hour":
-        return moment.replace(minute=0, second=0, microsecond=0)
+        return moment.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
     if bucket == "day":
-        return moment.replace(hour=0, minute=0, second=0, microsecond=0)
+        local = moment.astimezone(DAY_BUCKET_ZONE)
+        return local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
     raise ValueError(f"unsupported bucket {bucket!r}")
 
 
@@ -207,7 +214,9 @@ def _bucket_end(start: datetime, bucket: str) -> datetime:
     if bucket == "hour":
         return start.replace(minute=0) + timedelta(hours=1)
     if bucket == "day":
-        return start + timedelta(days=1)
+        # The next Eastern midnight: 23 or 25 hours away on daylight-saving changes.
+        next_day = (start.astimezone(DAY_BUCKET_ZONE) + timedelta(days=1)).date()
+        return datetime.combine(next_day, datetime.min.time(), DAY_BUCKET_ZONE).astimezone(UTC)
     raise ValueError(f"unsupported bucket {bucket!r}")
 
 
@@ -258,5 +267,5 @@ def series(
 
     if session is not None:
         return run(session)
-    with db.session_scope() as scoped:
+    with db.session_scope(read_only=True) as scoped:
         return run(scoped)

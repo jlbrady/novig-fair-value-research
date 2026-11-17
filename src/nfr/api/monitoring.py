@@ -61,6 +61,12 @@ class ProspectiveDecision(BaseModel):
 
 
 class ProspectiveSummary(BaseModel):
+    """The offline prospective ledger (``prospective_feed.py``/``cli.py``), *not* the runner's
+    paper trades: the runner never writes it. ``in_use`` is false while it holds no decision,
+    so a reader must not show its zeros as P&L (bug hunt M11)."""
+
+    in_use: bool = False
+    source: str = "prospective ledger (offline tool); the runner's paper P&L is /performance"
     decisions: int
     rejected: int
     open: int
@@ -170,6 +176,7 @@ def monitoring_state() -> MonitoringDTO:
     return MonitoringDTO(
         runner=RunnerHealth(**read_status(data_dir)),
         prospective=ProspectiveSummary(
+            in_use=performance["decisions"] > 0,
             decisions=performance["decisions"],
             rejected=performance["rejected"],
             open=performance["open"],

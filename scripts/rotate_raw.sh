@@ -25,6 +25,10 @@ for file in "$DIR"/*.jsonl; do
   mv "$file" "$segment"
   # An append that opened the file just before the rename finishes within milliseconds.
   sleep 5
-  nice -n 19 gzip -6 "$segment"
+  # Compress to a temporary name and rename, so a reader never sees a partial .jsonl.gz
+  # next to the full .jsonl (bug hunt M5); readers skip a .jsonl whose .gz exists.
+  nice -n 19 gzip -6 -c "$segment" > "$segment.gz.tmp"
+  mv "$segment.gz.tmp" "$segment.gz"
+  rm "$segment"
   echo "$(date -u +%FT%TZ) rotated $(basename "$file"): $size bytes -> $(stat -c %s "$segment.gz")"
 done

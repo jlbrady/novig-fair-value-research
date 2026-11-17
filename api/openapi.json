@@ -139,6 +139,17 @@
             ],
             "title": "Mean Net Clv By Event"
           },
+          "mean_net_clv_by_event_proportional": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Net Clv By Event Proportional"
+          },
           "median_net_clv": {
             "anyOf": [
               {
@@ -258,6 +269,17 @@
             "title": "Entry Fair Probability",
             "type": "number"
           },
+          "entry_fair_probability_proportional": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Fair Probability Proportional"
+          },
           "entry_fee_per_contract": {
             "title": "Entry Fee Per Contract",
             "type": "number"
@@ -341,6 +363,17 @@
               }
             ],
             "title": "Net Clv"
+          },
+          "net_clv_proportional": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Clv Proportional"
           },
           "opportunity_id": {
             "title": "Opportunity Id",
@@ -426,7 +459,7 @@
       },
       "ClosingLineReportDTO": {
         "additionalProperties": false,
-        "description": "Closing-line value of fee-clearing candidates (methodology ``clv-v1``).\n\nEvidence about whether apparent edges are real, computed from stored observations\nonly. It is not a trade record and not realised profit.",
+        "description": "Closing-line value of fee-clearing candidates (methodology ``clv-v2``: robust fair).\n\nEvidence about whether apparent edges are real, computed from stored observations\nonly. It is not a trade record and not realised profit.",
         "properties": {
           "by_family": {
             "additionalProperties": {
@@ -463,6 +496,11 @@
           },
           "environment": {
             "title": "Environment",
+            "type": "string"
+          },
+          "fair_basis": {
+            "default": "robust",
+            "title": "Fair Basis",
             "type": "string"
           },
           "generated_at": {
@@ -665,6 +703,25 @@
             "title": "Database",
             "type": "string"
           },
+          "degraded_reasons": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Degraded Reasons",
+            "type": "array"
+          },
+          "ingest_age_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ingest Age Seconds"
+          },
           "last_ingest_at": {
             "additionalProperties": {
               "type": "string"
@@ -673,6 +730,11 @@
             "title": "Last Ingest At",
             "type": "object"
           },
+          "max_ingest_age_seconds": {
+            "default": 600,
+            "title": "Max Ingest Age Seconds",
+            "type": "integer"
+          },
           "observations": {
             "title": "Observations",
             "type": "integer"
@@ -680,6 +742,22 @@
           "opportunities": {
             "title": "Opportunities",
             "type": "integer"
+          },
+          "runner_stale": {
+            "default": false,
+            "title": "Runner Stale",
+            "type": "boolean"
+          },
+          "runner_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runner Status"
           },
           "schema_version": {
             "default": "unknown",
@@ -1695,6 +1773,17 @@
             ],
             "title": "Selection Label"
           },
+          "selection_line": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selection Line"
+          },
           "status": {
             "enum": [
               "active",
@@ -2459,10 +2548,16 @@
         "type": "object"
       },
       "ProspectiveSummary": {
+        "description": "The offline prospective ledger (``prospective_feed.py``/``cli.py``), *not* the runner's\npaper trades: the runner never writes it. ``in_use`` is false while it holds no decision,\nso a reader must not show its zeros as P&L (bug hunt M11).",
         "properties": {
           "decisions": {
             "title": "Decisions",
             "type": "integer"
+          },
+          "in_use": {
+            "default": false,
+            "title": "In Use",
+            "type": "boolean"
           },
           "max_drawdown": {
             "title": "Max Drawdown",
@@ -2497,6 +2592,11 @@
           "settled": {
             "title": "Settled",
             "type": "integer"
+          },
+          "source": {
+            "default": "prospective ledger (offline tool); the runner's paper P&L is /performance",
+            "title": "Source",
+            "type": "string"
           },
           "uncertain_fills": {
             "title": "Uncertain Fills",
@@ -2890,6 +2990,17 @@
             ],
             "title": "Entry Fair Probability"
           },
+          "entry_fair_probability_proportional": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Fair Probability Proportional"
+          },
           "entry_fee_per_contract": {
             "title": "Entry Fee Per Contract",
             "type": "number"
@@ -2961,6 +3072,17 @@
               }
             ],
             "title": "Net Clv"
+          },
+          "net_clv_proportional": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Clv Proportional"
           },
           "realized_net_pnl": {
             "anyOf": [
@@ -3048,7 +3170,7 @@
       },
       "TradeClosingLineReportDTO": {
         "additionalProperties": false,
-        "description": "Closing-line value of the paper trades themselves (``clv-trades-v1``).\n\nScores each simulated fill against the last valid reference before the start. Evidence\nabout the entries; not realised profit.",
+        "description": "Closing-line value of the paper trades themselves (``clv-trades-v2``: robust fair).\n\nScores each simulated fill against the last valid reference before the start. Evidence\nabout the entries; not realised profit.",
         "properties": {
           "by_entry_audit": {
             "additionalProperties": {
@@ -3095,6 +3217,11 @@
           },
           "environment": {
             "title": "Environment",
+            "type": "string"
+          },
+          "fair_basis": {
+            "default": "robust",
+            "title": "Fair Basis",
             "type": "string"
           },
           "generated_at": {
@@ -3414,6 +3541,28 @@
             "title": "Selection",
             "type": "string"
           },
+          "selection_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selection Label"
+          },
+          "selection_line": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selection Line"
+          },
           "settlement_note": {
             "anyOf": [
               {
@@ -3624,7 +3773,7 @@
   "paths": {
     "/api/v1/evaluation/closing-line": {
       "get": {
-        "description": "Closing-line value of fee-clearing candidates (``clv-v1``), from stored observations.\n\n``entered_after`` (ISO-8601 with offset) restricts entries to observations at or after\nthat instant, e.g. to exclude data recorded before a pricing fix.\n\nAnswers whether apparent edges that beat the fee were confirmed by the reference price\nat the close. It reads no provider and is evidence about the method, not realised P&L.",
+        "description": "Closing-line value of fee-clearing candidates (``clv-v2``), from stored observations.\n\n``entered_after`` (ISO-8601 with offset) restricts entries to observations at or after\nthat instant, e.g. to exclude data recorded before a pricing fix.\n\nAnswers whether apparent edges that beat the fee were confirmed by the reference price\nat the close. It reads no provider and is evidence about the method, not realised P&L.",
         "operationId": "closing_line_report_api_v1_evaluation_closing_line_get",
         "parameters": [
           {
@@ -3724,7 +3873,7 @@
     },
     "/api/v1/evaluation/closing-line/trades": {
       "get": {
-        "description": "Closing-line value of the paper trades themselves (``clv-trades-v1``).\n\nEach simulated fill is scored against the last valid reference before its event starts,\nsplit by strategy version, entry audit and line source. Evidence, not realised P&L.",
+        "description": "Closing-line value of the paper trades themselves (``clv-trades-v2``).\n\nEach simulated fill is scored against the last valid reference before its event starts,\nsplit by strategy version, entry audit and line source. Evidence, not realised P&L.",
         "operationId": "trade_closing_line_report_api_v1_evaluation_closing_line_trades_get",
         "parameters": [
           {

@@ -404,3 +404,21 @@ def test_init_db_enables_wal_and_observation_read_indexes(tmp_path):
         "ix_observations_source_ingested",
     } <= names
     db.init_db(url)  # idempotent on an existing store
+
+
+def test_a_rolled_back_session_leaves_no_upserted_rows(tmp_path, monkeypatch):
+    # Bug hunt H7: pysqlite emitted no BEGIN before a SAVEPOINT, so get-or-create inserts
+    # committed on their own and survived the session's rollback.
+    from nfr.persistence.models import EventRow, MarketRow
+
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'rollback.db'}")
+    db.init_db()
+
+    with pytest.raises(RuntimeError), db.session_scope() as scoped:
+        event_row = EventRepository(scoped).upsert(make_event())
+        MarketRepository(scoped).upsert(make_market(event_row.event_id))
+        raise RuntimeError("simulated failure mid-scan")
+
+    with db.session_scope(read_only=True) as scoped:
+        assert scoped.scalar(select(func.count()).select_from(EventRow)) == 0
+        assert scoped.scalar(select(func.count()).select_from(MarketRow)) == 0

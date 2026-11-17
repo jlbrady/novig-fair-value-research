@@ -61,7 +61,11 @@ def test_monitoring_reports_an_unrun_system_honestly(client):
 
 def test_monitoring_reports_an_empty_prospective_ledger_as_zero(client):
     body = client.get("/api/v1/monitoring").json()
-    assert body["prospective"] == {
+    prospective = body["prospective"]
+    # Bug hunt M11: an unused ledger says so, so its zeros are never shown as P&L.
+    assert prospective.pop("in_use") is False
+    assert "runner's paper P&L" in prospective.pop("source")
+    assert prospective == {
         "decisions": 0,
         "rejected": 0,
         "open": 0,

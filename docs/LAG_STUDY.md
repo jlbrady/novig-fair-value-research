@@ -97,3 +97,9 @@ would not remove it.
 Kalshi +0.21¢. The [2, 4¢) bucket (−1.90¢ ± 0.75¢, 11 events) is worse than [0, 2¢)
 (−0.46¢ ± 0.51¢), descriptive only. Paper trades carry no entry observation id for
 the reference-age join, so their age buckets are empty.
+
+**Basis note (2026-11-16).** The bug hunt (H1) found that `clv-v1` scores on the proportional
+de-vig while entries are decided on the robust one, which biases CLV toward "edge". The results
+above are left as recorded. The harness keeps the primary population on `clv-v1`
+(`basis="proportional"`) so this study stays reproducible; the secondary trade population now
+comes from `clv-trades-v2` (robust close). A robust-basis re-run is a new study version.

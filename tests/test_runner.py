@@ -332,6 +332,32 @@ def test_worker_cycle_reconciles_reported_attempts_into_the_persistent_budget(tm
     assert status["budget"]["spent"] == {"owls": 2, "kalshi_rest": 1, "websocket": 0}
 
 
+def test_a_worker_reporting_a_failed_step_is_a_failed_cycle_with_its_usage_refunded(tmp_path):
+    # Bug hunt H2: a cycle whose store or settlement step failed used to count as a success.
+    clock = FakeClock()
+    runner = make_runner(
+        tmp_path,
+        clock,
+        None,
+        limits={"owls": 5, "kalshi_rest": 5, "websocket": 1},
+        max_cycles=1,
+    )
+    report = {
+        "requests_used": {"owls": 2, "kalshi_rest": 1},
+        "cycle_ok": False,
+        "step_errors": [{"step": "persist", "error": "OperationalError: database is locked"}],
+    }
+    runner.cycle = runner.worker_cycle(
+        [sys.executable, "-c", f"import json; print(json.dumps({report!r}))"]
+    )
+
+    status = runner.run()
+
+    assert status["cycles_failed"] == 1 and status["cycles_completed"] == 0
+    assert "failed steps: persist" in status["recent_cycles"][-1]["error"]
+    assert status["budget"]["spent"] == {"owls": 2, "kalshi_rest": 1, "websocket": 0}
+
+
 def test_worker_failure_keeps_the_reservation_instead_of_undercounting(tmp_path):
     clock = FakeClock()
     runner = make_runner(
@@ -387,8 +413,23 @@ def test_second_runner_is_refused_while_another_process_is_active(tmp_path):
     state_path.write_text(json.dumps(state))
 
     other = make_runner(tmp_path, clock, lambda key, residual: {})
-    with pytest.raises(RuntimeError, match="another runner is active"):
+    with pytest.raises(RuntimeError, match="another runner"):
         other.start()
+
+
+def test_second_runner_is_refused_while_the_first_waits_between_cycles(tmp_path):
+    # Bug hunt H8: the status check passed whenever the live runner was "waiting_interval"
+    # (most of every minute); the kernel lock refuses the second runner regardless.
+    clock = FakeClock()
+    first = make_runner(tmp_path, clock, lambda key, residual: {})
+    first.start()
+    first.state["status"] = "waiting_interval"
+    first._write_state()
+
+    with pytest.raises(RuntimeError, match="runner lock"):
+        make_runner(tmp_path, clock, lambda key, residual: {}).start()
+    first.release_lock()
+    assert make_runner(tmp_path, clock, lambda key, residual: {}).start()["status"] == "running"
 
 
 def test_recreated_container_instance_recovers_a_stale_pid_one(tmp_path):
@@ -401,6 +442,7 @@ def test_recreated_container_instance_recovers_a_stale_pid_one(tmp_path):
     state["pid"] = 1
     state["instance_id"] = "old-container-instance"
     state_path.write_text(json.dumps(state))
+    runner.release_lock()  # the old container's process is gone, and its lock with it
 
     replacement = make_runner(tmp_path, clock, lambda key, residual: {})
     started = replacement.start()
@@ -444,3 +486,40 @@ def test_last_success_is_recorded_and_a_quiet_live_run_reads_as_stale(tmp_path):
 
     runner.state["last_heartbeat_at"] = None
     assert runner.stale() is True  # a live run with no heartbeat is not trustworthy
+
+
+def test_a_runner_that_dies_while_waiting_reads_as_stale(tmp_path):
+    # Bug hunt H11: only "running" could go stale, so a container killed between cycles
+    # (waiting_interval) or during a budget wait looked healthy forever.
+    from nfr.runner import read_status
+
+    clock = FakeClock()
+    runner = make_runner(tmp_path, clock, lambda key, residual: {}, stale_after_seconds=60)
+    runner.start()
+    runner.state["status"] = "waiting_interval"
+    runner._write_state()
+    root = tmp_path / "runner" / "dryrun"
+    updated = json.loads((root / "heartbeat.json").read_text())["updated_at"]
+    moment = datetime.fromisoformat(updated).timestamp()
+
+    assert runner.stale() is False
+    # read_status reads data/runner/live; point it at the dry-run files for the check
+    live = tmp_path / "live-root" / "runner" / "live"
+    live.mkdir(parents=True)
+    for name in ("heartbeat.json", "state.json"):
+        (live / name).write_text((root / name).read_text())
+    assert read_status(tmp_path / "live-root", now=moment + 30)["stale"] is False
+    assert read_status(tmp_path / "live-root", now=moment + 3600)["stale"] is True
+    runner.release_lock()
+
+
+def test_waits_keep_the_heartbeat_fresh(tmp_path):
+    clock = FakeClock()
+    runner = make_runner(tmp_path, clock, lambda key, residual: {}, stale_after_seconds=60)
+    runner.heartbeat_interval_seconds = 5
+    writes = []
+    runner._write_heartbeat = lambda: writes.append(clock.now)
+    runner.sleeper = lambda seconds: setattr(clock, "now", clock.now + seconds)
+
+    assert runner._sleep(20)
+    assert len(writes) == 3  # at 5, 10 and 15 s; the caller writes state after the wait

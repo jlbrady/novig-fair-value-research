@@ -319,6 +319,12 @@ def proposals(quotes, markets):
     missed opportunity is preferable to a false semantic match. When the venue abbreviates
     ``yes_sub_title`` (for example NBA city names), the subject of its generated "If X wins..."
     rule must uniquely prefix one of the provider's full participant names.
+
+    A provider market that pairs with more than one venue event is dropped entirely. The
+    start window is symmetric because venue occurrence times are sometimes placeholders that
+    precede the real start (observed: NCAAF 23:00Z for later kickoffs, NFL 21:00Z for a 21:25Z
+    game), so the window alone cannot separate the two games of a same-day repeat pairing (an
+    MLB doubleheader): game 2's pregame odds would otherwise price game 1's in-play contract.
     """
     groups = defaultdict(list)
     for m in markets:
@@ -330,6 +336,7 @@ def proposals(quotes, markets):
         if market.key in seen:
             continue
         seen.add(market.key)
+        matched = []
         aliases = ALIASES.get(event.league, {})
         home = aliases.get(event.home_team, event.home_team)
         away = aliases.get(event.away_team, event.away_team)
@@ -418,7 +425,7 @@ def proposals(quotes, markets):
                 if len(matches) != 1:
                     continue
                 chosen = matches[0]
-            result.append(
+            matched.append(
                 {
                     "market": market,
                     "kalshi_market": chosen,
@@ -427,6 +434,8 @@ def proposals(quotes, markets):
                     "series_ticker": ticker.split("-")[0],
                 }
             )
+        if len(matched) == 1:
+            result.append(matched[0])
     return result
 
 

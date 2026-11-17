@@ -176,12 +176,17 @@ def load(now: datetime) -> tuple[list[dict], list[dict], dict[str, float | None]
     from nfr.persistence import db
     from nfr.services import closing_line
 
-    candidates = closing_line.report(now=now, lookback=timedelta(days=60), limit=1_000_000)
+    # lag-study-v1 was pre-registered on clv-v1 (proportional fair). Keep that basis so the
+    # study stays reproducible; clv-v2 (robust) results are a separate, later version.
+    candidates = closing_line.report(
+        now=now, lookback=timedelta(days=60), limit=1_000_000, basis="proportional"
+    )
     trades = closing_line.trade_report(now=now)
     ids = {i["entry_observation_id"] for i in candidates["items"] if i.get("entry_observation_id")}
     ids |= {i["entry_observation_id"] for i in trades["items"] if i.get("entry_observation_id")}
     ages: dict[str, float | None] = {}
-    with db.engine_for(None).connect() as connection:
+    read_only = db.engine_for(None).execution_options(**{db.READ_ONLY_OPTION: True})
+    with read_only.connect() as connection:
         wanted = sorted(ids)
         for start in range(0, len(wanted), 500):
             chunk = wanted[start : start + 500]

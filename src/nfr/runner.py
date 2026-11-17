@@ -22,6 +22,7 @@ ceiling; a higher number is refused. There is no live order path here — paper 
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import socket
@@ -45,6 +46,9 @@ DEFAULT_OWLS_PER_CYCLE = 6
 DEFAULT_KALSHI_REST_PER_CYCLE = 40
 DEFAULT_STALE_AFTER_SECONDS = 600.0
 DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 30.0
+# Statuses in which no process is expected to be alive; every other status claims a live
+# runner and goes stale when its heartbeat stops (bug hunt H11).
+TERMINAL_STATUSES = frozenset({"stopped", "completed", "budget_exhausted", "never_started"})
 BACKOFF_BASE_SECONDS = 5
 BACKOFF_MAX_SECONDS = 900
 MAX_RECORDED_CYCLES = 20
@@ -172,9 +176,7 @@ class PersistentBudget:
         }
         if self.migrated_from is not None:
             payload["migrated_from_limits"] = self.migrated_from
-        temporary = self.path.with_suffix(self.path.suffix + ".tmp")
-        temporary.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
-        os.replace(temporary, self.path)
+        _write_atomic(self.path, json.dumps(payload, indent=2, sort_keys=True) + "\n")
 
     def roll(self) -> bool:
         """Start a new window when the period has elapsed; returns True if it rolled."""
@@ -353,9 +355,7 @@ class Runner:
         self.state["updated_at"] = _iso(self.clock())
         self.state["last_heartbeat_at"] = self.state["updated_at"]
         self.state["stop_requested"] = self.stop_requested()
-        temporary = self.state_path.with_suffix(".json.tmp")
-        temporary.write_text(json.dumps(self.state, indent=2, sort_keys=True) + "\n")
-        os.replace(temporary, self.state_path)
+        _write_atomic(self.state_path, json.dumps(self.state, indent=2, sort_keys=True) + "\n")
         self._write_heartbeat()
 
     def _write_heartbeat(self) -> None:
@@ -378,7 +378,7 @@ class Runner:
             "remaining_allowance": waiting.get("remaining_allowance"),
             "next_eligible_scan_at": waiting.get("next_eligible_scan_at"),
         }
-        self.heartbeat_path.write_text(json.dumps(heartbeat, indent=2, sort_keys=True) + "\n")
+        _write_atomic(self.heartbeat_path, json.dumps(heartbeat, indent=2, sort_keys=True) + "\n")
 
     # -- controls --------------------------------------------------------------
 
@@ -400,6 +400,10 @@ class Runner:
         budget ledger or double-spend a window.
         """
 
+        # The authoritative guard (bug hunt H8): an exclusive lock held for the run's
+        # lifetime. The status/pid check below misses a runner that is between cycles or in
+        # another container sharing the data volume; the kernel lock does not.
+        self._acquire_lock()
         active = self.state.get("pid")
         if (
             self.state.get("status") == "running"
@@ -419,6 +423,25 @@ class Runner:
         self.state.setdefault("stop_requested", False)
         self._write_state()
         return self.status()
+
+    def _acquire_lock(self) -> None:
+        if getattr(self, "_lock_handle", None) is not None:
+            return
+        self.root.mkdir(parents=True, exist_ok=True)
+        handle = (self.root / "runner.lock").open("a+")
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            handle.close()
+            raise RuntimeError("another runner holds the runner lock") from None
+        self._lock_handle = handle
+
+    def release_lock(self) -> None:
+        handle = getattr(self, "_lock_handle", None)
+        if handle is not None:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            handle.close()
+            self._lock_handle = None
 
     def status(self) -> dict[str, Any]:
         state = dict(self.state)
@@ -478,7 +501,7 @@ class Runner:
         reader must not treat the last numbers as current.
         """
 
-        if self.state.get("status") != "running":
+        if self.state.get("status") in TERMINAL_STATUSES:
             return False
         age = self._heartbeat_age()
         return age is None or age > self.stale_after_seconds
@@ -502,12 +525,19 @@ class Runner:
         """Sleep in slices so a stop request is noticed promptly. False if stopped."""
 
         remaining = float(seconds)
+        since_heartbeat = 0.0
         while remaining > 0:
             if self.stop_requested():
                 return False
             slice_seconds = min(1.0, remaining)
             self.sleeper(slice_seconds)
             remaining -= slice_seconds
+            since_heartbeat += slice_seconds
+            # Waits are most of the runner's life (between cycles, or hours for a budget
+            # window); without a heartbeat here a dead runner looked alive (bug hunt H11).
+            if since_heartbeat >= self.heartbeat_interval_seconds and remaining > 0:
+                self._write_heartbeat()
+                since_heartbeat = 0.0
         return True
 
     def _set_wait(self, reason: str, next_at: float, *, detail: str | None = None) -> None:
@@ -565,16 +595,7 @@ class Runner:
     def _worker_attempts(stdout: str) -> dict[str, int] | None:
         """Parse the worker's JSON usage report, if it emitted one."""
 
-        payload: Any = None
-        try:
-            payload = json.loads(stdout)
-        except ValueError:
-            for line in reversed(stdout.splitlines()):
-                try:
-                    payload = json.loads(line)
-                    break
-                except ValueError:
-                    continue
+        payload = Runner._worker_payload(stdout)
         if not isinstance(payload, dict):
             return None
 
@@ -586,6 +607,20 @@ class Runner:
                     if provider in AUTHORIZED_LIMITS:
                         attempts[provider] = int(value)
         return attempts or None
+
+    @staticmethod
+    def _worker_payload(stdout: str) -> Any:
+        payload: Any = None
+        try:
+            payload = json.loads(stdout)
+        except ValueError:
+            for line in reversed(stdout.splitlines()):
+                try:
+                    payload = json.loads(line)
+                    break
+                except ValueError:
+                    continue
+        return payload
 
     def worker_cycle(
         self,
@@ -633,6 +668,15 @@ class Runner:
                             f"worker used {used} {provider} attempts but only reserved {reserved}"
                         )
                     self.budget.refund(provider, reserved - used)
+
+            # A worker that exits 0 but reports a failed step (store, paper entries,
+            # settlement) did not complete its cycle; counting it as a success would hide a
+            # stalled store behind a healthy runner (bug hunt H2). Its usage is refunded above.
+            payload = self._worker_payload(stdout)
+            if isinstance(payload, dict) and payload.get("cycle_ok") is False:
+                steps = payload.get("step_errors") or []
+                names = sorted({str(e.get("step")) for e in steps if isinstance(e, dict)})
+                raise RuntimeError(f"worker reported failed steps: {', '.join(names) or '?'}")
 
             return {
                 "command": command,
@@ -682,6 +726,12 @@ class Runner:
     def run(self) -> dict[str, Any]:
         """Run cycles until the plan, the budget, or the stop flag ends the run."""
 
+        try:
+            return self._run()
+        finally:
+            self.release_lock()
+
+    def _run(self) -> dict[str, Any]:
         self.root.mkdir(parents=True, exist_ok=True)
         if self.cycle is None:
             raise ValueError("a cycle callable is required")
@@ -816,6 +866,14 @@ class Runner:
         self._write_state()
 
 
+def _write_atomic(path: Path, text: str) -> None:
+    """Unique temp file + ``os.replace``: no torn reads, no shared ``.tmp`` between writers."""
+
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.{time.monotonic_ns()}.tmp")
+    temporary.write_text(text)
+    os.replace(temporary, path)
+
+
 def read_status(data_dir: Path | str = Path("data"), *, now: float | None = None) -> dict[str, Any]:
     """Read-only runner health, safe to call from the API when the runner never started.
 
@@ -866,7 +924,7 @@ def read_status(data_dir: Path | str = Path("data"), *, now: float | None = None
             age = round((now if now is not None else time.time()) - moment, 3)
     return {
         "status": status,
-        "stale": status == "running" and (age is None or age > threshold),
+        "stale": status not in TERMINAL_STATUSES and (age is None or age > threshold),
         "stale_after_seconds": threshold,
         "updated_at": updated,
         "heartbeat_age_seconds": age,
@@ -877,7 +935,9 @@ def read_status(data_dir: Path | str = Path("data"), *, now: float | None = None
             heartbeat.get("cycles_completed", state.get("cycles_completed", 0))
         ),
         "cycles_failed": int(heartbeat.get("cycles_failed", state.get("cycles_failed", 0))),
-        "consecutive_failures": int(heartbeat.get("consecutive_failures", 0)),
+        "consecutive_failures": int(
+            heartbeat.get("consecutive_failures", state.get("consecutive_failures", 0))
+        ),
         "stop_requested": bool(state.get("stop_requested", False)),
         "interval_seconds": int(
             heartbeat.get("interval_seconds")
