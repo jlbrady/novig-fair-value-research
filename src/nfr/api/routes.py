@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import AwareDatetime
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -297,8 +298,8 @@ def list_opportunities(
     market_type: str | None = None,
     is_live: bool | None = None,
     min_expected_value: str | None = None,
-    detected_after: datetime | None = None,
-    detected_before: datetime | None = None,
+    detected_after: AwareDatetime | None = None,
+    detected_before: AwareDatetime | None = None,
     environment: str | None = None,
     limit: Limit = 50,
     offset: Offset = 0,
@@ -430,8 +431,8 @@ def list_all_observations(
     selection: Literal["HOME", "AWAY", "OVER", "UNDER", "YES", "NO"] | None = None,
     sport: str | None = None,
     league: str | None = None,
-    observed_after: datetime | None = None,
-    observed_before: datetime | None = None,
+    observed_after: AwareDatetime | None = None,
+    observed_before: AwareDatetime | None = None,
     environment: str | None = None,
     limit: Limit = 50,
     offset: Offset = 0,
@@ -473,8 +474,8 @@ def list_trades(
     status: Annotated[list[str] | None, Query()] = None,
     sport: str | None = None,
     event_id: str | None = None,
-    opened_after: datetime | None = None,
-    opened_before: datetime | None = None,
+    opened_after: AwareDatetime | None = None,
+    opened_before: AwareDatetime | None = None,
     strategy_id: str | None = None,
     environment: str | None = None,
     limit: Limit = 50,
@@ -547,7 +548,7 @@ def performance_series(
     session: SessionDep,
     strategy_id: str | None = None,
     environment: str | None = None,
-    since: datetime | None = None,
+    since: AwareDatetime | None = None,
     bucket: str = "day",
 ) -> list[PerformancePointDTO]:
     if bucket not in {"day", "hour"}:
@@ -666,7 +667,7 @@ def closing_line_report(
     lookback_days: Annotated[int, Query(ge=1, le=90)] = 30,
     close_window_minutes: Annotated[int, Query(ge=1, le=180)] = 30,
     limit: Limit = 100,
-    entered_after: datetime | None = None,
+    entered_after: AwareDatetime | None = None,
 ) -> ClosingLineReportDTO:
     """Closing-line value of fee-clearing candidates (``clv-v1``), from stored observations.
 

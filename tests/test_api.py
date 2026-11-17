@@ -293,3 +293,18 @@ def test_default_environment_is_configurable_for_demo_servers(client, monkeypatc
     without_param = client.get("/api/v1/opportunities").json()
     with_param = client.get("/api/v1/opportunities", params={"environment": "all"}).json()
     assert without_param["total"] == with_param["total"] > 0
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "/api/v1/opportunities?detected_before=2026-11-15T00:00:00",
+        "/api/v1/observations?observed_after=2026-11-15T00:00:00",
+        "/api/v1/trades?opened_after=2026-11-15T00:00:00",
+        "/api/v1/performance/series?since=2026-11-15T00:00:00",
+    ],
+)
+def test_a_naive_datetime_filter_is_a_422_not_a_500(client, query):
+    # Bug hunt M12: offset-less filters reached the UTC column type and raised.
+    assert client.get(query).status_code == 422
+    assert client.get(query + "%2B00:00").status_code == 200
