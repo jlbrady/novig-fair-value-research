@@ -38,6 +38,7 @@ from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -338,6 +339,14 @@ def executable_ask(market, side, yes_side):
 
 def contract_sides(market_type):
     return ("OVER", "UNDER") if market_type == "TOTAL" else ("HOME", "AWAY")
+
+
+def _sweep_silent_opportunities(now, database_url=None):
+    from nfr.persistence import db
+    from nfr.services.record import expire_silent_opportunities
+
+    with db.session_scope(database_url) as session:
+        return expire_silent_opportunities(now, OPPORTUNITY_MAX_SILENCE_SECONDS, session=session)
 
 
 def dislocation_rows(pairs, markets, now, risk, strategy, multipliers):
@@ -730,6 +739,7 @@ async def run(
     adaptive_runs = []
     paper_entries, settlements, maker_cycles = [], [], []
     sweeps: list = []
+    step_errors: list[dict[str, Any]] = []
     async with httpx.AsyncClient(timeout=15) as http:
         client = KalshiClient(http, settings, store)
         for index in range(polls):
@@ -827,46 +837,58 @@ async def run(
             all_rows += rows
             await asyncio.to_thread(append_rows, rows)
             if persist:
+                # Each step has its own failure boundary (bug hunt H2): one failing step is
+                # recorded in ``step_errors`` (the runner counts the cycle as failed) and never
+                # skips the others. Settlement does not depend on this cycle's rows, so it runs
+                # even when recording them failed.
+                stored_summary = None
                 try:
                     stored_summary = await asyncio.to_thread(
                         persist_scan_rows, rows, database_url=database_url
                     )
                     stored.append(stored_summary)
-                    # Lines that stop being observed (a withdrawn Pinnacle alternate, a
-                    # market that delists) never get a row that moves them out of
-                    # "active", and nothing else expires opportunities whose event has
-                    # started. Sweep both every cycle; a sweep failure never blocks a cycle.
-                    try:
-                        from nfr.services.record import expire_silent_opportunities
+                except Exception as error:  # noqa: BLE001
+                    message = f"{type(error).__name__}: {str(error)[:160]}"
+                    stored.append({"error": message})
+                    step_errors.append({"poll": index, "step": "persist", "error": message})
+                # Lines that stop being observed (a withdrawn Pinnacle alternate, a market
+                # that delists) never get a row that moves them out of "active", and nothing
+                # else expires opportunities whose event has started. Sweep both every cycle.
+                try:
+                    sweeps.append(
+                        await asyncio.to_thread(
+                            _sweep_silent_opportunities, scored_at, database_url
+                        )
+                    )
+                except Exception as error:  # noqa: BLE001
+                    message = f"{type(error).__name__}: {str(error)[:160]}"
+                    sweeps.append(f"error: {message}")
+                    step_errors.append({"poll": index, "step": "sweep", "error": message})
+                if paper:
+                    from nfr.paper_demo import (
+                        PAPER_STRATEGY_ID,
+                        process_scan_rows,
+                        settle_open_paper_trades,
+                    )
+                    from nfr.paper_maker import MAKER_STRATEGY_ID, process_maker_cycle
 
-                        sweeps.append(
-                            await asyncio.to_thread(
-                                expire_silent_opportunities,
-                                scored_at,
-                                OPPORTUNITY_MAX_SILENCE_SECONDS,
+                    if stored_summary is not None:
+                        try:
+                            paper_entries.append(
+                                await asyncio.to_thread(
+                                    process_scan_rows,
+                                    rows,
+                                    scan_summary=stored_summary,
+                                    database_url=database_url,
+                                    now=scored_at,
+                                )
                             )
-                        )
-                    except Exception as error:  # noqa: BLE001
-                        sweeps.append(f"error: {type(error).__name__}: {str(error)[:160]}")
-                    if paper:
-                        from nfr.paper_demo import (
-                            PAPER_STRATEGY_ID,
-                            process_scan_rows,
-                            settle_open_paper_trades,
-                        )
-                        from nfr.paper_maker import MAKER_STRATEGY_ID, process_maker_cycle
-
-                        paper_entries.append(
-                            await asyncio.to_thread(
-                                process_scan_rows,
-                                rows,
-                                scan_summary=stored_summary,
-                                database_url=database_url,
-                                now=scored_at,
-                            )
-                        )
+                        except Exception as error:  # noqa: BLE001
+                            message = f"{type(error).__name__}: {str(error)[:160]}"
+                            paper_entries.append({"error": message})
+                            step_errors.append({"poll": index, "step": "paper", "error": message})
                         # The maker strategy reads only this cycle's rows and /markets pages.
-                        # Its failure is recorded and never blocks taker entries or settlement.
+                        # Its failure never blocks taker entries or settlement.
                         try:
                             maker_cycles.append(
                                 await asyncio.to_thread(
@@ -879,9 +901,10 @@ async def run(
                                 )
                             )
                         except Exception as error:  # noqa: BLE001
-                            maker_cycles.append(
-                                {"error": f"{type(error).__name__}: {str(error)[:160]}"}
-                            )
+                            message = f"{type(error).__name__}: {str(error)[:160]}"
+                            maker_cycles.append({"error": message})
+                            step_errors.append({"poll": index, "step": "maker", "error": message})
+                    try:
                         settlements.append(
                             await settle_open_paper_trades(
                                 client,
@@ -892,11 +915,10 @@ async def run(
                                 strategy_ids=(PAPER_STRATEGY_ID, MAKER_STRATEGY_ID),
                             )
                         )
-                # The store is a second output, not the measurement: any failure at that
-                # boundary is recorded in the run artifact so a broken store is visible,
-                # and the already-verified census rows are never lost.
-                except Exception as error:  # noqa: BLE001
-                    stored.append({"error": f"{type(error).__name__}: {str(error)[:160]}"})
+                    except Exception as error:  # noqa: BLE001
+                        message = f"{type(error).__name__}: {str(error)[:160]}"
+                        settlements.append({"error": message})
+                        step_errors.append({"poll": index, "step": "settlement", "error": message})
             if index + 1 < polls:
                 await asyncio.sleep(interval)
     # Retain urgency hints for leagues deferred this cycle; replace hints for every
@@ -940,6 +962,9 @@ async def run(
         "maker": maker_cycles,
         "opportunity_sweeps": sweeps,
         "settlements": settlements,
+        # Any failed store/paper/settlement step fails the cycle for the runner (bug hunt H2).
+        "step_errors": step_errors,
+        "cycle_ok": not step_errors,
         "requests_used": budget.counts,
         "request_limits": budget.limits,
         "reference_policy_seconds": str(RESEARCH_POLICY_SECONDS),
@@ -1035,6 +1060,8 @@ def main(argv=None):
         json.dumps(
             {
                 **summary["overall"],
+                "cycle_ok": summary["cycle_ok"],
+                "step_errors": summary["step_errors"],
                 "requests_used": summary["requests_used"],
                 "request_limits": summary["request_limits"],
             },

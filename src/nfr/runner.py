@@ -565,16 +565,7 @@ class Runner:
     def _worker_attempts(stdout: str) -> dict[str, int] | None:
         """Parse the worker's JSON usage report, if it emitted one."""
 
-        payload: Any = None
-        try:
-            payload = json.loads(stdout)
-        except ValueError:
-            for line in reversed(stdout.splitlines()):
-                try:
-                    payload = json.loads(line)
-                    break
-                except ValueError:
-                    continue
+        payload = Runner._worker_payload(stdout)
         if not isinstance(payload, dict):
             return None
 
@@ -586,6 +577,20 @@ class Runner:
                     if provider in AUTHORIZED_LIMITS:
                         attempts[provider] = int(value)
         return attempts or None
+
+    @staticmethod
+    def _worker_payload(stdout: str) -> Any:
+        payload: Any = None
+        try:
+            payload = json.loads(stdout)
+        except ValueError:
+            for line in reversed(stdout.splitlines()):
+                try:
+                    payload = json.loads(line)
+                    break
+                except ValueError:
+                    continue
+        return payload
 
     def worker_cycle(
         self,
@@ -633,6 +638,15 @@ class Runner:
                             f"worker used {used} {provider} attempts but only reserved {reserved}"
                         )
                     self.budget.refund(provider, reserved - used)
+
+            # A worker that exits 0 but reports a failed step (store, paper entries,
+            # settlement) did not complete its cycle; counting it as a success would hide a
+            # stalled store behind a healthy runner (bug hunt H2). Its usage is refunded above.
+            payload = self._worker_payload(stdout)
+            if isinstance(payload, dict) and payload.get("cycle_ok") is False:
+                steps = payload.get("step_errors") or []
+                names = sorted({str(e.get("step")) for e in steps if isinstance(e, dict)})
+                raise RuntimeError(f"worker reported failed steps: {', '.join(names) or '?'}")
 
             return {
                 "command": command,

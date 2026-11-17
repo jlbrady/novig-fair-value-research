@@ -332,6 +332,32 @@ def test_worker_cycle_reconciles_reported_attempts_into_the_persistent_budget(tm
     assert status["budget"]["spent"] == {"owls": 2, "kalshi_rest": 1, "websocket": 0}
 
 
+def test_a_worker_reporting_a_failed_step_is_a_failed_cycle_with_its_usage_refunded(tmp_path):
+    # Bug hunt H2: a cycle whose store or settlement step failed used to count as a success.
+    clock = FakeClock()
+    runner = make_runner(
+        tmp_path,
+        clock,
+        None,
+        limits={"owls": 5, "kalshi_rest": 5, "websocket": 1},
+        max_cycles=1,
+    )
+    report = {
+        "requests_used": {"owls": 2, "kalshi_rest": 1},
+        "cycle_ok": False,
+        "step_errors": [{"step": "persist", "error": "OperationalError: database is locked"}],
+    }
+    runner.cycle = runner.worker_cycle(
+        [sys.executable, "-c", f"import json; print(json.dumps({report!r}))"]
+    )
+
+    status = runner.run()
+
+    assert status["cycles_failed"] == 1 and status["cycles_completed"] == 0
+    assert "failed steps: persist" in status["recent_cycles"][-1]["error"]
+    assert status["budget"]["spent"] == {"owls": 2, "kalshi_rest": 1, "websocket": 0}
+
+
 def test_worker_failure_keeps_the_reservation_instead_of_undercounting(tmp_path):
     clock = FakeClock()
     runner = make_runner(
