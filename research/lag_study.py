@@ -185,7 +185,8 @@ def load(now: datetime) -> tuple[list[dict], list[dict], dict[str, float | None]
     ids = {i["entry_observation_id"] for i in candidates["items"] if i.get("entry_observation_id")}
     ids |= {i["entry_observation_id"] for i in trades["items"] if i.get("entry_observation_id")}
     ages: dict[str, float | None] = {}
-    with db.engine_for(None).connect() as connection:
+    read_only = db.engine_for(None).execution_options(**{db.READ_ONLY_OPTION: True})
+    with read_only.connect() as connection:
         wanted = sorted(ids)
         for start in range(0, len(wanted), 500):
             chunk = wanted[start : start + 500]
