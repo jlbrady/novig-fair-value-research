@@ -1,11 +1,16 @@
 {
   "data_environment": "synthetic",
   "database": "ok",
+  "degraded_reasons": [],
+  "ingest_age_seconds": 60.0,
   "last_ingest_at": {
     "owls_insight": "2026-09-18T06:00:00Z"
   },
+  "max_ingest_age_seconds": 600,
   "observations": 9,
   "opportunities": 5,
+  "runner_stale": false,
+  "runner_status": "never_started",
   "schema_version": "2026-11-13-paper-v1.1",
   "service": "nfr-fair-value-research",
   "status": "ok",

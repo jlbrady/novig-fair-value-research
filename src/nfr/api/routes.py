@@ -7,6 +7,7 @@ import threading
 import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -35,6 +36,7 @@ from nfr.api.schemas import (
     TradeDTO,
     TradePage,
 )
+from nfr.config import Settings
 from nfr.persistence import db
 from nfr.persistence.models import (
     DemoTradeRow,
@@ -205,10 +207,36 @@ def _selection_label(event: EventRow, market: MarketRow, selection: str) -> str:
 @router.get("/health", response_model=HealthDTO)
 def health(session: SessionDep) -> HealthDTO:
     try:
-        session.execute(select(func.count()).select_from(OpportunityRow))
-        database = "ok"
+        return _health(session)
     except SQLAlchemyError:  # pragma: no cover - only on a broken database
-        database = "unavailable"
+        return HealthDTO(
+            status="degraded",
+            service=SERVICE_NAME,
+            version=API_VERSION,
+            database="unavailable",
+            opportunities=0,
+            observations=0,
+            trades=0,
+            degraded_reasons=["database unavailable"],
+        )
+
+
+# The runner ingests every minute; ten minutes without a new observation means it stopped
+# recording (or every provider read failed), whatever the runner's own status says.
+HEALTH_MAX_INGEST_AGE_SECONDS = 600
+
+
+def health_clock() -> datetime:
+    """Reference instant for health freshness; replaced only by deterministic exports."""
+
+    return datetime.now(UTC)
+
+
+def _health(session) -> HealthDTO:
+    from nfr.runner import read_status
+
+    session.execute(select(func.count()).select_from(OpportunityRow))
+    database = "ok"
     counts = {
         "opportunities": session.scalar(select(func.count()).select_from(OpportunityRow)) or 0,
         "observations": session.scalar(select(func.count()).select_from(ObservationRow)) or 0,
@@ -231,14 +259,31 @@ def health(session: SessionDep) -> HealthDTO:
         ).all()
         if ingested is not None
     }
+    newest = session.scalar(select(func.max(ObservationRow.ingested_at)))
+    ingest_age = (
+        max(0.0, (health_clock() - newest.astimezone(UTC)).total_seconds())
+        if newest is not None
+        else None
+    )
+    runner = read_status(Path(Settings().data_dir))
+    reasons = []
+    if ingest_age is not None and ingest_age > HEALTH_MAX_INGEST_AGE_SECONDS:
+        reasons.append(f"no new observation for {int(ingest_age)} s")
+    if runner.get("stale"):
+        reasons.append(f"runner is stale ({runner.get('status')})")
     return HealthDTO(
-        status="ok" if database == "ok" else "degraded",
+        status="ok" if not reasons else "degraded",
         service=SERVICE_NAME,
         version=API_VERSION,
         database=database,
         schema_version=schema_version,
         data_environment=data_environment,
         last_ingest_at=last_ingest,
+        ingest_age_seconds=round(ingest_age, 1) if ingest_age is not None else None,
+        max_ingest_age_seconds=HEALTH_MAX_INGEST_AGE_SECONDS,
+        runner_status=runner.get("status"),
+        runner_stale=bool(runner.get("stale")),
+        degraded_reasons=reasons,
         **counts,
     )
 

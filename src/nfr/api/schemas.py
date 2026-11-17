@@ -340,6 +340,13 @@ class HealthDTO(DTO):
     schema_version: str = "unknown"
     data_environment: Environment = "live"
     last_ingest_at: dict[str, str] = {}
+    # Freshness (bug hunt M8): "degraded" also when the newest ingest is older than
+    # ``max_ingest_age_seconds`` or the runner is stale; the reasons say which.
+    ingest_age_seconds: OptionalNumber = None
+    max_ingest_age_seconds: int = 600
+    runner_status: str | None = None
+    runner_stale: bool = False
+    degraded_reasons: list[str] = []
 
 
 ClosingLineStatus = Literal["closed", "awaiting_close", "censored"]

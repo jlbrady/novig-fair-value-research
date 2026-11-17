@@ -703,6 +703,25 @@
             "title": "Database",
             "type": "string"
           },
+          "degraded_reasons": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Degraded Reasons",
+            "type": "array"
+          },
+          "ingest_age_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ingest Age Seconds"
+          },
           "last_ingest_at": {
             "additionalProperties": {
               "type": "string"
@@ -711,6 +730,11 @@
             "title": "Last Ingest At",
             "type": "object"
           },
+          "max_ingest_age_seconds": {
+            "default": 600,
+            "title": "Max Ingest Age Seconds",
+            "type": "integer"
+          },
           "observations": {
             "title": "Observations",
             "type": "integer"
@@ -718,6 +742,22 @@
           "opportunities": {
             "title": "Opportunities",
             "type": "integer"
+          },
+          "runner_stale": {
+            "default": false,
+            "title": "Runner Stale",
+            "type": "boolean"
+          },
+          "runner_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runner Status"
           },
           "schema_version": {
             "default": "unknown",

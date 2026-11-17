@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -18,6 +19,7 @@ from tests.test_services import scan_row
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'api.db'}")
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))  # no runner files: never started
     db.init_db()
 
     # Start times are far in the future: status is derived from the wall clock, so a fixed
@@ -49,13 +51,29 @@ def client(tmp_path, monkeypatch):
         yield test_client
 
 
-def test_health_reports_the_store_counts(client):
+def test_health_reports_the_store_counts(client, monkeypatch):
+    from nfr.api import routes
+
+    fresh = datetime.now(UTC) + timedelta(minutes=1)
+    monkeypatch.setattr(routes, "health_clock", lambda: fresh)
     body = client.get("/api/v1/health").json()
 
-    assert body["status"] == "ok"
+    assert body["status"] == "ok" and body["degraded_reasons"] == []
     assert body["database"] == "ok"
     assert body["observations"] == 4
     assert body["trades"] == 1
+
+
+def test_health_is_degraded_when_ingest_stops(client, monkeypatch):
+    # Bug hunt M8: a stopped or idle runner used to leave health "ok" over hours-old data.
+    from nfr.api import routes
+
+    later = datetime.now(UTC) + timedelta(hours=1)  # fixtures are ingested at wall-clock time
+    monkeypatch.setattr(routes, "health_clock", lambda: later)
+    body = client.get("/api/v1/health").json()
+
+    assert body["status"] == "degraded"
+    assert body["degraded_reasons"][0].startswith("no new observation for")
 
 
 def test_opportunities_are_paginated_with_a_total(client):
