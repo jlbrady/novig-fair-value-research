@@ -80,9 +80,9 @@ state from a venue-authoritative settlement. See
 | GET | `/api/v1/performance/summary` | counts and sums over settled demo trades |
 | GET | `/api/v1/performance/series` | cumulative realized P&L per day or hour |
 | GET | `/api/v1/monitoring` | runner health, persistent budget and prospective paper-record summary |
-| GET | `/api/v1/evaluation/closing-line` | closing-line value (`clv-v1`) of fee-clearing candidates; evidence, not P&L |
+| GET | `/api/v1/evaluation/closing-line` | closing-line value (`clv-v2`, robust fair) of fee-clearing candidates; evidence, not P&L |
 | GET | `/api/v1/paper/maker/orders` | simulated resting orders of `ssd-paper-maker` (retired 2026-11-15): counts by status, fill rate excluding retirement cancels, `active`, `retirement_reason`, `retired_cancelled`, recent orders (`status`, `environment`, `limit`) |
-| GET | `/api/v1/evaluation/closing-line/trades` | closing-line value (`clv-trades-v1`) of the paper trades themselves, by version, entry audit and line source |
+| GET | `/api/v1/evaluation/closing-line/trades` | closing-line value (`clv-trades-v2`, robust fair) of the paper trades themselves, by version, entry audit and line source |
 
 ### Query parameters
 
@@ -107,23 +107,28 @@ max 200), `offset`.
 (ISO-8601 with offset; ignore entries observed earlier).
 `/evaluation/closing-line/trades`: `environment`, `close_window_minutes` (1–180, default 30).
 
-### Paper-trade closing-line value (`clv-trades-v1`)
+### Paper-trade closing-line value (`clv-trades-v2`)
 
 Scores each paper trade at its own simulated fill (entry price and fee per contract at the
 trade's quantity) against the last valid reference observation of the same market side
-strictly before the start, not earlier than the entry and within the close window. Net CLV =
-close fair − entry price − fee. `clean_summary` excludes trades with an `entry_audit` flag.
+strictly before the start, strictly after the entry and within the close window. Net CLV =
+close **robust** fair − entry price − fee; `net_clv_proportional` is the same on the
+proportional de-vig (the `clv-trades-v1` figure, which was biased toward "edge"). `clean_summary` excludes trades with an `entry_audit` flag.
 Averages are clustered by event as in `clv-v1`; 30 events is the evidence bar. Cached 60 s.
 
-### Closing-line value (`clv-v1`)
+### Closing-line value (`clv-v2`)
 
 Measures whether apparent edges were real, using only stored observations. It makes no
-provider request and shows no trade or realised profit.
+provider request and shows no trade or realised profit. Every fair probability below is the
+**robust** de-vig the strategy decides on (`fair_basis: "robust"`). `clv-v1` used the
+proportional de-vig; each item's `net_clv_proportional` and each cohort's
+`mean_net_clv_by_event_proportional` keep that figure as a secondary column.
 
 - **Candidate / entry**: the first observation of a market side with a valid fresh reference
-  whose `raw_edge` exceeds `fee_per_contract`. Allowances are *not* applied, because this
+  whose robust fair minus the ask exceeds `fee_per_contract`. Allowances are *not* applied, because this
   measures whether they are needed.
-- **Close**: the last valid observation of that side strictly before `scheduled_start`, used
+- **Close**: the last valid observation of that side strictly after the entry and strictly
+  before `scheduled_start`, used
   only once the event has started and only if it lies within `close_window_minutes` of the
   start. Otherwise the status is `awaiting_close` (not started) or `censored` (no near-start
   observation). Nothing at or after the start is read, so there is no look-ahead.

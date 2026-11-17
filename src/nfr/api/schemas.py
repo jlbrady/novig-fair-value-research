@@ -361,6 +361,8 @@ class ClosingLineCohortDTO(DTO):
     mean_entry_raw_edge: OptionalNumber = None
     mean_fair_move: OptionalNumber = None
     sample_sufficient: bool
+    # clv-v2 secondary column: the same closed set scored on the proportional de-vig.
+    mean_net_clv_by_event_proportional: OptionalNumber = None
 
 
 class ClosingLineItemDTO(DTO):
@@ -394,6 +396,8 @@ class ClosingLineItemDTO(DTO):
     net_clv: OptionalNumber = None
     fair_move: OptionalNumber = None
     venue_move: OptionalNumber = None
+    entry_fair_probability_proportional: OptionalNumber = None
+    net_clv_proportional: OptionalNumber = None
 
 
 class PaperOrderDTO(DTO):
@@ -474,16 +478,19 @@ class TradeClosingLineItemDTO(DTO):
     net_clv: OptionalNumber = None
     fair_move: OptionalNumber = None
     venue_move: OptionalNumber = None
+    entry_fair_probability_proportional: OptionalNumber = None
+    net_clv_proportional: OptionalNumber = None
 
 
 class TradeClosingLineReportDTO(DTO):
-    """Closing-line value of the paper trades themselves (``clv-trades-v1``).
+    """Closing-line value of the paper trades themselves (``clv-trades-v2``: robust fair).
 
     Scores each simulated fill against the last valid reference before the start. Evidence
     about the entries; not realised profit.
     """
 
     methodology_version: str
+    fair_basis: str = "robust"
     generated_at: str
     environment: str
     close_window_minutes: int
@@ -500,13 +507,14 @@ class TradeClosingLineReportDTO(DTO):
 
 
 class ClosingLineReportDTO(DTO):
-    """Closing-line value of fee-clearing candidates (methodology ``clv-v1``).
+    """Closing-line value of fee-clearing candidates (methodology ``clv-v2``: robust fair).
 
     Evidence about whether apparent edges are real, computed from stored observations
     only. It is not a trade record and not realised profit.
     """
 
     methodology_version: str
+    fair_basis: str = "robust"
     generated_at: str
     environment: str
     lookback_days: int

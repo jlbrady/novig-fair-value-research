@@ -1,4 +1,4 @@
-"""Closing-line value of the paper trades themselves (clv-trades-v1)."""
+"""Closing-line value of the paper trades themselves (clv-trades-v2)."""
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -23,7 +23,7 @@ def trade(**overrides):
     return SimpleNamespace(**values)
 
 
-def obs(minutes_before, fair, ask="0.41", valid=True, ident=None):
+def obs(minutes_before, fair, ask="0.41", valid=True, ident=None, robust=None):
     return SimpleNamespace(
         observation_id=ident or f"obs-{minutes_before}",
         observed_at=START - timedelta(minutes=minutes_before),
@@ -31,14 +31,20 @@ def obs(minutes_before, fair, ask="0.41", valid=True, ident=None):
         market_price=Decimal(ask),
         fee_per_contract=Decimal("0.0168"),
         raw_edge=Decimal(fair) - Decimal(ask),
-        allowances={"fair_valid": valid},
+        allowances={"fair_valid": valid, "robust_fair_probability": robust or fair},
     )
 
 
 def test_trade_is_scored_at_its_own_fill_against_the_last_valid_pre_start_close():
     recent = [obs(2, "0.30", valid=False), obs(5, "0.45", ask="0.44"), obs(60, "0.41")]
 
-    result = evaluate_trade(trade(), recent, scheduled_start=START, now=START + timedelta(hours=1))
+    result = evaluate_trade(
+        trade(),
+        recent,
+        scheduled_start=START,
+        now=START + timedelta(hours=1),
+        entry_observation=obs(180, "0.43", ask="0.40"),
+    )
 
     assert result["status"] == "closed"
     assert result["close_observation_id"] == "obs-5"
@@ -57,6 +63,30 @@ def test_trade_awaits_close_before_start_and_is_censored_without_a_near_start_cl
     )
     assert stale["status"] == "censored"
     assert stale["net_clv"] is None
+
+
+def test_trade_close_uses_the_robust_fair_and_never_the_entry_itself():
+    # Bug hunt H1 / M13.
+    entry = obs(10, "0.4294", ask="0.40", ident="entry", robust="0.4135")
+    scored = evaluate_trade(
+        trade(entry_observed_at=entry.observed_at),
+        [obs(5, "0.4294", ask="0.40", robust="0.4135"), entry],
+        scheduled_start=START,
+        now=START + timedelta(hours=1),
+        entry_observation=entry,
+    )
+    assert Decimal(scored["net_clv"]) == Decimal("0.4135") - Decimal("0.40") - Decimal("0.0168")
+    assert Decimal(scored["net_clv_proportional"]) == Decimal("0.0126")
+    assert Decimal(scored["fair_move"]) == 0
+
+    alone = evaluate_trade(
+        trade(entry_observed_at=entry.observed_at),
+        [entry],
+        scheduled_start=START,
+        now=START + timedelta(hours=1),
+        entry_observation=entry,
+    )
+    assert alone["status"] == "censored"
 
 
 def test_close_never_precedes_the_entry():
@@ -84,7 +114,7 @@ def test_api_serves_trade_report(tmp_path, monkeypatch):
     body = TestClient(create_app()).get("/api/v1/evaluation/closing-line/trades").json()
     routes._closing_line_cache.clear()
 
-    assert body["methodology_version"] == "clv-trades-v1"
+    assert body["methodology_version"] == "clv-trades-v2"
     [item] = body["items"]
     assert item["line_source"] == "main" and item["entry_audit"] == "clean"
     assert set(body["by_strategy_version"]) == {item["strategy_version"]}

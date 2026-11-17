@@ -139,6 +139,17 @@
             ],
             "title": "Mean Net Clv By Event"
           },
+          "mean_net_clv_by_event_proportional": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Net Clv By Event Proportional"
+          },
           "median_net_clv": {
             "anyOf": [
               {
@@ -258,6 +269,17 @@
             "title": "Entry Fair Probability",
             "type": "number"
           },
+          "entry_fair_probability_proportional": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Fair Probability Proportional"
+          },
           "entry_fee_per_contract": {
             "title": "Entry Fee Per Contract",
             "type": "number"
@@ -341,6 +363,17 @@
               }
             ],
             "title": "Net Clv"
+          },
+          "net_clv_proportional": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Clv Proportional"
           },
           "opportunity_id": {
             "title": "Opportunity Id",
@@ -426,7 +459,7 @@
       },
       "ClosingLineReportDTO": {
         "additionalProperties": false,
-        "description": "Closing-line value of fee-clearing candidates (methodology ``clv-v1``).\n\nEvidence about whether apparent edges are real, computed from stored observations\nonly. It is not a trade record and not realised profit.",
+        "description": "Closing-line value of fee-clearing candidates (methodology ``clv-v2``: robust fair).\n\nEvidence about whether apparent edges are real, computed from stored observations\nonly. It is not a trade record and not realised profit.",
         "properties": {
           "by_family": {
             "additionalProperties": {
@@ -463,6 +496,11 @@
           },
           "environment": {
             "title": "Environment",
+            "type": "string"
+          },
+          "fair_basis": {
+            "default": "robust",
+            "title": "Fair Basis",
             "type": "string"
           },
           "generated_at": {
@@ -2890,6 +2928,17 @@
             ],
             "title": "Entry Fair Probability"
           },
+          "entry_fair_probability_proportional": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Fair Probability Proportional"
+          },
           "entry_fee_per_contract": {
             "title": "Entry Fee Per Contract",
             "type": "number"
@@ -2961,6 +3010,17 @@
               }
             ],
             "title": "Net Clv"
+          },
+          "net_clv_proportional": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Clv Proportional"
           },
           "realized_net_pnl": {
             "anyOf": [
@@ -3048,7 +3108,7 @@
       },
       "TradeClosingLineReportDTO": {
         "additionalProperties": false,
-        "description": "Closing-line value of the paper trades themselves (``clv-trades-v1``).\n\nScores each simulated fill against the last valid reference before the start. Evidence\nabout the entries; not realised profit.",
+        "description": "Closing-line value of the paper trades themselves (``clv-trades-v2``: robust fair).\n\nScores each simulated fill against the last valid reference before the start. Evidence\nabout the entries; not realised profit.",
         "properties": {
           "by_entry_audit": {
             "additionalProperties": {
@@ -3095,6 +3155,11 @@
           },
           "environment": {
             "title": "Environment",
+            "type": "string"
+          },
+          "fair_basis": {
+            "default": "robust",
+            "title": "Fair Basis",
             "type": "string"
           },
           "generated_at": {
