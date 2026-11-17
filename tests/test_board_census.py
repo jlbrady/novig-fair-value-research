@@ -351,4 +351,19 @@ def test_owls_reads_drop_to_one_when_the_monthly_quota_is_nearly_spent(tmp_path)
     assert owls_limit_for_quota(6, remaining) == 1
     assert owls_limit_for_quota(6, 299_137) == 6
     assert owls_limit_for_quota(6, None) == 6  # no evidence: keep the configured limit
-    assert stored_owls_monthly_remaining(tmp_path / "missing.json") is None
+    nothing = tmp_path / "no_quota.json"
+    assert stored_owls_monthly_remaining(tmp_path / "missing.json", nothing) is None
+
+
+def test_quota_guard_falls_back_to_the_last_known_remaining_value(tmp_path):
+    # Bug hunt M1: a cycle whose Owls reads all failed (or a torn summary) recorded no
+    # headers, and the next cycle went back to full speed exactly when quota was lowest.
+    from research.board_census import owls_limit_for_quota, stored_owls_monthly_remaining
+
+    torn = tmp_path / "board_census.json"
+    torn.write_text('{"provider_rate_limits": {"NHL": {"x-ratelimit-rem')
+    quota = tmp_path / "owls_quota.json"
+    quota.write_text(json.dumps({"remaining": 500}))
+
+    remaining = stored_owls_monthly_remaining(torn, quota)
+    assert remaining == 500 and owls_limit_for_quota(6, remaining) == 1

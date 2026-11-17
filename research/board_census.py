@@ -57,6 +57,9 @@ OUT = ARTIFACT_ROOT / "board_census.json"
 MULTIPLIERS = ARTIFACT_ROOT / "fee_multiplier_table.json"
 SERIES_CURSOR = ARTIFACT_ROOT / "paper_series_cursor.json"
 LEAGUE_CURSOR = ARTIFACT_ROOT / "paper_league_cursor.json"
+# Last Owls x-ratelimit-remaining-month seen by any cycle. Kept apart from OUT so a cycle
+# whose Owls reads all failed, or a crashed or torn OUT, cannot turn the quota guard off.
+OWLS_QUOTA = ARTIFACT_ROOT / "owls_quota.json"
 SETTLEMENT_CURSOR = ARTIFACT_ROOT / "paper_settlement_cursor.json"
 DEFAULT_LEAGUES = PAPER_LEAGUE_PRIORITY
 DEFAULT_OWLS_LIMIT = 6
@@ -664,20 +667,41 @@ def append_rows(rows, path=ROWS):
         handle.writelines(dumps(row) + "\n" for row in rows)
 
 
-def stored_owls_monthly_remaining(path=OUT):
-    """Lowest x-ratelimit-remaining-month the previous cycle observed, or ``None``."""
-
-    try:
-        payload = json.loads(Path(path).read_text())
-    except (OSError, TypeError, ValueError):
-        return None
+def monthly_remaining_of(rate_limits) -> int | None:
     values = []
-    for headers in (payload.get("provider_rate_limits") or {}).values():
+    for headers in (rate_limits or {}).values():
         try:
             values.append(int((headers or {}).get("x-ratelimit-remaining-month")))
         except (TypeError, ValueError):
             continue
     return min(values) if values else None
+
+
+def stored_owls_monthly_remaining(path=OUT, quota_path=None):
+    """Lowest x-ratelimit-remaining-month the previous cycle observed, else the last one any
+    cycle observed (``quota_path``), or ``None`` (bug hunt M1: the guard must fail closed)."""
+
+    try:
+        payload = json.loads(Path(path).read_text())
+        found = monthly_remaining_of(payload.get("provider_rate_limits"))
+        if found is not None:
+            return found
+    except (OSError, TypeError, ValueError, AttributeError):
+        pass
+    try:
+        return int(json.loads(Path(quota_path or OWLS_QUOTA).read_text())["remaining"])
+    except (OSError, TypeError, ValueError, KeyError):
+        return None
+
+
+def write_atomic(path, text: str) -> None:
+    """Write via a unique temp file and ``os.replace`` so a reader never sees a torn file."""
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    temp.write_text(text)
+    os.replace(temp, path)
 
 
 def owls_limit_for_quota(owls_limit, monthly_remaining):
@@ -761,6 +785,7 @@ async def run(
             )
             quotes = []
             for league in poll_leagues:
+                source = None
                 try:
                     budget.reserve("owls")
                     league_request_counts[league] += 1
@@ -772,11 +797,15 @@ async def run(
                     quotes += await source.record_once()
                     provider_events[league] = source.last_provider_events
                     provider_failures[league] = source.last_failures
-                    provider_rate_limits[league] = dict(source.last_rate_limit)
                 except BudgetExceeded:
                     break
                 except (RuntimeError, ValueError) as error:
                     errors.append({"poll": index, "league": league, "error": str(error)[:80]})
+                finally:
+                    # Headers are captured even when the read itself failed (e.g. a 429 as
+                    # the quota runs out); the quota guard needs exactly those.
+                    if source is not None and getattr(source, "last_rate_limit", None):
+                        provider_rate_limits[league] = dict(source.last_rate_limit)
             plan = adaptive_series_plan(quotes, poll_leagues, rest_limit)
             series = plan["series"]
             requested_series.extend(series)
@@ -1012,7 +1041,13 @@ async def run(
         },
         **summarize(all_rows),
     }
-    OUT.write_text(dumps(summary) + "\n")
+    write_atomic(OUT, dumps(summary) + "\n")
+    remaining = monthly_remaining_of(provider_rate_limits)
+    if remaining is not None:
+        write_atomic(
+            OWLS_QUOTA,
+            json.dumps({"remaining": remaining, "observed_at": summary["retrieved_at"]}) + "\n",
+        )
     return summary
 
 
