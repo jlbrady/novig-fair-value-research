@@ -422,3 +422,25 @@ def test_a_rolled_back_session_leaves_no_upserted_rows(tmp_path, monkeypatch):
     with db.session_scope(read_only=True) as scoped:
         assert scoped.scalar(select(func.count()).select_from(EventRow)) == 0
         assert scoped.scalar(select(func.count()).select_from(MarketRow)) == 0
+
+
+def test_read_only_sessions_do_not_take_the_write_lock(tmp_path, monkeypatch):
+    # H7 follow-up: API reads must stay on a deferred BEGIN, writers on BEGIN IMMEDIATE.
+    from sqlalchemy import event
+
+    from nfr.persistence.models import EventRow
+
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'begin.db'}")
+    db.init_db()
+    for read_only, expected in ((True, ["BEGIN"]), (False, ["BEGIN IMMEDIATE"])):
+        engine = db.engine_for(None)
+        seen: list[str] = []
+        event.listen(
+            engine, "connect", lambda conn, _r, _s=seen: conn.set_trace_callback(_s.append)
+        )
+        monkeypatch.setattr(db, "engine_for", lambda url=None, _e=engine: _e)
+        with db.session_scope(read_only=read_only) as scoped:
+            scoped.scalar(select(func.count()).select_from(EventRow))
+        monkeypatch.undo()
+        monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'begin.db'}")
+        assert [s for s in seen if s.startswith("BEGIN")] == expected
