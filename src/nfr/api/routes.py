@@ -58,7 +58,7 @@ MAX_LIMIT = 200
 
 
 def session_dependency():
-    with db.session_scope() as session:
+    with db.session_scope(read_only=True) as session:
         yield session
 
 

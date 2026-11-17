@@ -189,7 +189,7 @@ def summary(*, strategy_id: str | None = None, environment: str = "live", sessio
 
     if session is not None:
         return run(session)
-    with db.session_scope() as scoped:
+    with db.session_scope(read_only=True) as scoped:
         return run(scoped)
 
 
@@ -258,5 +258,5 @@ def series(
 
     if session is not None:
         return run(session)
-    with db.session_scope() as scoped:
+    with db.session_scope(read_only=True) as scoped:
         return run(scoped)

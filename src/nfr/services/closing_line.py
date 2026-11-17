@@ -390,7 +390,7 @@ def report(
 
     if session is not None:
         return run(session)
-    with db.session_scope() as scoped:
+    with db.session_scope(read_only=True) as scoped:
         return run(scoped)
 
 
@@ -625,5 +625,5 @@ def trade_report(
 
     if session is not None:
         return run(session)
-    with db.session_scope() as scoped:
+    with db.session_scope(read_only=True) as scoped:
         return run(scoped)
