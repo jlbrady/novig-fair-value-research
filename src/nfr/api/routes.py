@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import threading
 import time
+from collections import OrderedDict
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -570,8 +571,42 @@ def performance_series(
 # short TTL cache bounds the work to about one computation per minute regardless of viewers.
 # ``generated_at`` in the payload tells clients how old the figure is.
 CLOSING_LINE_TTL_SECONDS = 60.0
-_closing_line_cache: dict[tuple, tuple[float, ClosingLineReportDTO]] = {}
+_closing_line_cache: OrderedDict[tuple, tuple[float, object]] = OrderedDict()
+# Guards the cache and the in-flight table only; never held during a compute (bug hunt M14).
 _closing_line_lock = threading.Lock()
+_closing_line_inflight: dict[tuple, threading.Lock] = {}
+# Distinct query parameters are public input: bound the number of cached reports.
+CLOSING_LINE_CACHE_MAX = 32
+
+
+def _cached_report(key: tuple, compute):
+    """Serve a fresh cached report, else compute it once per key (single flight)."""
+
+    with _closing_line_lock:
+        hit = _closing_line_cache.get(key)
+        if hit is not None and time.monotonic() < hit[0]:
+            _closing_line_cache.move_to_end(key)
+            return hit[1]
+        key_lock = _closing_line_inflight.setdefault(key, threading.Lock())
+    with key_lock:
+        with _closing_line_lock:
+            hit = _closing_line_cache.get(key)
+            if hit is not None and time.monotonic() < hit[0]:
+                return hit[1]
+        try:
+            report = compute()
+        finally:
+            with _closing_line_lock:
+                _closing_line_inflight.pop(key, None)
+        with _closing_line_lock:
+            now = time.monotonic()
+            _closing_line_cache[key] = (now + CLOSING_LINE_TTL_SECONDS, report)
+            _closing_line_cache.move_to_end(key)
+            for stale in [k for k, (expiry, _) in _closing_line_cache.items() if expiry <= now]:
+                del _closing_line_cache[stale]
+            while len(_closing_line_cache) > CLOSING_LINE_CACHE_MAX:
+                _closing_line_cache.popitem(last=False)
+        return report
 
 
 @router.get("/paper/maker/orders", response_model=PaperOrderReportDTO)
@@ -637,7 +672,7 @@ def trade_closing_line_report(
     environment: str | None = None,
     close_window_minutes: Annotated[int, Query(ge=1, le=180)] = 30,
 ) -> TradeClosingLineReportDTO:
-    """Closing-line value of the paper trades themselves (``clv-trades-v1``).
+    """Closing-line value of the paper trades themselves (``clv-trades-v2``).
 
     Each simulated fill is scored against the last valid reference before its event starts,
     split by strategy version, entry audit and line source. Evidence, not realised P&L.
@@ -645,19 +680,16 @@ def trade_closing_line_report(
 
     resolved = _environment(environment or default_environment())
     key = ("trades", resolved, close_window_minutes)
-    with _closing_line_lock:
-        cached = _closing_line_cache.get(key)
-        if cached is not None and time.monotonic() < cached[0]:
-            return cached[1]
-        report = TradeClosingLineReportDTO.model_validate(
+    return _cached_report(
+        key,
+        lambda: TradeClosingLineReportDTO.model_validate(
             closing_line.trade_report(
                 environment=resolved,
                 close_window=timedelta(minutes=close_window_minutes),
                 session=session,
             )
-        )
-        _closing_line_cache[key] = (time.monotonic() + CLOSING_LINE_TTL_SECONDS, report)
-        return report
+        ),
+    )
 
 
 @router.get("/evaluation/closing-line", response_model=ClosingLineReportDTO)
@@ -669,7 +701,7 @@ def closing_line_report(
     limit: Limit = 100,
     entered_after: AwareDatetime | None = None,
 ) -> ClosingLineReportDTO:
-    """Closing-line value of fee-clearing candidates (``clv-v1``), from stored observations.
+    """Closing-line value of fee-clearing candidates (``clv-v2``), from stored observations.
 
     ``entered_after`` (ISO-8601 with offset) restricts entries to observations at or after
     that instant, e.g. to exclude data recorded before a pricing fix.
@@ -679,14 +711,12 @@ def closing_line_report(
     """
 
     resolved = _environment(environment or default_environment())
-    if entered_after is not None and entered_after.tzinfo is None:
-        raise HTTPException(status_code=422, detail="entered_after needs a UTC offset")
+    if entered_after is not None:
+        entered_after = entered_after.astimezone(UTC)  # one cache key per instant
     key = (resolved, lookback_days, close_window_minutes, limit, entered_after)
-    with _closing_line_lock:
-        cached = _closing_line_cache.get(key)
-        if cached is not None and time.monotonic() < cached[0]:
-            return cached[1]
-        report = ClosingLineReportDTO.model_validate(
+    return _cached_report(
+        key,
+        lambda: ClosingLineReportDTO.model_validate(
             closing_line.report(
                 environment=resolved,
                 lookback=timedelta(days=lookback_days),
@@ -695,9 +725,8 @@ def closing_line_report(
                 entered_after=entered_after,
                 session=session,
             )
-        )
-        _closing_line_cache[key] = (time.monotonic() + CLOSING_LINE_TTL_SECONDS, report)
-        return report
+        ),
+    )
 
 
 @router.get("/monitoring", response_model=MonitoringDTO)

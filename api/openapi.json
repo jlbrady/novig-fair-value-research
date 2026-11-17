@@ -3729,7 +3729,7 @@
   "paths": {
     "/api/v1/evaluation/closing-line": {
       "get": {
-        "description": "Closing-line value of fee-clearing candidates (``clv-v1``), from stored observations.\n\n``entered_after`` (ISO-8601 with offset) restricts entries to observations at or after\nthat instant, e.g. to exclude data recorded before a pricing fix.\n\nAnswers whether apparent edges that beat the fee were confirmed by the reference price\nat the close. It reads no provider and is evidence about the method, not realised P&L.",
+        "description": "Closing-line value of fee-clearing candidates (``clv-v2``), from stored observations.\n\n``entered_after`` (ISO-8601 with offset) restricts entries to observations at or after\nthat instant, e.g. to exclude data recorded before a pricing fix.\n\nAnswers whether apparent edges that beat the fee were confirmed by the reference price\nat the close. It reads no provider and is evidence about the method, not realised P&L.",
         "operationId": "closing_line_report_api_v1_evaluation_closing_line_get",
         "parameters": [
           {
@@ -3829,7 +3829,7 @@
     },
     "/api/v1/evaluation/closing-line/trades": {
       "get": {
-        "description": "Closing-line value of the paper trades themselves (``clv-trades-v1``).\n\nEach simulated fill is scored against the last valid reference before its event starts,\nsplit by strategy version, entry audit and line source. Evidence, not realised P&L.",
+        "description": "Closing-line value of the paper trades themselves (``clv-trades-v2``).\n\nEach simulated fill is scored against the last valid reference before its event starts,\nsplit by strategy version, entry audit and line source. Evidence, not realised P&L.",
         "operationId": "trade_closing_line_report_api_v1_evaluation_closing_line_trades_get",
         "parameters": [
           {
