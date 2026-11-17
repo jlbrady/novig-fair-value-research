@@ -2548,10 +2548,16 @@
         "type": "object"
       },
       "ProspectiveSummary": {
+        "description": "The offline prospective ledger (``prospective_feed.py``/``cli.py``), *not* the runner's\npaper trades: the runner never writes it. ``in_use`` is false while it holds no decision,\nso a reader must not show its zeros as P&L (bug hunt M11).",
         "properties": {
           "decisions": {
             "title": "Decisions",
             "type": "integer"
+          },
+          "in_use": {
+            "default": false,
+            "title": "In Use",
+            "type": "boolean"
           },
           "max_drawdown": {
             "title": "Max Drawdown",
@@ -2586,6 +2592,11 @@
           "settled": {
             "title": "Settled",
             "type": "integer"
+          },
+          "source": {
+            "default": "prospective ledger (offline tool); the runner's paper P&L is /performance",
+            "title": "Source",
+            "type": "string"
           },
           "uncertain_fills": {
             "title": "Uncertain Fills",
