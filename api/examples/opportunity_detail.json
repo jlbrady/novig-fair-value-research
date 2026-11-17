@@ -67,6 +67,7 @@
   "opportunity_id": "opp_c0f4b6a811f873782c8bc9cc535f12f8",
   "selection": "HOME",
   "selection_label": "Demo Home 6",
+  "selection_line": null,
   "status": "active",
   "status_reason": "latest observation still shows a positive raw edge",
   "trade_count": 1

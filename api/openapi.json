@@ -1773,6 +1773,17 @@
             ],
             "title": "Selection Label"
           },
+          "selection_line": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selection Line"
+          },
           "status": {
             "enum": [
               "active",
@@ -3518,6 +3529,28 @@
             ],
             "title": "Selection",
             "type": "string"
+          },
+          "selection_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selection Label"
+          },
+          "selection_line": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selection Line"
           },
           "settlement_note": {
             "anyOf": [

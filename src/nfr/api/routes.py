@@ -167,6 +167,7 @@ def _opportunity_dto(
         best_observed_at=metrics.get("best_observed_at"),
         status_reason=_status_reason(opportunity, observation),
         selection_label=_selection_label(event, market, opportunity.selection),
+        selection_line=selection_line(market, opportunity.selection),
     )
 
 
@@ -188,9 +189,32 @@ def _status_reason(opportunity: OpportunityRow, observation: ObservationRow | No
     return STATUS_REASONS.get(opportunity.current_status, opportunity.current_status)
 
 
-def _selection_label(event: EventRow, market: MarketRow, selection: str) -> str:
-    """Display-ready selection: the participant for HOME/AWAY, Over/Under plus strike."""
+def selection_line(market: MarketRow, selection: str) -> Decimal | None:
+    """The line from the selected side's point of view, or ``None`` for non-spreads.
+
+    Spread strikes are stored home-anchored (``nfr.providers``): HOME holds the strike and
+    AWAY holds its negation, so "away -1.5" is stored as strike +1.5 (bug hunt H10).
+    """
+
+    if (market.market_type or "").upper() != "SPREAD" or market.strike in (None, ""):
+        return None
+    strike = Decimal(str(market.strike))
     token = (selection or "").upper()
+    return strike if token == "HOME" else -strike if token == "AWAY" else None
+
+
+def _signed(value: Decimal) -> str:
+    return f"+{value}" if value > 0 else str(value)
+
+
+def _selection_label(event: EventRow, market: MarketRow, selection: str) -> str:
+    """Display-ready selection: the participant (with its own spread line) for HOME/AWAY,
+    Over/Under plus strike."""
+    token = (selection or "").upper()
+    line = selection_line(market, token)
+    if line is not None:
+        team = event.home_participant if token == "HOME" else event.away_participant
+        return f"{team} {_signed(line)}"
     if token == "HOME":
         return event.home_participant
     if token == "AWAY":
@@ -502,10 +526,20 @@ def list_trades(
                 update={
                     "event": _trade_event(event) if event else None,
                     "market": _market_dto(market) if market else None,
+                    **_trade_selection(event, market, row.selection),
                 }
             )
         )
     return TradePage(items=items, total=total, limit=limit, offset=offset)
+
+
+def _trade_selection(event, market, selection) -> dict:
+    if event is None or market is None:
+        return {}
+    return {
+        "selection_label": _selection_label(event, market, selection),
+        "selection_line": selection_line(market, selection),
+    }
 
 
 def _trade_event(event: EventRow):
@@ -525,6 +559,7 @@ def get_trade(demo_trade_id: str, session: SessionDep) -> TradeDTO:
         update={
             "event": _trade_event(event) if event else None,
             "market": _market_dto(market) if market else None,
+            **_trade_selection(event, market, row.selection),
         }
     )
 

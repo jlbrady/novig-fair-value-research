@@ -308,3 +308,25 @@ def test_a_naive_datetime_filter_is_a_422_not_a_500(client, query):
     # Bug hunt M12: offset-less filters reached the UTC column type and raised.
     assert client.get(query).status_code == 422
     assert client.get(query + "%2B00:00").status_code == 200
+
+
+def test_spread_labels_carry_the_selected_sides_own_line(tmp_path, monkeypatch):
+    # Bug hunt H10: strikes are home-anchored, so an AWAY spread row on strike +1.5 is the
+    # away team at -1.5; the label used to show the raw strike.
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'spread.db'}")
+    db.init_db()
+    common = {
+        "market_type": "SPREAD",
+        "strike": "1.5",
+        "home_team": "Detroit Lions",
+        "away_team": "Kansas City Chiefs",
+        "scheduled_start": "2099-10-01T23:05:00+00:00",
+    }
+    record.record_scan([scan_row(0, side="AWAY", **common), scan_row(0, side="HOME", **common)])
+    with TestClient(create_app()) as test_client:
+        items = test_client.get("/api/v1/opportunities").json()["items"]
+    labels = {
+        item["selection"]: (item["selection_label"], item["selection_line"]) for item in items
+    }
+    assert labels["AWAY"] == ("Kansas City Chiefs -1.5", -1.5)
+    assert labels["HOME"] == ("Detroit Lions +1.5", 1.5)

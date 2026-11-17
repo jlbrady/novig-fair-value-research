@@ -136,6 +136,8 @@ class OpportunityDTO(DTO):
     status_reason: str | None = None
     # R-7: display-ready label for the selection (participant name or Over/Under + strike).
     selection_label: str | None = None
+    # Spread line from the selected side's point of view (AWAY = -strike); null otherwise.
+    selection_line: OptionalNumber = None
 
 
 class TradeDTO(DTO):
@@ -182,6 +184,9 @@ class TradeDTO(DTO):
     # opportunities (contract conformance found the previous twin type drifting).
     event: EventSummary | None = None
     market: MarketSummary | None = None
+    # Display-ready selection, as on opportunities (spreads carry the side's signed line).
+    selection_label: str | None = None
+    selection_line: OptionalNumber = None
 
 
 class OpportunityPage(DTO):

@@ -69,6 +69,7 @@
       "opportunity_id": "opp_c0f4b6a811f873782c8bc9cc535f12f8",
       "selection": "HOME",
       "selection_label": "Demo Home 6",
+      "selection_line": null,
       "status": "active",
       "status_reason": "latest observation still shows a positive raw edge",
       "trade_count": 1
@@ -142,6 +143,7 @@
       "opportunity_id": "opp_bac6f567dbac546b74e5b46b318f882e",
       "selection": "HOME",
       "selection_label": "Demo Home 4",
+      "selection_line": null,
       "status": "active",
       "status_reason": "latest observation still shows a positive raw edge",
       "trade_count": 1
@@ -215,6 +217,7 @@
       "opportunity_id": "opp_7ac9d4c0bea52bbf35d2d9bc479d997b",
       "selection": "HOME",
       "selection_label": "Demo Home 3",
+      "selection_line": null,
       "status": "active",
       "status_reason": "latest observation still shows a positive raw edge",
       "trade_count": 1
@@ -288,6 +291,7 @@
       "opportunity_id": "opp_1187a21308f0674d96a5d703bf73346b",
       "selection": "HOME",
       "selection_label": "Demo Home 2",
+      "selection_line": null,
       "status": "expired",
       "status_reason": "latest observation shows no positive raw edge",
       "trade_count": 1
@@ -361,6 +365,7 @@
       "opportunity_id": "opp_b05d094727ab84985c0f8b035917a64e",
       "selection": "HOME",
       "selection_label": "Demo Home 1",
+      "selection_line": null,
       "status": "active",
       "status_reason": "latest observation still shows a positive raw edge",
       "trade_count": 1

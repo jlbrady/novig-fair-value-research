@@ -48,6 +48,8 @@
   "quantity": 238.0952381,
   "return_fraction": -0.04761905,
   "selection": "HOME",
+  "selection_label": "Demo Home 6",
+  "selection_line": null,
   "settlement_note": null,
   "settlement_observed_at": "2026-09-18T12:36:00Z",
   "settlement_price": 0.42,
