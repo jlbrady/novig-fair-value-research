@@ -17,7 +17,7 @@ from pathlib import Path
 from nfr.domain import utc
 from nfr.providers import normalize
 from nfr.sports import profile
-from nfr.storage import dumps
+from nfr.storage import dumps, iter_raw_lines
 
 LEAGUES = ("NFL", "MLB", "WTA", "EPL")
 # Counts depend on this limit because a wider gap can span an unobserved move; the
@@ -48,7 +48,7 @@ def market_key(market):
 
 def series_from_saved(root):
     series = defaultdict(list)
-    for line in (root / "raw/owls_insight.jsonl").open():
+    for line in iter_raw_lines(root / "raw", "owls_insight"):
         record = json.loads(line)
         league = league_of(record.get("metadata"))
         if not league or (record.get("metadata") or {}).get("route") == "availability_probe":

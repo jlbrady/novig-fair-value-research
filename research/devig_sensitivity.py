@@ -21,6 +21,8 @@ import statistics
 from collections import defaultdict
 from pathlib import Path
 
+from nfr.storage import iter_raw_lines
+
 RAW = Path("data/raw/owls_insight.jsonl")
 OUT = Path("data/derived/devig_sensitivity.json")
 MODEL_RISK_ALLOWANCE = 0.01
@@ -181,51 +183,62 @@ def summarize(rows):
     return out
 
 
+def _raw_lines(path):
+    """One named file, or every owls_insight segment (bug hunt M6)."""
+
+    if path:
+        with Path(path).open() as handle:
+            yield from handle
+    else:
+        yield from iter_raw_lines(RAW.parent, "owls_insight")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--raw", default=str(RAW))
+    parser.add_argument(
+        "--raw", default=None, help="one raw file; default: every owls_insight segment"
+    )
     parser.add_argument("--out", default=str(OUT))
     args = parser.parse_args(argv)
 
     seen, rows, leagues = set(), [], defaultdict(int)
-    with Path(args.raw).open() as handle:
-        for line in handle:
-            record = json.loads(line)
-            route = record.get("metadata", {}).get("route", "")
-            if not route.endswith("/realtime"):
+    for line in _raw_lines(args.raw):
+        record = json.loads(line)
+        route = record.get("metadata", {}).get("route", "")
+        if not route.endswith("/realtime"):
+            continue
+        league = route.split("/")[3]
+        try:
+            payload = json.loads(record["payload"])
+        except (KeyError, json.JSONDecodeError):
+            continue
+        for quote in quotes_from_payload(payload, league):
+            key = (
+                quote["league"],
+                quote["event_id"],
+                quote["market"],
+                quote["points"],
+                quote["prices"],
+            )
+            if key in seen:
                 continue
-            league = route.split("/")[3]
-            try:
-                payload = json.loads(record["payload"])
-            except (KeyError, json.JSONDecodeError):
-                continue
-            for quote in quotes_from_payload(payload, league):
-                key = (
-                    quote["league"],
-                    quote["event_id"],
-                    quote["market"],
-                    quote["points"],
-                    quote["prices"],
-                )
-                if key in seen:
-                    continue
-                seen.add(key)
-                methods, spread = method_spread(quote["prices"])
-                leagues[quote["league"]] += 1
-                rows.append(
-                    {
-                        **quote,
-                        "methods": methods,
-                        "spread": spread,
-                        # The favorite's implied probability locates the quote on the price
-                        # grid, which is what actually drives method sensitivity.
-                        "favorite_implied": max(quote["prices"]),
-                        "vig": sum(quote["prices"]) - 1.0,
-                    }
-                )
+            seen.add(key)
+            methods, spread = method_spread(quote["prices"])
+            leagues[quote["league"]] += 1
+            rows.append(
+                {
+                    **quote,
+                    "methods": methods,
+                    "spread": spread,
+                    # The favorite's implied probability locates the quote on the price
+                    # grid, which is what actually drives method sensitivity.
+                    "favorite_implied": max(quote["prices"]),
+                    "vig": sum(quote["prices"]) - 1.0,
+                }
+            )
 
     result = {
-        "source": str(args.raw),
+        "source": str(args.raw or f"{RAW.parent}/owls_insight*"),
         "model_risk_allowance": MODEL_RISK_ALLOWANCE,
         "by_league": dict(sorted(leagues.items())),
         "overall": summarize(rows),

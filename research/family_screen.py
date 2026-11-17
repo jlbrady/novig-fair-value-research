@@ -21,7 +21,7 @@ from pathlib import Path
 
 import httpx
 
-from nfr.storage import Store, dumps
+from nfr.storage import Store, dumps, iter_raw_lines
 
 BASE = "https://external-api.kalshi.com/trade-api/v2"
 MAPPINGS = Path("config/research_mappings.json")
@@ -187,9 +187,9 @@ def saved_pages(root=Path("data"), purpose="family_screen"):
     recent), because separate runs scanned different closing windows and merging them would
     not be the sample the artifact recorded.
     """
-    path = Path(root) / "raw" / "kalshi_rest.jsonl"
     runs, current = [], []
-    for line in path.open():
+    # Every segment, not only the live file (which holds at most ~1 h since rotation).
+    for line in iter_raw_lines(Path(root) / "raw", "kalshi_rest"):
         record = json.loads(line)
         if (record.get("metadata") or {}).get("purpose") != purpose:
             continue

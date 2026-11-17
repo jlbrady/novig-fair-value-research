@@ -460,7 +460,10 @@ def raw_lines(raw_dir: Path, stream: str = "kalshi_rest"):
     Mirrors ``nfr.storage.iter_raw_lines`` so this script stays standard-library only.
     """
 
-    rotated = sorted([*raw_dir.glob(f"{stream}-*.jsonl.gz"), *raw_dir.glob(f"{stream}-*.jsonl")])
+    compressed = sorted(raw_dir.glob(f"{stream}-*.jsonl.gz"))
+    done = {path.with_suffix("") for path in compressed}
+    pending = [p for p in raw_dir.glob(f"{stream}-*.jsonl") if p not in done]
+    rotated = sorted([*compressed, *pending])
     live = raw_dir / f"{stream}.jsonl"
     for path in [*rotated, *([live] if live.exists() else [])]:
         opener = gzip.open if path.suffix == ".gz" else open

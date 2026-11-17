@@ -20,7 +20,7 @@ from nfr.domain import Market
 from nfr.fair_value import estimate
 from nfr.providers import normalize
 from nfr.sports import profile
-from nfr.storage import dumps
+from nfr.storage import dumps, iter_raw_lines
 
 RAW = Path("data/raw/owls_insight.jsonl")
 MAPPINGS = Path("config/research_mappings.json")
@@ -108,7 +108,9 @@ def summarise(series):
 
 
 def main():
-    records = [json.loads(line) for line in RAW.read_text().splitlines() if line.strip()]
+    records = [
+        json.loads(line) for line in iter_raw_lines(RAW.parent, "owls_insight") if line.strip()
+    ]
     report = {"generated_at": datetime.now(UTC).isoformat(), "raw_records": len(records)}
     strikes = {}
     for mapping in load_mappings():
