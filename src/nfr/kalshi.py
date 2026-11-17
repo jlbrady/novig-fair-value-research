@@ -8,6 +8,7 @@ from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from time import time
 from urllib.parse import urlsplit
 
+import httpx
 import websockets
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
@@ -204,6 +205,15 @@ class Book:
         }
 
 
+class KalshiReadError(RuntimeError):
+    """A Kalshi read that produced no usable response: transport failure or non-JSON body.
+
+    A ``RuntimeError`` so every caller that already treats a non-200 read as a per-request
+    failure (skip that series/ticker this cycle) treats these the same way instead of the
+    exception escaping and aborting the whole scan cycle (bug hunt H3).
+    """
+
+
 class KalshiClient:
     """GET and signed WebSocket capture only; no order submission methods."""
 
@@ -225,7 +235,10 @@ class KalshiClient:
             raise ValueError("use a relative route and separate params")
         url = self.settings.kalshi_api_base + route
         headers = self.auth().headers("GET", urlsplit(url).path) if private else {}
-        response = await self.http.get(url, params=params, headers=headers)
+        try:
+            response = await self.http.get(url, params=params, headers=headers)
+        except httpx.HTTPError as error:
+            raise KalshiReadError(f"Kalshi read failed: {type(error).__name__}") from error
         received = datetime.now(UTC)
         self.store.raw(
             "kalshi_rest",
@@ -249,7 +262,12 @@ class KalshiClient:
         )
         if response.status_code != 200:
             raise RuntimeError(f"Kalshi read HTTP {response.status_code}; response retained")
-        return response.json()
+        try:
+            return response.json()
+        except ValueError as error:
+            raise KalshiReadError("Kalshi read returned a non-JSON body; response retained") from (
+                error
+            )
 
     async def events(self, **filters):
         return await self.get("/events", filters)
