@@ -249,3 +249,16 @@ def test_an_entry_is_never_its_own_close(store):
 
     [item] = closing_line.report(now=START + timedelta(hours=1))["items"]
     assert item["status"] == "censored" and item["net_clv"] is None
+
+
+def test_closing_line_cache_is_bounded_and_computes_each_key_once(store):
+    # Bug hunt M14: every distinct public query added a cache entry forever, and one global
+    # lock queued all requests behind any compute.
+    from nfr.api import routes
+
+    calls = []
+    for index in range(routes.CLOSING_LINE_CACHE_MAX + 10):
+        routes._cached_report(("k", index), lambda index=index: calls.append(index) or index)
+    assert len(routes._closing_line_cache) == routes.CLOSING_LINE_CACHE_MAX
+    assert routes._cached_report(("k", 41), lambda: calls.append("again")) == 41
+    assert "again" not in calls
