@@ -80,6 +80,7 @@ EVALUATION_STAKE = Decimal("10.00")
 KALSHI_DISCOVERY_INTERVAL_SECONDS = 1.1
 KALSHI_429_RETRY_DELAY_SECONDS = 2.0
 KALSHI_MAX_DISCOVERY_ATTEMPTS = 2
+KALSHI_MAX_PAGES_PER_SERIES = 4
 ADAPTIVE_SETTLEMENT_RESERVE = 3
 UPCOMING_PRIORITY_SECONDS = 6 * 3600
 # An active opportunity not observed for this long is expired (it reactivates on the next
@@ -721,6 +722,39 @@ def stored_next_events(path=OUT):
     return dict(values) if isinstance(values, dict) else {}
 
 
+async def _read_market_page(client, budget, ticker, cursor, index, errors, retries):
+    """One ``/markets`` page of an open series, with one 429 retry; ``None`` on failure."""
+
+    params = {"series_ticker": ticker, "status": "open", "limit": 1000}
+    if cursor:
+        params["cursor"] = cursor
+    for attempt in range(KALSHI_MAX_DISCOVERY_ATTEMPTS):
+        try:
+            budget.reserve("kalshi_rest")
+            return await client.markets(**params)
+        except BudgetExceeded as error:
+            errors.append({"poll": index, "series": ticker, "error": f"budget: {error}"[:100]})
+            return None
+        except RuntimeError as error:
+            message = str(error)
+            if "HTTP 429" in message and attempt + 1 < KALSHI_MAX_DISCOVERY_ATTEMPTS:
+                retries.append(
+                    {
+                        "poll": index,
+                        "series": ticker,
+                        "attempt": attempt + 1,
+                        "delay_seconds": KALSHI_429_RETRY_DELAY_SECONDS,
+                        "error": message[:80],
+                    }
+                )
+                await asyncio.sleep(KALSHI_429_RETRY_DELAY_SECONDS)
+                continue
+            errors.append({"poll": index, "series": ticker, "error": message[:80]})
+            await asyncio.sleep(KALSHI_DISCOVERY_INTERVAL_SECONDS)
+            return None
+    return None
+
+
 async def run(
     polls=1,
     interval=60.0,
@@ -812,49 +846,45 @@ async def run(
             deferred_series_by_league = plan["deferred_by_league"]
             adaptive_runs.append(plan)
             markets = []
-            for ticker in series:
-                payload = None
-                for attempt in range(KALSHI_MAX_DISCOVERY_ATTEMPTS):
-                    try:
-                        budget.reserve("kalshi_rest")
-                        payload = await client.markets(
-                            series_ticker=ticker, status="open", limit=1000
-                        )
-                    except BudgetExceeded as error:
+            for position, ticker in enumerate(series):
+                # Follow the listing cursor (bug hunt H4: full college slates exceed one
+                # 1000-market page). A further page is read only while reads remain for every
+                # series still to list plus the settlement reserve, and at most
+                # KALSHI_MAX_PAGES_PER_SERIES pages; a cut-short listing is reported.
+                page_cursor = None
+                for page in range(KALSHI_MAX_PAGES_PER_SERIES):
+                    if page and (
+                        budget.limits["kalshi_rest"] - budget.counts["kalshi_rest"]
+                        <= ADAPTIVE_SETTLEMENT_RESERVE + (len(series) - position - 1)
+                    ):
                         errors.append(
-                            {"poll": index, "series": ticker, "error": f"budget: {error}"[:100]}
+                            {
+                                "poll": index,
+                                "series": ticker,
+                                "error": "Kalshi discovery pagination incomplete: read budget",
+                            }
                         )
                         break
-                    except RuntimeError as error:
-                        message = str(error)
-                        if "HTTP 429" in message and attempt + 1 < KALSHI_MAX_DISCOVERY_ATTEMPTS:
-                            retries.append(
-                                {
-                                    "poll": index,
-                                    "series": ticker,
-                                    "attempt": attempt + 1,
-                                    "delay_seconds": KALSHI_429_RETRY_DELAY_SECONDS,
-                                    "error": message[:80],
-                                }
-                            )
-                            await asyncio.sleep(KALSHI_429_RETRY_DELAY_SECONDS)
-                            continue
-                        errors.append({"poll": index, "series": ticker, "error": message[:80]})
+                    payload = await _read_market_page(
+                        client, budget, ticker, page_cursor, index, errors, retries
+                    )
+                    if payload is None:
                         break
-                    break
-                if payload is None:
+                    markets += [
+                        m for m in payload.get("markets", []) if m.get("status") == "active"
+                    ]
+                    page_cursor = payload.get("cursor") or None
                     await asyncio.sleep(KALSHI_DISCOVERY_INTERVAL_SECONDS)
-                    continue
-                if payload.get("cursor"):
+                    if not page_cursor:
+                        break
+                else:
                     errors.append(
                         {
                             "poll": index,
                             "series": ticker,
-                            "error": "Kalshi discovery pagination incomplete at 1000 markets",
+                            "error": "Kalshi discovery pagination incomplete: page cap",
                         }
                     )
-                markets += [m for m in payload.get("markets", []) if m.get("status") == "active"]
-                await asyncio.sleep(KALSHI_DISCOVERY_INTERVAL_SECONDS)
             pairs = defaultdict(list)
             for quote in quotes:
                 pairs[quote.market.key].append(quote)
@@ -1026,7 +1056,11 @@ async def run(
                 "one provider realtime slate per league per cycle; the SDK route has no "
                 "date or cursor parameter"
             ),
-            "venue_pagination": "one 1000-market page per selected series; cursor is reported",
+            "venue_pagination": (
+                f"up to {KALSHI_MAX_PAGES_PER_SERIES} 1000-market pages per selected series "
+                "while reads remain for the other series and settlement; a cut-short listing "
+                "is reported in errors"
+            ),
             "integer_and_quarter_lines": "unsupported (push/split lifecycle)",
             "soccer_three_way": "unsupported (draw payout not modeled)",
             "exceptional_settlement": "tracked as unresolved, never inferred",
