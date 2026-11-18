@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import Numeric, func, select
@@ -144,6 +144,11 @@ class MarketRepository:
         return self.session.get(MarketRow, market_id)
 
 
+# A stored observation is written within one runner cycle of its ``observed_at``.
+METRICS_RESCAN_OVERLAP = timedelta(minutes=10)
+METRICS_MEMO_MAX = 20_000
+
+
 class OpportunityRepository:
     def __init__(self, session: Session):
         self.session = session
@@ -259,7 +264,7 @@ class OpportunityRepository:
         ).all()
         return [(opportunity, observation) for opportunity, observation in rows], int(total or 0)
 
-    def metrics(self, opportunity_ids: list[str]) -> dict[str, dict]:
+    def metrics(self, opportunity_ids: list[str], memo: dict | None = None) -> dict[str, dict]:
         if not opportunity_ids:
             return {}
         result: dict[str, dict] = {
@@ -284,37 +289,40 @@ class OpportunityRepository:
         ):
             result[opportunity_id]["observation_count"] = int(observations)
             result[opportunity_id]["latest_observation_at"] = latest
-        for opportunity_id, best_edge, best_return in self.session.execute(
-            select(
-                ObservationRow.opportunity_id,
-                func.max(func.cast(ObservationRow.probability_edge, Numeric(18, 8))),
-                func.max(func.cast(ObservationRow.expected_return, Numeric(18, 8))),
-            )
-            .where(ObservationRow.opportunity_id.in_(opportunity_ids))
-            .group_by(ObservationRow.opportunity_id)
-        ):
+        # Best edge/return and its time, from one narrow pass that resumes where the previous
+        # call stopped when the caller keeps a ``memo`` (the API does). Re-reading every
+        # observation of 200 opportunities, three times, cost 60-90 s per page on the
+        # production store once it outgrew memory (2026-11-18).
+        state = memo if memo is not None else {}
+        bind_key = str(self.session.get_bind().url)
+        for opportunity_id in opportunity_ids:
+            key = (bind_key, opportunity_id)
+            best_edge, best_return, best_at, scanned = state.get(key, (None, None, None, None))
+            statement = select(
+                ObservationRow.observed_at,
+                ObservationRow.probability_edge,
+                ObservationRow.expected_return,
+            ).where(ObservationRow.opportunity_id == opportunity_id)
+            if scanned is not None:
+                statement = statement.where(
+                    ObservationRow.observed_at >= scanned - METRICS_RESCAN_OVERLAP
+                )
+            for observed_at, edge, expected in self.session.execute(statement):
+                scanned = observed_at if scanned is None else max(scanned, observed_at)
+                if edge is not None and (best_edge is None or edge > best_edge):
+                    best_edge = edge
+                if expected is not None and (
+                    best_return is None
+                    or expected > best_return
+                    or (expected == best_return and observed_at < best_at)
+                ):
+                    best_return, best_at = expected, observed_at
+            state[key] = (best_edge, best_return, best_at, scanned)
+            if memo is not None and len(memo) > METRICS_MEMO_MAX:
+                memo.pop(next(iter(memo)))
             result[opportunity_id]["best_probability_edge"] = best_edge
             result[opportunity_id]["best_expected_return"] = best_return
-        # The best observation's time, ranked in SQL over just these opportunities (the
-        # previous version pulled every one of their observations into Python).
-        ranked = (
-            select(
-                ObservationRow.opportunity_id.label("opportunity_id"),
-                ObservationRow.observed_at.label("observed_at"),
-                func.row_number()
-                .over(
-                    partition_by=ObservationRow.opportunity_id,
-                    order_by=func.cast(ObservationRow.expected_return, Numeric(18, 8)).desc(),
-                )
-                .label("rank"),
-            )
-            .where(ObservationRow.opportunity_id.in_(opportunity_ids))
-            .subquery()
-        )
-        for opportunity_id, observed_at in self.session.execute(
-            select(ranked.c.opportunity_id, ranked.c.observed_at).where(ranked.c.rank == 1)
-        ):
-            result[opportunity_id]["best_observed_at"] = observed_at
+            result[opportunity_id]["best_observed_at"] = best_at
         for opportunity_id, trades in self.session.execute(
             select(DemoTradeRow.opportunity_id, func.count())
             .where(DemoTradeRow.opportunity_id.in_(opportunity_ids))
