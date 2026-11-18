@@ -360,6 +360,8 @@ def test_a_first_build_that_is_slow_or_fails_answers_503_without_holding_the_req
     assert slow.value.status_code == 503 and "still being built" in slow.value.detail
     release.set()
 
+    monkeypatch.setattr(routes, "CLOSING_LINE_FIRST_WAIT_SECONDS", 5.0)  # fails at once
+
     def broken():
         raise RuntimeError("disk on fire")
 
