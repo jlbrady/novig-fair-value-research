@@ -109,10 +109,14 @@ def test_api_serves_trade_report(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 't.db'}")
     db.init_db()
     routes._closing_line_cache.clear()
+    routes._closing_line_memos.clear()
+    routes._closing_line_errors.clear()
     process_scan_rows([qualifying_row(line_source="main")], now=NOW)
 
     body = TestClient(create_app()).get("/api/v1/evaluation/closing-line/trades").json()
     routes._closing_line_cache.clear()
+    routes._closing_line_memos.clear()
+    routes._closing_line_errors.clear()
 
     assert body["methodology_version"] == "clv-trades-v2"
     [item] = body["items"]

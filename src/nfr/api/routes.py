@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 import time
@@ -55,6 +56,7 @@ from nfr.persistence.repositories import (
 )
 from nfr.services import closing_line, performance
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 API_VERSION = "1.0.0"
 SERVICE_NAME = "nfr-fair-value-research"
@@ -601,47 +603,96 @@ def performance_series(
     ]
 
 
-# The report reads every candidate's observation history, which costs seconds on the 1-CPU
-# server, and the runner adds data only once a minute. Dashboards poll every 30 s, so a
-# short TTL cache bounds the work to about one computation per minute regardless of viewers.
-# ``generated_at`` in the payload tells clients how old the figure is.
-CLOSING_LINE_TTL_SECONDS = 60.0
+# The report reads candidates' observation histories: minutes on the 1-CPU, 2 GB server
+# once the store outgrew memory (2026-11-18), against a runner that adds data once a minute.
+# So no request ever waits on a rebuild that is already answerable from cache:
+#
+# * a fresh cached report is returned as is;
+# * a stale one is returned at once while one background thread rebuilds it
+#   (stale-while-revalidate; ``generated_at`` in the payload says how old it is);
+# * with nothing cached yet, the request waits at most CLOSING_LINE_FIRST_WAIT_SECONDS for
+#   the first build and otherwise answers 503, instead of holding a worker thread for the
+#   whole build (requests queued behind it starved every other endpoint).
+#
+# The rebuild opens its own read-only session: the request's session ends with the request.
+CLOSING_LINE_TTL_SECONDS = 120.0
+CLOSING_LINE_FIRST_WAIT_SECONDS = 10.0
 _closing_line_cache: OrderedDict[tuple, tuple[float, object]] = OrderedDict()
-# Guards the cache and the in-flight table only; never held during a compute (bug hunt M14).
+# Guards the cache, the in-flight table and the last errors only; never held during a
+# compute (bug hunt M14).
 _closing_line_lock = threading.Lock()
-_closing_line_inflight: dict[tuple, threading.Lock] = {}
+_closing_line_inflight: dict[tuple, threading.Event] = {}
+_closing_line_errors: dict[tuple, str] = {}
 # Distinct query parameters are public input: bound the number of cached reports.
 CLOSING_LINE_CACHE_MAX = 32
+# One incremental memo per report configuration (closing_line.ReportMemo), bounded likewise.
+_closing_line_memos: OrderedDict[tuple, closing_line.ReportMemo] = OrderedDict()
+
+
+def _report_memo(key: tuple) -> closing_line.ReportMemo:
+    with _closing_line_lock:
+        memo = _closing_line_memos.get(key)
+        if memo is None:
+            memo = _closing_line_memos[key] = closing_line.ReportMemo()
+        _closing_line_memos.move_to_end(key)
+        while len(_closing_line_memos) > CLOSING_LINE_CACHE_MAX:
+            _closing_line_memos.popitem(last=False)
+        return memo
+
+
+def _rebuild_report(key: tuple, compute, done: threading.Event) -> None:
+    try:
+        report = compute()
+    except Exception as error:  # kept for the next request; any stale copy stays served
+        logger.exception("closing-line report %r failed to build", key)
+        with _closing_line_lock:
+            _closing_line_errors[key] = f"{type(error).__name__}: {error}"
+            _closing_line_inflight.pop(key, None)
+        done.set()
+        return
+    with _closing_line_lock:
+        now = time.monotonic()
+        _closing_line_cache[key] = (now + CLOSING_LINE_TTL_SECONDS, report)
+        _closing_line_cache.move_to_end(key)
+        _closing_line_errors.pop(key, None)
+        _closing_line_inflight.pop(key, None)
+        while len(_closing_line_cache) > CLOSING_LINE_CACHE_MAX:
+            _closing_line_cache.popitem(last=False)
+    done.set()
 
 
 def _cached_report(key: tuple, compute):
-    """Serve a fresh cached report, else compute it once per key (single flight)."""
+    """Serve the cached report; rebuild it in the background at most once per key."""
 
     with _closing_line_lock:
         hit = _closing_line_cache.get(key)
-        if hit is not None and time.monotonic() < hit[0]:
+        if hit is not None:
             _closing_line_cache.move_to_end(key)
-            return hit[1]
-        key_lock = _closing_line_inflight.setdefault(key, threading.Lock())
-    with key_lock:
-        with _closing_line_lock:
-            hit = _closing_line_cache.get(key)
-            if hit is not None and time.monotonic() < hit[0]:
+            if time.monotonic() < hit[0]:
                 return hit[1]
-        try:
-            report = compute()
-        finally:
-            with _closing_line_lock:
-                _closing_line_inflight.pop(key, None)
-        with _closing_line_lock:
-            now = time.monotonic()
-            _closing_line_cache[key] = (now + CLOSING_LINE_TTL_SECONDS, report)
-            _closing_line_cache.move_to_end(key)
-            for stale in [k for k, (expiry, _) in _closing_line_cache.items() if expiry <= now]:
-                del _closing_line_cache[stale]
-            while len(_closing_line_cache) > CLOSING_LINE_CACHE_MAX:
-                _closing_line_cache.popitem(last=False)
-        return report
+        done = _closing_line_inflight.get(key)
+        if done is None:
+            done = _closing_line_inflight[key] = threading.Event()
+            threading.Thread(
+                target=_rebuild_report,
+                args=(key, compute, done),
+                name=f"closing-line-{key[0]}",
+                daemon=True,
+            ).start()
+    if hit is not None:
+        return hit[1]
+    done.wait(CLOSING_LINE_FIRST_WAIT_SECONDS)
+    with _closing_line_lock:
+        hit = _closing_line_cache.get(key)
+        error = _closing_line_errors.get(key)
+    if hit is not None:
+        return hit[1]
+    detail = (
+        f"closing-line report failed to build ({error}); retried on the next request"
+        if error
+        else "closing-line report is still being built; retry shortly"
+    )
+    raise HTTPException(status_code=503, detail=detail, headers={"Retry-After": "30"})
 
 
 @router.get("/paper/maker/orders", response_model=PaperOrderReportDTO)
@@ -703,7 +754,6 @@ def maker_orders(
 
 @router.get("/evaluation/closing-line/trades", response_model=TradeClosingLineReportDTO)
 def trade_closing_line_report(
-    session: SessionDep,
     environment: str | None = None,
     close_window_minutes: Annotated[int, Query(ge=1, le=180)] = 30,
 ) -> TradeClosingLineReportDTO:
@@ -721,7 +771,6 @@ def trade_closing_line_report(
             closing_line.trade_report(
                 environment=resolved,
                 close_window=timedelta(minutes=close_window_minutes),
-                session=session,
             )
         ),
     )
@@ -729,7 +778,6 @@ def trade_closing_line_report(
 
 @router.get("/evaluation/closing-line", response_model=ClosingLineReportDTO)
 def closing_line_report(
-    session: SessionDep,
     environment: str | None = None,
     lookback_days: Annotated[int, Query(ge=1, le=90)] = 30,
     close_window_minutes: Annotated[int, Query(ge=1, le=180)] = 30,
@@ -749,6 +797,7 @@ def closing_line_report(
     if entered_after is not None:
         entered_after = entered_after.astimezone(UTC)  # one cache key per instant
     key = (resolved, lookback_days, close_window_minutes, limit, entered_after)
+    memo = _report_memo((resolved, close_window_minutes, entered_after))
     return _cached_report(
         key,
         lambda: ClosingLineReportDTO.model_validate(
@@ -758,7 +807,7 @@ def closing_line_report(
                 close_window=timedelta(minutes=close_window_minutes),
                 limit=limit,
                 entered_after=entered_after,
-                session=session,
+                memo=memo,
             )
         ),
     )
