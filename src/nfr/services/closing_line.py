@@ -272,6 +272,67 @@ def _proportional_event_mean(closed: list[dict[str, Any]]) -> Decimal | None:
     return _mean([_mean(values) for values in by_event.values()])
 
 
+# A stored observation is written within one runner cycle of its ``observed_at``; rescanning
+# this much history covers a late write without re-reading a side's whole history.
+ENTRY_RESCAN_OVERLAP = timedelta(minutes=10)
+# After this long past the start no observation before the start can still arrive, so a
+# side's evaluation can no longer change.
+FINAL_AFTER_START = timedelta(minutes=30)
+
+
+class ReportMemo:
+    """Incremental state that lets repeated :func:`report` calls skip settled work.
+
+    Re-reading every candidate's full observation history costs minutes once the store is
+    larger than memory (1.5M rows on the production server, 2026-11-18), so a long-running
+    caller (the API) keeps one memo per report configuration:
+
+    * ``final``: the evaluation of a side whose event started at least
+      :data:`FINAL_AFTER_START` ago. Nothing it depends on can change any more.
+    * ``entries``: for a side not yet final, its entry observation id once found, else how far
+      its history has been scanned without finding one; the next call scans only newer rows.
+
+    The result is identical to a call without a memo. Entries no longer seen are dropped, so
+    the memo stays bounded by the report's lookback.
+    """
+
+    def __init__(self) -> None:
+        self.final: dict[str, dict[str, Any] | None] = {}
+        self.entries: dict[str, tuple[str | None, datetime | None]] = {}
+
+
+def _first_fee_clearing(
+    scoped,
+    opportunity_id: str,
+    *,
+    before: datetime,
+    not_before: datetime | None,
+    basis: str,
+) -> tuple[ObservationRow | None, datetime | None]:
+    """The side's first fee-clearing observation in ``[not_before, before)``, streamed.
+
+    Returns it (or ``None``) and the latest ``observed_at`` read, so a later call can resume.
+    """
+
+    statement = (
+        select(ObservationRow)
+        .where(
+            ObservationRow.opportunity_id == opportunity_id,
+            ObservationRow.observed_at < before,
+        )
+        .order_by(ObservationRow.observed_at)
+        .execution_options(yield_per=500)
+    )
+    if not_before is not None:
+        statement = statement.where(ObservationRow.observed_at >= not_before)
+    latest = None
+    for observation in scoped.scalars(statement):
+        latest = observation.observed_at
+        if _fee_clearing(observation, basis):
+            return observation, latest
+    return None, latest
+
+
 def report(
     *,
     environment: str = "live",
@@ -282,11 +343,16 @@ def report(
     entered_after: datetime | None = None,
     session=None,
     basis: str = "robust",
+    memo: ReportMemo | None = None,
 ) -> dict[str, Any]:
     """CLV evaluation of fee-clearing candidates for events starting inside ``lookback``.
 
     ``entered_after`` ignores entry observations before that instant, so the report can be
     restricted to data recorded after a pricing fix (close observations are unaffected).
+
+    ``memo`` carries settled work between calls with the same ``environment``,
+    ``close_window``, ``entered_after`` and ``basis`` (see :class:`ReportMemo`); the caller
+    must not share one memo between configurations.
     """
 
     now = now or datetime.now(UTC)
@@ -305,36 +371,61 @@ def report(
         if environment != "all":
             statement = statement.where(OpportunityRow.data_environment == environment)
         items: list[dict[str, Any]] = []
+        state = memo or ReportMemo()
+        final: dict[str, dict[str, Any] | None] = {}
+        entries: dict[str, tuple[str | None, datetime | None]] = {}
         for opportunity, market, event in scoped.execute(statement).all():
-            observations = scoped.scalars(
-                select(ObservationRow)
-                .where(ObservationRow.opportunity_id == opportunity.opportunity_id)
-                .order_by(ObservationRow.observed_at)
-            ).all()
-            if entered_after is not None:
-                observations = [o for o in observations if o.observed_at >= entered_after]
-            if not any(_fee_clearing(observation, basis) for observation in observations):
-                continue
-            # Close candidates include observations that never had a positive raw edge and so
-            # carry no opportunity id; read them by market side, newest first, before start.
-            recent = scoped.scalars(
-                select(ObservationRow)
-                .where(
-                    ObservationRow.market_id == market.market_id,
-                    ObservationRow.selection == opportunity.selection,
-                    ObservationRow.observed_at < event.scheduled_start,
-                )
-                .order_by(ObservationRow.observed_at.desc())
-                .limit(CLOSE_SCAN_LIMIT)
-            ).all()
-            evaluated = evaluate_candidate(
-                list(observations),
-                list(recent),
-                scheduled_start=event.scheduled_start,
-                now=now,
-                close_window=close_window,
-                basis=basis,
-            )
+            key = opportunity.opportunity_id
+            settled = now >= event.scheduled_start + FINAL_AFTER_START
+            if key in state.final:
+                evaluated = final[key] = state.final[key]
+            else:
+                entry_id, scanned = state.entries.get(key, (None, None))
+                entry = scoped.get(ObservationRow, entry_id) if entry_id else None
+                if entry is None:
+                    floors = [moment for moment in (entered_after,) if moment is not None]
+                    if scanned is not None:
+                        floors.append(scanned - ENTRY_RESCAN_OVERLAP)
+                    entry, latest = _first_fee_clearing(
+                        scoped,
+                        key,
+                        before=event.scheduled_start,
+                        not_before=max(floors) if floors else None,
+                        basis=basis,
+                    )
+                    seen = [moment for moment in (scanned, latest) if moment is not None]
+                    scanned = max(seen) if seen else None
+                entries[key] = (entry.observation_id if entry else None, scanned)
+                if entry is None:
+                    evaluated = None
+                else:
+                    # Close candidates include observations that never had a positive raw
+                    # edge and so carry no opportunity id; read them by market side, newest
+                    # first, before start. Not needed before the start.
+                    recent = (
+                        scoped.scalars(
+                            select(ObservationRow)
+                            .where(
+                                ObservationRow.market_id == market.market_id,
+                                ObservationRow.selection == opportunity.selection,
+                                ObservationRow.observed_at < event.scheduled_start,
+                            )
+                            .order_by(ObservationRow.observed_at.desc())
+                            .limit(CLOSE_SCAN_LIMIT)
+                        ).all()
+                        if now >= event.scheduled_start
+                        else []
+                    )
+                    evaluated = evaluate_candidate(
+                        [entry],
+                        list(recent),
+                        scheduled_start=event.scheduled_start,
+                        now=now,
+                        close_window=close_window,
+                        basis=basis,
+                    )
+                if settled:
+                    final[key] = evaluated
             if evaluated is None:
                 continue
             items.append(
@@ -354,6 +445,8 @@ def report(
                     **evaluated,
                 }
             )
+        if memo is not None:
+            memo.final, memo.entries = final, entries
         items.sort(key=lambda item: (item["scheduled_start"], item["venue_ticker"] or ""))
         leagues: dict[str, list[dict[str, Any]]] = defaultdict(list)
         families: dict[str, list[dict[str, Any]]] = defaultdict(list)

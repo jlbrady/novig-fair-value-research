@@ -23,8 +23,12 @@ def store(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'clv.db'}")
     db.init_db()
     routes._closing_line_cache.clear()  # process-wide cache must not leak between stores
+    routes._closing_line_memos.clear()
+    routes._closing_line_errors.clear()
     yield tmp_path
     routes._closing_line_cache.clear()
+    routes._closing_line_memos.clear()
+    routes._closing_line_errors.clear()
 
 
 def observed(index, minutes_before_start, **overrides):
@@ -183,6 +187,8 @@ def test_api_caches_the_report_for_a_short_ttl(store, monkeypatch):
     from nfr.api import routes
 
     routes._closing_line_cache.clear()
+    routes._closing_line_memos.clear()
+    routes._closing_line_errors.clear()
     calls = []
     real = closing_line.report
     monkeypatch.setattr(routes.closing_line, "report", lambda **kw: calls.append(1) or real(**kw))
@@ -191,10 +197,14 @@ def test_api_caches_the_report_for_a_short_ttl(store, monkeypatch):
         client.get("/api/v1/evaluation/closing-line")
         monkeypatch.setattr(routes, "CLOSING_LINE_TTL_SECONDS", 0.0)
         routes._closing_line_cache.clear()
+        routes._closing_line_memos.clear()
+        routes._closing_line_errors.clear()
         client.get("/api/v1/evaluation/closing-line")
 
     assert len(calls) == 2
     routes._closing_line_cache.clear()
+    routes._closing_line_memos.clear()
+    routes._closing_line_errors.clear()
 
 
 def test_entered_after_ignores_earlier_entries(store):
@@ -262,3 +272,97 @@ def test_closing_line_cache_is_bounded_and_computes_each_key_once(store):
     assert len(routes._closing_line_cache) == routes.CLOSING_LINE_CACHE_MAX
     assert routes._cached_report(("k", 41), lambda: calls.append("again")) == 41
     assert "again" not in calls
+
+
+def _without_generated_at(result):
+    return {key: value for key, value in result.items() if key != "generated_at"}
+
+
+def test_a_memo_gives_the_same_report_and_skips_settled_sides(store, monkeypatch):
+    # 2026-11-18: rebuilding from every candidate's full history took minutes on production;
+    # the memo resumes unsettled sides and never re-reads settled ones.
+    record.record_scan(
+        [
+            observed(0, 300, **edge("0.5100")),  # below the fee
+            observed(1, 200, **edge("0.5300")),  # entry for side 1
+            observed(1, 10, **edge("0.5250", ask="0.5100")),
+        ]
+    )
+    memo = closing_line.ReportMemo()
+    before = START - timedelta(minutes=100)
+    assert (
+        closing_line.report(now=before, memo=memo)["items"]
+        == closing_line.report(now=before)["items"]
+    )
+
+    # A side with no entry yet finds one written after the previous call.
+    record.record_scan([observed(0, 60, **edge("0.5400"))])
+    with_memo = closing_line.report(now=START - timedelta(minutes=50), memo=memo)
+    assert {item["entry_observed_at"] for item in with_memo["items"]} == {
+        (START - timedelta(minutes=m)).isoformat().replace("+00:00", "Z") for m in (200, 60)
+    }
+
+    settled = START + FINAL
+    assert _without_generated_at(closing_line.report(now=settled, memo=memo)) == (
+        _without_generated_at(closing_line.report(now=settled))
+    )
+    scans = []
+    real = closing_line._first_fee_clearing
+    monkeypatch.setattr(
+        closing_line, "_first_fee_clearing", lambda *a, **k: scans.append(1) or real(*a, **k)
+    )
+    again = closing_line.report(now=settled + timedelta(minutes=1), memo=memo)
+    assert scans == []
+    assert again["items"] == closing_line.report(now=settled + timedelta(minutes=1))["items"]
+
+
+FINAL = closing_line.FINAL_AFTER_START + timedelta(minutes=1)
+
+
+def test_a_stale_report_is_served_while_one_rebuild_runs_in_the_background(store, monkeypatch):
+    import threading
+
+    from nfr.api import routes
+
+    release = threading.Event()
+    calls = []
+
+    def slow():
+        calls.append(1)
+        release.wait(5)
+        return "new"
+
+    routes._closing_line_cache[("swr",)] = (0.0, "old")  # expired
+    assert routes._cached_report(("swr",), slow) == "old"
+    assert routes._cached_report(("swr",), slow) == "old"  # no second rebuild queued
+    release.set()
+    for _ in range(100):
+        if routes._closing_line_cache[("swr",)][1] == "new":
+            break
+        threading.Event().wait(0.02)
+    assert routes._cached_report(("swr",), slow) == "new"
+    assert calls == [1]
+
+
+def test_a_first_build_that_is_slow_or_fails_answers_503_without_holding_the_request(
+    store, monkeypatch
+):
+    import threading
+
+    from fastapi import HTTPException
+
+    from nfr.api import routes
+
+    monkeypatch.setattr(routes, "CLOSING_LINE_FIRST_WAIT_SECONDS", 0.05)
+    release = threading.Event()
+    with pytest.raises(HTTPException) as slow:
+        routes._cached_report(("slow",), lambda: release.wait(5) and "late")
+    assert slow.value.status_code == 503 and "still being built" in slow.value.detail
+    release.set()
+
+    def broken():
+        raise RuntimeError("disk on fire")
+
+    with pytest.raises(HTTPException) as failed:
+        routes._cached_report(("broken",), broken)
+    assert failed.value.status_code == 503 and "disk on fire" in failed.value.detail
