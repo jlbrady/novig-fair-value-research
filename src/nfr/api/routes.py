@@ -260,34 +260,94 @@ def health_clock() -> datetime:
     return datetime.now(UTC)
 
 
+# Table counts and the environment/source sets are full scans of a store larger than the
+# server's memory (20 s per health check on 2026-11-18). They only describe the store, so
+# they are cached for HEALTH_AGGREGATE_TTL_SECONDS and refreshed by one background thread
+# while the cached copy is served. Ingest freshness, what health is for, stays exact: the
+# newest ingest of each known source is an index seek on every call.
+HEALTH_AGGREGATE_TTL_SECONDS = 60.0
+_health_aggregates: dict[str, dict] = {}
+_health_lock = threading.Lock()
+_health_refreshing: set[str] = set()
+
+
+def _compute_health_aggregates(session) -> dict:
+    sources = sorted(
+        value for (value,) in session.execute(select(ObservationRow.source).distinct()).all()
+    )
+    return {
+        "at": time.monotonic(),
+        "counts": {
+            "opportunities": session.scalar(select(func.count()).select_from(OpportunityRow)) or 0,
+            "observations": session.scalar(select(func.count()).select_from(ObservationRow)) or 0,
+            "trades": session.scalar(select(func.count()).select_from(DemoTradeRow)) or 0,
+        },
+        "environments": {
+            value
+            for (value,) in session.execute(
+                select(ObservationRow.data_environment).distinct()
+            ).all()
+        },
+        "sources": sources,
+    }
+
+
+def _refresh_health_aggregates(key: str) -> None:
+    try:
+        with db.session_scope(read_only=True) as session:
+            value = _compute_health_aggregates(session)
+        with _health_lock:
+            _health_aggregates[key] = value
+    except Exception:  # the cached copy stays; the next health call retries
+        logger.exception("health aggregates failed to refresh")
+    finally:
+        with _health_lock:
+            _health_refreshing.discard(key)
+
+
+def _aggregates(session) -> dict:
+    key = str(session.get_bind().url)
+    with _health_lock:
+        cached = _health_aggregates.get(key)
+        if cached is not None:
+            if time.monotonic() - cached["at"] >= HEALTH_AGGREGATE_TTL_SECONDS and (
+                key not in _health_refreshing
+            ):
+                _health_refreshing.add(key)
+                threading.Thread(
+                    target=_refresh_health_aggregates, args=(key,), daemon=True
+                ).start()
+            return cached
+    value = _compute_health_aggregates(session)  # first call in this process
+    with _health_lock:
+        _health_aggregates[key] = value
+    return value
+
+
 def _health(session) -> HealthDTO:
     from nfr.runner import read_status
 
-    session.execute(select(func.count()).select_from(OpportunityRow))
+    session.execute(select(func.count()).select_from(OpportunityRow).limit(1))
     database = "ok"
-    counts = {
-        "opportunities": session.scalar(select(func.count()).select_from(OpportunityRow)) or 0,
-        "observations": session.scalar(select(func.count()).select_from(ObservationRow)) or 0,
-        "trades": session.scalar(select(func.count()).select_from(DemoTradeRow)) or 0,
-    }
+    aggregates = _aggregates(session)
+    counts = aggregates["counts"]
     schema_version = session.scalar(text("SELECT MAX(version) FROM schema_migrations"))
-    environments = {
-        value
-        for (value,) in session.execute(select(ObservationRow.data_environment).distinct()).all()
-    }
+    environments = set(aggregates["environments"])
     data_environment = (
         "none" if not environments else environments.pop() if len(environments) == 1 else "mixed"
     )
+    ingested_by_source = {}
+    for source in aggregates["sources"]:
+        ingested = session.scalar(
+            select(func.max(ObservationRow.ingested_at)).where(ObservationRow.source == source)
+        )
+        if ingested is not None:
+            ingested_by_source[source] = ingested.astimezone(UTC)
     last_ingest = {
-        source: ingested.astimezone(UTC).isoformat().replace("+00:00", "Z")
-        for source, ingested in session.execute(
-            select(ObservationRow.source, func.max(ObservationRow.ingested_at)).group_by(
-                ObservationRow.source
-            )
-        ).all()
-        if ingested is not None
+        source: moment.isoformat().replace("+00:00", "Z")
+        for source, moment in ingested_by_source.items()
     }
-    newest = session.scalar(select(func.max(ObservationRow.ingested_at)))
+    newest = max(ingested_by_source.values(), default=None)
     ingest_age = (
         max(0.0, (health_clock() - newest.astimezone(UTC)).total_seconds())
         if newest is not None
@@ -344,7 +404,9 @@ def list_opportunities(
     )
     repository = OpportunityRepository(session)
     pairs, total = repository.list(filters, limit, offset)
-    metrics = repository.metrics([opportunity.opportunity_id for opportunity, _ in pairs])
+    metrics = repository.metrics(
+        [opportunity.opportunity_id for opportunity, _ in pairs], memo=_metrics_memo
+    )
     items = []
     for opportunity, observation in pairs:
         event = session.get(EventRow, opportunity.event_id)
@@ -627,6 +689,8 @@ _closing_line_errors: dict[tuple, str] = {}
 CLOSING_LINE_CACHE_MAX = 32
 # One incremental memo per report configuration (closing_line.ReportMemo), bounded likewise.
 _closing_line_memos: OrderedDict[tuple, closing_line.ReportMemo] = OrderedDict()
+# Opportunity metrics resume per opportunity (OpportunityRepository.metrics).
+_metrics_memo: dict = {}
 
 
 def _report_memo(key: tuple) -> closing_line.ReportMemo:
