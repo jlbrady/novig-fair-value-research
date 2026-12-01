@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Rotate and gzip append-only JSONL logs so the server disk does not fill.
 #
-#   scripts/rotate_raw.sh [data-dir]         # default /opt/sillysportsdash/data
+#   scripts/rotate_raw.sh [data-dir]  (writes <data-dir>/ops/rotation.json on exit)
+#           # default /opt/sillysportsdash/data
 #   MIN_BYTES=100000000 scripts/rotate_raw.sh
 #
 # Rotated: every live `raw/<stream>.jsonl`, plus `normalized/quotes.jsonl`,
@@ -33,7 +34,18 @@ STAMP='-[0-9]{8}T[0-9]{6}Z'
 exec 9>/tmp/sillysportsdash-rotate.lock
 flock -n 9 || { echo "rotation already running"; exit 0; }
 
-log() { echo "$(date -u +%FT%TZ) $*"; }
+log() { echo "$(date -u +%FT%TZ) $*"; LAST="$*"; }
+LAST=""
+STARTED=$(date -u +%FT%TZ)
+# Status for the System page (scripts/host_agent.py reads it): written on every exit.
+record_status() {
+  local code=$? out="$DATA/ops/rotation.json"
+  mkdir -p "$DATA/ops" 2>/dev/null || return 0
+  printf '{"started_at":"%s","finished_at":"%s","exit_code":%d,"last_message":"%s"}\n' \
+    "$STARTED" "$(date -u +%FT%TZ)" "$code" "${LAST//\"/\'}" > "$out.tmp" 2>/dev/null &&
+    mv "$out.tmp" "$out" 2>/dev/null || true
+}
+trap record_status EXIT
 free_bytes() { df --output=avail -B1 "$1" | tail -1 | tr -d ' '; }
 
 # Compress one plain segment to <segment>.gz; leaves the plain segment if anything fails.

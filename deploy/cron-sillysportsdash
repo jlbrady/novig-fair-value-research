@@ -3,3 +3,5 @@
 17 * * * * root /opt/sillysportsdash/scripts/rotate_raw.sh >> /var/log/sillysportsdash-rotate.log 2>&1
 # Every 5 minutes: pause the runner below 3 GB free, resume above 6 GB (scripts/disk_guard.sh).
 */5 * * * * root /opt/sillysportsdash/scripts/disk_guard.sh >> /var/log/sillysportsdash-disk-guard.log 2>&1
+# Every minute: host snapshot for the System page (scripts/host_agent.py; errors only in the log).
+* * * * * root nice -n 10 /usr/bin/python3 /opt/sillysportsdash/scripts/host_agent.py >> /var/log/sillysportsdash-host-agent.log 2>&1

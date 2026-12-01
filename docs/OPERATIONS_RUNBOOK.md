@@ -249,3 +249,25 @@ record (decisions, rejections, open, settled, uncertain fills, realized P&L, dra
 frontend has no fixture for this surface, so in fixtures mode the panel states that operational
 monitoring needs the API rather than inventing a healthy system. `scripts/verify-integration.sh`
 asserts the panel renders from the live API.
+
+## 14. System health (server, storage, pipeline, budget, API)
+
+`GET /api/v1/system/health` is the end-to-end view behind SillySportsDash's **System** page. It
+returns a list of checks, each `ok`, `warn`, `critical` or `unknown` (no data is never shown as
+healthy), the overall `status` (the worst check), 24 h of server history in 10-minute buckets,
+a disk forecast, runner/pipeline state, request budget and the API's own report cache.
+
+Server measurements come from `scripts/host_agent.py`, run every minute by cron
+(`deploy/cron-sillysportsdash`) because the API container cannot see the machine. It writes
+`data/ops/host.json` and appends to `data/ops/host_history.jsonl` (7 days). It measures CPU
+(with the busiest processes, mapped to their container), memory, disk, systemd services,
+containers, the journal's 5-minute line rate, the TLS certificate, clock sync, storage
+(database, raw/normalized/derived logs, deploy backups) and the last run of
+`scripts/rotate_raw.sh` and `scripts/disk_guard.sh` (`data/ops/rotation.json`,
+`data/ops/disk_guard.json`). Its errors go to `/var/log/sillysportsdash-host-agent.log`.
+
+Thresholds live at the top of `src/nfr/api/system.py`; each names the failure it would have
+caught (2026-11-19: disk full, rsyslogd/journald at 100% CPU for nine days). `/api/v1/health`
+also reports `degraded` when the disk is under 4 GB free or the disk guard has paused the
+runner, so every research page's status pill shows a server fault too.
+

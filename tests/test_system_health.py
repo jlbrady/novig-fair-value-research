@@ -1,0 +1,258 @@
+"""System health judges the whole machine, not just the research tables.
+
+The 2026-11-19 incident is the reference case: disk full, rsyslogd and journald at 100% CPU
+logging each other's errors, and every research signal only saying "runner stale".
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from nfr.api import system
+from nfr.api.app import create_app
+from nfr.persistence import db
+
+NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+GB = 10**9
+
+
+def iso(moment: datetime) -> str:
+    return moment.isoformat().replace("+00:00", "Z")
+
+
+def host_snapshot(**overrides) -> dict:
+    snap = {
+        "schema": 1,
+        "collected_at": iso(NOW - timedelta(seconds=30)),
+        "cpu": {"count": 1, "busy_percent": 14.0, "load_1": 0.3},
+        "top_processes": [
+            {
+                "pid": 10,
+                "name": "python",
+                "cpu_percent": 9.0,
+                "container": "sillysportsdash-runner-1",
+            }
+        ],
+        "memory": {"total_bytes": 2 * GB, "available_bytes": 1 * GB},
+        "disk": {"total_bytes": 48 * GB, "free_bytes": 30 * GB, "used_bytes": 18 * GB},
+        "services": {"docker": "active", "nginx": "active", "cron": "active"},
+        "containers": [
+            {"service": "api", "name": "api-1", "running": True, "restart_count": 0},
+            {"service": "runner", "name": "runner-1", "running": True, "restart_count": 0},
+        ],
+        "logs": {"lines": 150, "error_lines": 0},
+        "tls": [{"domain": "example", "expires_at": iso(NOW + timedelta(days=60))}],
+        "time_synchronized": True,
+        "storage": {
+            "research_db_bytes": 7 * GB,
+            "research_db_wal_bytes": 50_000_000,
+            "backups_bytes": 3 * GB,
+            "backups": [{"kind": "research-pre", "count": 3, "newest": "research-pre-x.db.gz"}],
+        },
+        "jobs": {
+            "rotation": {"finished_at": iso(NOW - timedelta(minutes=40)), "exit_code": 0},
+            "disk_guard": {"checked_at": iso(NOW - timedelta(minutes=3)), "paused_by_guard": False},
+        },
+        "errors": [],
+    }
+    snap.update(overrides)
+    return snap
+
+
+def write_host(data: Path, snap: dict, history: list[dict] | None = None) -> None:
+    (data / "ops").mkdir(parents=True, exist_ok=True)
+    (data / "ops" / "host.json").write_text(json.dumps(snap))
+    if history is not None:
+        (data / "ops" / "host_history.jsonl").write_text(
+            "".join(json.dumps(point) + "\n" for point in history)
+        )
+
+
+def history(hours: int, cpu: float, free_start: int, free_end: int) -> list[dict]:
+    points = []
+    steps = hours * 60
+    for i in range(steps + 1):
+        points.append(
+            {
+                "at": iso(NOW - timedelta(minutes=steps - i)),
+                "cpu": cpu,
+                "mem_available": GB,
+                "mem_total": 2 * GB,
+                "disk_free": round(free_start + (free_end - free_start) * i / steps),
+                "db": 7 * GB,
+                "log_lines": 150,
+            }
+        )
+    return points
+
+
+RUNNER = {
+    "status": "waiting_interval",
+    "stale": False,
+    "heartbeat_age_seconds": 5,
+    "consecutive_failures": 0,
+    "cycles_completed": 100,
+    "cycles_failed": 0,
+    "budget": {
+        "limits": {"owls": 2160, "kalshi_rest": 7200},
+        "spent": {"owls": 500, "kalshi_rest": 700},
+    },
+}
+HEALTH = {"database": "ok", "last_ingest_at": {"owls_insight": iso(NOW - timedelta(seconds=40))}}
+
+
+def build(data: Path, health=HEALTH, runner=RUNNER):
+    return system.system_health(data, health, runner, {"reports": []}, now=NOW)
+
+
+def by_id(result) -> dict:
+    return {check.id: check for check in result.checks}
+
+
+def test_a_healthy_server_reports_ok_infrastructure(tmp_path):
+    write_host(tmp_path, host_snapshot(), history(24, 14.0, 31 * GB, 30 * GB))
+    checks = by_id(build(tmp_path))
+
+    for check_id in (
+        "host_agent",
+        "cpu",
+        "system_processes",
+        "memory",
+        "system_log",
+        "services",
+        "containers",
+        "tls",
+        "clock",
+        "disk",
+        "rotation",
+        "disk_guard",
+        "backups",
+    ):
+        assert checks[check_id].status == "ok", (check_id, checks[check_id])
+    assert "full in ~30 days" in checks["disk"].summary
+
+
+def test_the_november_incident_is_critical_and_names_the_cause(tmp_path):
+    snap = host_snapshot(
+        cpu={"count": 1, "busy_percent": 100.0},
+        top_processes=[
+            {"pid": 1, "name": "rsyslogd", "cpu_percent": 52.0, "container": None},
+            {"pid": 2, "name": "systemd-journal", "cpu_percent": 44.0, "container": None},
+        ],
+        disk={"total_bytes": 48 * GB, "free_bytes": 200_000_000},
+        logs={"lines": 300_000, "error_lines": 299_000, "last_error": "No space left on device"},
+    )
+    write_host(tmp_path, snap, history(24, 100.0, 3 * GB, 200_000_000))
+    result = build(tmp_path)
+    checks = by_id(result)
+
+    assert result.status == "critical"
+    assert checks["cpu"].status == "critical" and "rsyslogd" in checks["cpu"].detail
+    assert checks["system_processes"].status == "warn"
+    assert "rsyslogd at 52.0%" in checks["system_processes"].summary
+    assert checks["disk"].status == "critical"
+    assert checks["system_log"].status == "critical"
+    assert system.infra_degraded_reasons(tmp_path) == ["server disk nearly full (0.2 GB free)"]
+
+
+def test_without_a_host_snapshot_the_server_is_unknown_never_ok(tmp_path):
+    result = build(tmp_path)
+    checks = by_id(result)
+
+    assert checks["host_agent"].status == "unknown"
+    assert checks["disk"].status == "unknown"
+    assert result.status != "ok"
+    assert system.infra_degraded_reasons(tmp_path) == []
+
+
+def test_a_stale_snapshot_and_stopped_jobs_are_flagged(tmp_path):
+    snap = host_snapshot(
+        collected_at=iso(NOW - timedelta(minutes=20)),
+        containers=[{"service": "api", "running": True, "restart_count": 0}],
+        services={"docker": "active", "nginx": "failed"},
+        jobs={
+            "rotation": {"finished_at": iso(NOW - timedelta(hours=5)), "exit_code": 1},
+            "disk_guard": {"checked_at": iso(NOW - timedelta(minutes=2)), "paused_by_guard": True},
+        },
+    )
+    write_host(tmp_path, snap)
+    checks = by_id(build(tmp_path))
+
+    assert checks["host_agent"].status == "critical"
+    assert (
+        checks["containers"].status == "critical"
+        and "runner: missing" in checks["containers"].summary
+    )
+    assert checks["services"].status == "critical" and "nginx" in checks["services"].summary
+    assert checks["rotation"].status == "warn"
+    assert checks["disk_guard"].status == "critical"
+    assert "paused by the disk guard" in " ".join(system.infra_degraded_reasons(tmp_path))
+
+
+def test_pipeline_and_budget_checks(tmp_path):
+    write_host(tmp_path, host_snapshot())
+    (tmp_path / "derived").mkdir()
+    (tmp_path / "derived" / "board_census.json").write_text(
+        json.dumps(
+            {
+                "provider_rate_limits": {"NFL": {"x-ratelimit-remaining-month": "8000"}},
+                "owls_quota_guard": {"throttled": True},
+                "errors": ["owls NFL: 500"],
+            }
+        )
+    )
+    runner = RUNNER | {"stale": True, "status": "running"}
+    health = {"database": "ok", "last_ingest_at": {"owls_insight": iso(NOW - timedelta(hours=2))}}
+    checks = by_id(build(tmp_path, health=health, runner=runner))
+
+    assert checks["runner"].status == "critical"
+    assert checks["ingest_owls_insight"].status == "critical"
+    assert (
+        checks["owls_monthly"].status == "critical"
+        and "throttled" in checks["owls_monthly"].summary
+    )
+    assert checks["provider_errors"].status == "warn"
+    assert checks["budget_owls"].status == "ok"
+
+
+def test_disk_forecast_and_series():
+    points = history(10, 20.0, 20 * GB, 19 * GB)
+    forecast = system.disk_forecast(points, 19 * GB)
+    assert forecast["bytes_per_day"] == pytest.approx(2.4 * GB, rel=0.01)
+    assert forecast["days_until_full"] == pytest.approx(7.9, abs=0.1)
+    series = system.downsample(points)
+    assert len(series) in (60, 61)
+    assert series[-1].cpu_percent == 20.0 and series[-1].memory_available_percent == 50.0
+    assert system.disk_forecast(points[:10], None)["days_until_full"] is None
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'api.db'}")
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    db.init_db()
+    with TestClient(create_app()) as test_client:
+        yield test_client
+
+
+def test_endpoint_answers_and_health_reports_infra_faults(client, tmp_path):
+    body = client.get("/api/v1/system/health").json()
+    assert body["status"] in ("unknown", "warn", "critical")
+    assert {check["group"] for check in body["checks"]} >= {
+        "Server",
+        "Storage",
+        "Data pipeline",
+        "Request budget",
+        "API",
+    }
+
+    snap = host_snapshot(disk={"total_bytes": 48 * GB, "free_bytes": GB})
+    write_host(tmp_path / "data", snap)
+    health = client.get("/api/v1/health").json()
+    assert health["status"] == "degraded"
+    assert "server disk nearly full (1.0 GB free)" in health["degraded_reasons"]

@@ -71,6 +71,56 @@
         "title": "BudgetStatus",
         "type": "object"
       },
+      "Check": {
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "warn",
+              "critical",
+              "unknown"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "group",
+          "label",
+          "status",
+          "summary"
+        ],
+        "title": "Check",
+        "type": "object"
+      },
       "ClosingLineCohortDTO": {
         "additionalProperties": false,
         "description": "Aggregates for one cohort. Means are null until a candidate has closed.",
@@ -2781,6 +2831,85 @@
         "title": "RunnerHealth",
         "type": "object"
       },
+      "SeriesPoint": {
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "cpu_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Percent"
+          },
+          "database_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Database Bytes"
+          },
+          "disk_free_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disk Free Bytes"
+          },
+          "iowait_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Iowait Percent"
+          },
+          "log_lines": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Log Lines"
+          },
+          "memory_available_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Available Percent"
+          }
+        },
+        "required": [
+          "at"
+        ],
+        "title": "SeriesPoint",
+        "type": "object"
+      },
       "StrategyPerformanceDTO": {
         "additionalProperties": false,
         "properties": {
@@ -2907,6 +3036,96 @@
           "realized_return_fraction"
         ],
         "title": "StrategyVersionPerformanceDTO",
+        "type": "object"
+      },
+      "SystemHealthDTO": {
+        "properties": {
+          "api": {
+            "additionalProperties": true,
+            "title": "Api",
+            "type": "object"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/Check"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "disk_forecast": {
+            "additionalProperties": true,
+            "title": "Disk Forecast",
+            "type": "object"
+          },
+          "generated_at": {
+            "title": "Generated At",
+            "type": "string"
+          },
+          "host": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host"
+          },
+          "host_snapshot_age_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Snapshot Age Seconds"
+          },
+          "pipeline": {
+            "additionalProperties": true,
+            "title": "Pipeline",
+            "type": "object"
+          },
+          "request_budget": {
+            "additionalProperties": true,
+            "title": "Request Budget",
+            "type": "object"
+          },
+          "series": {
+            "items": {
+              "$ref": "#/components/schemas/SeriesPoint"
+            },
+            "title": "Series",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "warn",
+              "critical",
+              "unknown"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "generated_at",
+          "counts",
+          "checks"
+        ],
+        "title": "SystemHealthDTO",
         "type": "object"
       },
       "TradeClosingLineItemDTO": {
@@ -4895,6 +5114,25 @@
           }
         },
         "summary": "Performance Summary"
+      }
+    },
+    "/api/v1/system/health": {
+      "get": {
+        "description": "End-to-end health: server, storage, data pipeline, request budget and this API.\n\nEvery check is ``ok``, ``warn``, ``critical`` or ``unknown``; ``status`` is the worst.\nServer measurements come from ``scripts/host_agent.py`` (cron, every minute). Reads small\nfiles and the cached health aggregates only; it never scans the research store.",
+        "operationId": "get_system_health_api_v1_system_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemHealthDTO"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get System Health"
       }
     },
     "/api/v1/trades": {

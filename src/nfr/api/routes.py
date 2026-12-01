@@ -39,6 +39,12 @@ from nfr.api.schemas import (
     TradeDTO,
     TradePage,
 )
+from nfr.api.system import (
+    SystemHealthDTO,
+    infra_degraded_reasons,
+    process_state,
+    system_health,
+)
 from nfr.config import Settings
 from nfr.persistence import db
 from nfr.persistence.models import (
@@ -354,7 +360,7 @@ def _health(session) -> HealthDTO:
         else None
     )
     runner = read_status(Path(Settings().data_dir))
-    reasons = []
+    reasons = infra_degraded_reasons(Path(Settings().data_dir))
     if ingest_age is not None and ingest_age > HEALTH_MAX_INGEST_AGE_SECONDS:
         reasons.append(f"no new observation for {int(ingest_age)} s")
     if runner.get("stale"):
@@ -685,6 +691,8 @@ _closing_line_cache: OrderedDict[tuple, tuple[float, object]] = OrderedDict()
 _closing_line_lock = threading.Lock()
 _closing_line_inflight: dict[tuple, threading.Event] = {}
 _closing_line_errors: dict[tuple, str] = {}
+# How long each key's last successful build took (System page).
+_closing_line_build_seconds: dict[tuple, float] = {}
 # Distinct query parameters are public input: bound the number of cached reports.
 CLOSING_LINE_CACHE_MAX = 32
 # One incremental memo per report configuration (closing_line.ReportMemo), bounded likewise.
@@ -705,6 +713,7 @@ def _report_memo(key: tuple) -> closing_line.ReportMemo:
 
 
 def _rebuild_report(key: tuple, compute, done: threading.Event) -> None:
+    started = time.monotonic()
     try:
         report = compute()
     except Exception as error:  # kept for the next request; any stale copy stays served
@@ -718,6 +727,7 @@ def _rebuild_report(key: tuple, compute, done: threading.Event) -> None:
         now = time.monotonic()
         _closing_line_cache[key] = (now + CLOSING_LINE_TTL_SECONDS, report)
         _closing_line_cache.move_to_end(key)
+        _closing_line_build_seconds[key] = round(now - started, 1)
         _closing_line_errors.pop(key, None)
         _closing_line_inflight.pop(key, None)
         while len(_closing_line_cache) > CLOSING_LINE_CACHE_MAX:
@@ -757,6 +767,34 @@ def _cached_report(key: tuple, compute):
         else "closing-line report is still being built; retry shortly"
     )
     raise HTTPException(status_code=503, detail=detail, headers={"Retry-After": "30"})
+
+
+def report_cache_state() -> list[dict]:
+    """Each closing-line report this process has been asked for: ready, building or failing."""
+
+    with _closing_line_lock:
+        keys = set(_closing_line_cache) | set(_closing_line_inflight) | set(_closing_line_errors)
+        now = time.monotonic()
+        rows = []
+        for key in keys:
+            hit = _closing_line_cache.get(key)
+            built_at = hit[0] - CLOSING_LINE_TTL_SECONDS if hit else None
+            rows.append(
+                {
+                    "name": "trade closing line" if key[0] == "trades" else "closing line",
+                    "key": repr(key),
+                    "state": "ready"
+                    if hit
+                    else "building"
+                    if key in _closing_line_inflight
+                    else "failed",
+                    "refreshing": hit is not None and key in _closing_line_inflight,
+                    "age_seconds": round(now - built_at, 1) if built_at is not None else None,
+                    "last_build_seconds": _closing_line_build_seconds.get(key),
+                    "error": _closing_line_errors.get(key),
+                }
+            )
+    return sorted(rows, key=lambda row: row["key"])
 
 
 @router.get("/paper/maker/orders", response_model=PaperOrderReportDTO)
@@ -886,3 +924,23 @@ def get_monitoring() -> MonitoringDTO:
     """
 
     return monitoring_state()
+
+
+@router.get("/system/health", response_model=SystemHealthDTO)
+def get_system_health(session: SessionDep) -> SystemHealthDTO:
+    """End-to-end health: server, storage, data pipeline, request budget and this API.
+
+    Every check is ``ok``, ``warn``, ``critical`` or ``unknown``; ``status`` is the worst.
+    Server measurements come from ``scripts/host_agent.py`` (cron, every minute). Reads small
+    files and the cached health aggregates only; it never scans the research store.
+    """
+
+    from nfr.runner import read_status
+
+    try:
+        health = _health(session).model_dump(mode="json")
+    except SQLAlchemyError as error:  # pragma: no cover - only on a broken database
+        health = {"database": f"unavailable ({type(error).__name__})"}
+    data_dir = Path(Settings().data_dir)
+    api_state = process_state(API_VERSION) | {"reports": report_cache_state()}
+    return system_health(data_dir, health, read_status(data_dir), api_state)

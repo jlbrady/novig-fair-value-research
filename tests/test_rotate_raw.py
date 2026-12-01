@@ -6,6 +6,7 @@ partial ``.gz.tmp`` behind each time.
 """
 
 import gzip
+import json
 import shutil
 import subprocess
 from pathlib import Path
@@ -55,6 +56,8 @@ def test_recovers_a_chained_segment_and_rotates_only_live_files(tmp_path):
     assert list(iter_raw_lines(raw, "kalshi_rest")) == [b"old1\n", b"old2\n", b"new1\n"]
     assert list(iter_jsonl_lines(derived / "board_census_rows.jsonl")) == [b"row1\n", b"row2\n"]
     assert not (derived / "board_census_rows.jsonl").exists()
+    status = json.loads((tmp_path / "ops" / "rotation.json").read_text())
+    assert status["exit_code"] == 0 and status["finished_at"]
 
     # A second run finds only compressed segments and renames nothing.
     before = sorted(p.name for p in raw.iterdir())
@@ -70,6 +73,7 @@ def test_skips_compression_without_free_space_and_keeps_the_segment(tmp_path):
     result = run(tmp_path, FREE_RESERVE_BYTES=str(10**18))
     assert result.returncode == 1
     assert "skipped" in result.stdout
+    assert json.loads((tmp_path / "ops" / "rotation.json").read_text())["exit_code"] == 1
     plain = [p for p in raw.iterdir() if p.suffix == ".jsonl"]
     assert len(plain) == 1 and plain[0].name.startswith("owls_insight-")
     assert not list(raw.glob("*.gz*"))
