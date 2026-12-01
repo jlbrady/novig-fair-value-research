@@ -222,12 +222,11 @@ def disk_forecast(points: list[dict], free_now: int | None) -> dict[str, Any]:
         return {"window_hours": 0.0, "bytes_per_day": None, "days_until_full": None}
     (first_at, first_free, first_db), (last_at, last_free, last_db) = rows[0], rows[-1]
     hours = (last_at - first_at).total_seconds() / 3600
-    if hours < 1:
-        return {"window_hours": round(hours, 2), "bytes_per_day": None, "days_until_full": None}
     # Deploys write ~1.4 GB backups in bursts; a short window extrapolates one burst into a false
-    # "full tomorrow" (seen 2026-12-01: three deploys in 2 h read as 30 GB/day). The rate is shown
-    # from one hour; the days-until-full judgement needs FORECAST_MIN_HOURS.
-    judged = hours >= FORECAST_MIN_HOURS
+    # "full tomorrow" (seen 2026-12-01: three deploys in 2 h read as 26-30 GB/day). Neither the
+    # rate nor the days-until-full is reported from less than FORECAST_MIN_HOURS.
+    if hours < FORECAST_MIN_HOURS:
+        return {"window_hours": round(hours, 2), "bytes_per_day": None, "days_until_full": None}
     per_day = (first_free - last_free) / hours * 24
     db_per_day = (
         (last_db - first_db) / hours * 24
@@ -239,7 +238,7 @@ def disk_forecast(points: list[dict], free_now: int | None) -> dict[str, Any]:
         "window_hours": round(hours, 1),
         "bytes_per_day": round(per_day),
         "database_bytes_per_day": round(db_per_day) if db_per_day is not None else None,
-        "days_until_full": round(free / per_day, 1) if per_day > 0 and judged else None,
+        "days_until_full": round(free / per_day, 1) if per_day > 0 else None,
     }
 
 
@@ -468,7 +467,7 @@ def _storage_checks(
             (
                 f"Net use {_gb(rate)}/day over the last {forecast.get('window_hours')} h."
                 if rate is not None
-                else "Growth rate needs an hour of history."
+                else f"Growth rate needs {FORECAST_MIN_HOURS} h of history."
             )
             + f" The runner is paused below {_gb(3 * 10**9)} free.",
         )

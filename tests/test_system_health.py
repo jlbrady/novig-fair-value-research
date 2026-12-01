@@ -227,9 +227,9 @@ def test_disk_forecast_and_series():
     assert forecast["days_until_full"] == pytest.approx(9.5, abs=0.1)
     series = system.downsample(points)
     assert len(series) in (72, 73)
-    # A short window (a burst of deploy backups) reports the rate but never a days-to-full.
+    # A short window (a burst of deploy backups) reports neither a rate nor a days-to-full.
     burst = system.disk_forecast(history(2, 20.0, 33 * GB, 31 * GB), 31 * GB)
-    assert burst["bytes_per_day"] is not None and burst["days_until_full"] is None
+    assert burst["bytes_per_day"] is None and burst["days_until_full"] is None
     assert series[-1].cpu_percent == 20.0 and series[-1].memory_available_percent == 50.0
     assert system.disk_forecast(points[:10], None)["days_until_full"] is None
 
