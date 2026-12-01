@@ -49,6 +49,14 @@ GUARD_WARN_SECONDS = 15 * 60  # every 5 minutes
 INGEST_CRITICAL_SECONDS = 600  # same as /health
 PROVIDER_RAW_WARN_SECONDS = 300
 CYCLE_WARN_SECONDS = 45  # the runner polls every 60 s
+# Owls feed by league (research.board_census.OWLS_FEED). A reply whose provider timestamp
+# is this far behind our receipt means Owls' Pinnacle feed for that league has frozen; a
+# current timestamp with no events is just "no games". No timestamp at all, or one frozen
+# longer than OWLS_DORMANT_SECONDS, is an off-season or unlisted league, shown but not judged.
+OWLS_FEED_FROZEN_SECONDS = 300
+OWLS_DORMANT_SECONDS = 72 * 3600
+# A league not read for this long is skipped (the planner reads leagues with games first).
+OWLS_FEED_CHECKED_SECONDS = 3 * 3600
 WAL_WARN_BYTES = 2 * 10**9
 OWLS_MONTHLY_RESERVE = 9_000  # research/board_census.py throttles Owls below this
 HISTORY_HOURS = 24
@@ -543,6 +551,81 @@ def _storage_checks(
         )
 
 
+def _clock(moment: datetime) -> str:
+    return moment.astimezone(UTC).strftime("%H:%M UTC")
+
+
+def owls_feed_status(state: Any, now: datetime) -> dict:
+    """Judge each league's last Owls reply; see OWLS_FEED_FROZEN_SECONDS for the rules."""
+    leagues = (state or {}).get("leagues") if isinstance(state, dict) else None
+    if not leagues:
+        return {
+            "status": "unknown",
+            "summary": "No per-league feed state recorded yet",
+            "detail": None,
+            "leagues": {},
+        }
+    verdicts: dict[str, dict] = {}
+    for league, entry in sorted(leagues.items()):
+        if not isinstance(entry, dict):
+            continue
+        checked = _parse(entry.get("checked_at"))
+        if checked is None or (now - checked).total_seconds() > OWLS_FEED_CHECKED_SECONDS:
+            verdicts[league] = {"state": "not_checked", "checked_at": entry.get("checked_at")}
+            continue
+        provider = _parse(entry.get("provider_timestamp"))
+        lag = None if provider is None else (checked - provider).total_seconds()
+        if entry.get("error"):
+            state_ = "error"
+        elif entry.get("usable"):
+            state_ = "ok"
+        elif provider is None or lag > OWLS_DORMANT_SECONDS:
+            state_ = "dormant"
+        elif lag > OWLS_FEED_FROZEN_SECONDS:
+            state_ = "down"
+        else:
+            state_ = "no_events"
+        verdicts[league] = {
+            "state": state_,
+            "since": entry.get("provider_timestamp") if state_ == "down" else None,
+            "checked_at": entry.get("checked_at"),
+            "events": entry.get("events"),
+            "error": entry.get("error"),
+        }
+
+    down = {k: v for k, v in verdicts.items() if v["state"] in ("down", "error")}
+    live = [k for k, v in verdicts.items() if v["state"] == "ok"]
+    quiet = [k for k, v in verdicts.items() if v["state"] == "no_events"]
+    dormant = [k for k, v in verdicts.items() if v["state"] == "dormant"]
+    if down:
+        by_since: dict[str, list[str]] = {}
+        for league, v in down.items():
+            since = _parse(v["since"])
+            key = f"since {_clock(since)}" if since else "request failed"
+            if since and (now - since).total_seconds() > 86400:
+                key = f"since {since.astimezone(UTC):%b %d %H:%M} UTC"
+            by_since.setdefault(key, []).append(league)
+        parts = [f"{', '.join(names)} {key}" for key, names in by_since.items()]
+        summary = "Pinnacle feed unavailable: " + "; ".join(parts)
+        status = "critical" if not live else "warn"
+    elif live:
+        summary = f"Live for {len(live)} league{'s' if len(live) != 1 else ''}"
+        status = "ok"
+    else:
+        summary = "Feed current; no games listed"
+        status = "ok"
+    detail = " · ".join(
+        part
+        for part in (
+            f"Live: {', '.join(live)}" if live else "",
+            f"No games: {', '.join(quiet)}" if quiet else "",
+            f"Off-season or unlisted: {', '.join(dormant)}" if dormant else "",
+        )
+        if part
+    )
+    return {"status": status, "summary": summary, "detail": detail or None, "leagues": verdicts}
+
+
 def _pipeline_checks(c: _Checks, data_dir: Path, health: dict, runner: dict, now: datetime) -> dict:
     group = "Data pipeline"
     stale = bool(runner.get("stale"))
@@ -601,25 +684,44 @@ def _pipeline_checks(c: _Checks, data_dir: Path, health: dict, runner: dict, now
     if not ingest:
         c.add("ingest", group, "Stored observations", "critical", "No observation recorded")
 
+    census = _read_json(data_dir / "derived" / "board_census.json") or {}
+    feed = owls_feed_status(_read_json(data_dir / "derived" / "owls_feed.json"), now)
+    c.add(
+        "owls_feed", group, "Owls feed by league", feed["status"], feed["summary"], feed["detail"]
+    )
+    # The runner asks Kalshi for markets only when Owls quotes games, so a quiet Kalshi
+    # archive with no series requested is waiting on Owls, not a Kalshi problem.
+    kalshi_idle = bool(census) and not any(
+        plan.get("series") for plan in census.get("adaptive_series") or []
+    )
+
     providers = {}
-    for provider, label in (("kalshi_rest", "Kalshi"), ("owls_insight", "Owls Insight")):
+    for provider, label in (
+        ("kalshi_rest", "Kalshi responses"),
+        ("owls_insight", "Owls reachable"),
+    ):
         path = data_dir / "raw" / f"{provider}.jsonl"
         try:
             age = max(0.0, time.time() - path.stat().st_mtime)
         except OSError:
             age = None
         providers[provider] = {"label": label, "last_response_age_seconds": age}
-        c.add(
-            f"provider_{provider}",
-            group,
-            f"{label} responses",
-            "unknown" if age is None else "warn" if age > PROVIDER_RAW_WARN_SECONDS else "ok",
+        status = "unknown" if age is None else "warn" if age > PROVIDER_RAW_WARN_SECONDS else "ok"
+        summary = (
             f"Last stored response {_duration(age)} ago"
             if age is not None
-            else "No live archive (rotated just now, or never written)",
+            else "No live archive (rotated just now, or never written)"
         )
+        detail = None
+        if provider == "kalshi_rest" and status == "warn" and kalshi_idle:
+            status = "ok"
+            summary = f"Waiting: no Owls games to match · last response {_duration(age)} ago"
+        if provider == "owls_insight":
+            detail = (
+                "Owls answers our requests. Whether the replies carry odds is the Owls feed check."
+            )
+        c.add(f"provider_{provider}", group, label, status, summary, detail)
 
-    census = _read_json(data_dir / "derived" / "board_census.json") or {}
     errors = [*(census.get("errors") or []), *(census.get("step_errors") or [])]
     retries = census.get("retries") or []
     if census:
@@ -645,6 +747,7 @@ def _pipeline_checks(c: _Checks, data_dir: Path, health: dict, runner: dict, now
         },
         "ingest": ingest,
         "providers": providers,
+        "owls_feed": feed["leagues"],
         "last_cycle": {
             "retrieved_at": census.get("retrieved_at"),
             "ok": census.get("cycle_ok"),
