@@ -34,9 +34,14 @@ class OwlsInsight:
         self.last_provider_events = 0
         self.last_failures: list[dict] = []
         self.last_rate_limit: dict[str, str] = {}
+        # The provider's own feed state from the last reply (``meta``), whether or not it was
+        # usable: the System page reads it per league (research.board_census.OWLS_FEED).
+        self.last_meta: dict = {}
+        self.last_usable: bool | None = None
 
     async def record_once(self):
         self.last_rate_limit = {}
+        self.last_meta, self.last_usable = {}, None
         if not self.api_key:
             raise ValueError("OWLS_INSIGHT_API_KEY required")
         if self.config.owls_sport not in SUPPORTED_REALTIME_SPORTS or self.config.bookmakers != (
@@ -118,6 +123,7 @@ class OwlsInsight:
             and Decimal(str(age)).is_finite()
             and age >= 0
         )
+        self.last_meta, self.last_usable = dict(meta), bool(usable)
         if not usable:
             self.store.append(
                 "normalized/rejections",

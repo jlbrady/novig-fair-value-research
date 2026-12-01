@@ -62,6 +62,11 @@ LEAGUE_CURSOR = ARTIFACT_ROOT / "paper_league_cursor.json"
 # Last Owls x-ratelimit-remaining-month seen by any cycle. Kept apart from OUT so a cycle
 # whose Owls reads all failed, or a crashed or torn OUT, cannot turn the quota guard off.
 OWLS_QUOTA = ARTIFACT_ROOT / "owls_quota.json"
+# Last Owls reply per league (merged across cycles: a cycle reads only some leagues). Read by
+# the System page's "Owls feed by league" check (nfr.api.system). A reply can be a valid 200
+# that says the feed is down (2026-12-01: Pinnacle realtime frozen for every sport while
+# requests kept succeeding), so this records the provider's own feed state, not just HTTP.
+OWLS_FEED = ARTIFACT_ROOT / "owls_feed.json"
 SETTLEMENT_CURSOR = ARTIFACT_ROOT / "paper_settlement_cursor.json"
 DEFAULT_LEAGUES = PAPER_LEAGUE_PRIORITY
 DEFAULT_OWLS_LIMIT = 6
@@ -706,6 +711,36 @@ def stored_owls_monthly_remaining(path=OUT, quota_path=None):
         return None
 
 
+def owls_feed_entry(checked_at: str, source=None, error: str | None = None) -> dict:
+    """One league's Owls feed state for OWLS_FEED (no payload, no credentials)."""
+    meta = getattr(source, "last_meta", None) or {}
+    feed = meta.get("feed") if isinstance(meta.get("feed"), dict) else {}
+    fresh = meta.get("freshness") if isinstance(meta.get("freshness"), dict) else {}
+    return {
+        "checked_at": checked_at,
+        "usable": getattr(source, "last_usable", None) if error is None else False,
+        "available": meta.get("available"),
+        "events": meta.get("events"),
+        "provider_timestamp": meta.get("timestamp"),
+        "feed_state": feed.get("state"),
+        "stale": fresh.get("stale"),
+        "error": error,
+    }
+
+
+def merge_owls_feed(path, updates: dict[str, dict]) -> None:
+    if not updates:
+        return
+    try:
+        current = json.loads(Path(path).read_text())
+        leagues = current.get("leagues") if isinstance(current, dict) else None
+    except (OSError, ValueError):
+        leagues = None
+    leagues = dict(leagues or {})
+    leagues.update(updates)
+    write_atomic(path, json.dumps({"schema": 1, "leagues": leagues}, sort_keys=True) + "\n")
+
+
 def write_atomic(path, text: str) -> None:
     """Write via a unique temp file and ``os.replace`` so a reader never sees a torn file."""
 
@@ -809,6 +844,7 @@ async def run(
     paper_entries, settlements, maker_cycles = [], [], []
     sweeps: list = []
     step_errors: list[dict[str, Any]] = []
+    owls_feed: dict[str, dict] = {}
     async with httpx.AsyncClient(timeout=15) as http:
         client = KalshiClient(http, settings, store)
         for index in range(polls):
@@ -842,10 +878,14 @@ async def run(
                     quotes += await source.record_once()
                     provider_events[league] = source.last_provider_events
                     provider_failures[league] = source.last_failures
+                    owls_feed[league] = owls_feed_entry(datetime.now(UTC).isoformat(), source)
                 except BudgetExceeded:
                     break
                 except (RuntimeError, ValueError) as error:
                     errors.append({"poll": index, "league": league, "error": str(error)[:80]})
+                    owls_feed[league] = owls_feed_entry(
+                        datetime.now(UTC).isoformat(), source, str(error)[:80]
+                    )
                 finally:
                     # Headers are captured even when the read itself failed (e.g. a 429 as
                     # the quota runs out); the quota guard needs exactly those.
@@ -1087,6 +1127,10 @@ async def run(
         **summarize(all_rows),
     }
     write_atomic(OUT, dumps(summary) + "\n")
+    try:
+        merge_owls_feed(OWLS_FEED, owls_feed)
+    except OSError:
+        pass  # monitoring only; never fail the research cycle over it
     remaining = monthly_remaining_of(provider_rate_limits)
     if remaining is not None:
         write_atomic(

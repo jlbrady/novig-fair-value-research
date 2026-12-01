@@ -367,3 +367,31 @@ def test_quota_guard_falls_back_to_the_last_known_remaining_value(tmp_path):
 
     remaining = stored_owls_monthly_remaining(torn, quota)
     assert remaining == 500 and owls_limit_for_quota(6, remaining) == 1
+
+
+def test_owls_feed_state_is_recorded_and_merged_per_league(tmp_path):
+    from types import SimpleNamespace
+
+    from research import board_census as bc
+
+    path = tmp_path / "owls_feed.json"
+    frozen = SimpleNamespace(
+        last_usable=False,
+        last_meta={
+            "available": False,
+            "events": 0,
+            "timestamp": "2026-12-01T15:18:55.267Z",
+            "feed": {"state": "unknown"},
+            "freshness": {"stale": True},
+        },
+    )
+    bc.merge_owls_feed(path, {"NBA": bc.owls_feed_entry("2026-12-01T15:20:00+00:00", frozen)})
+    bc.merge_owls_feed(
+        path, {"EPL": bc.owls_feed_entry("2026-12-01T15:21:00+00:00", None, "Owls failed")}
+    )
+    leagues = json.loads(path.read_text())["leagues"]
+    assert set(leagues) == {"NBA", "EPL"}
+    assert leagues["NBA"]["provider_timestamp"] == "2026-12-01T15:18:55.267Z"
+    assert leagues["NBA"]["usable"] is False and leagues["NBA"]["feed_state"] == "unknown"
+    assert leagues["EPL"]["error"] == "Owls failed" and leagues["EPL"]["usable"] is False
+    assert "api_key" not in path.read_text().lower()

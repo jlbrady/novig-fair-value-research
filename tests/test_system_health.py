@@ -291,3 +291,107 @@ def test_mapping_audit_mismatches_are_critical_and_staleness_warns(tmp_path):
     safety = by_id(build(tmp_path))
     assert safety["execution_mode"].status == "ok"
     assert safety["venue_credentials"].status == "ok"
+
+
+# -- Owls feed by league (2026-12-01: Pinnacle realtime froze for every sport while every
+# request still returned 200, so no existing check named the problem) ----------------------
+
+
+def owls_entry(checked: datetime, provider: datetime | None, usable: bool, events: int = 0):
+    return {
+        "checked_at": iso(checked),
+        "usable": usable,
+        "available": usable,
+        "events": events,
+        "provider_timestamp": iso(provider) if provider else None,
+        "feed_state": "live" if usable else "unknown",
+        "stale": not usable,
+        "error": None,
+    }
+
+
+def write_owls_feed(tmp_path: Path, leagues: dict) -> None:
+    (tmp_path / "derived").mkdir(exist_ok=True)
+    (tmp_path / "derived" / "owls_feed.json").write_text(
+        json.dumps({"schema": 1, "leagues": leagues})
+    )
+
+
+def test_owls_feed_all_frozen_is_critical_and_names_leagues():
+    frozen = NOW - timedelta(minutes=25)
+    state = {
+        "leagues": {
+            "NBA": owls_entry(NOW - timedelta(minutes=1), frozen, False),
+            "NHL": owls_entry(NOW - timedelta(minutes=1), frozen, False),
+            "EPL": owls_entry(NOW - timedelta(minutes=2), NOW - timedelta(hours=11), False),
+            # Current timestamp, no events: no games, not an outage.
+            "NCAAB": owls_entry(NOW - timedelta(minutes=1), NOW - timedelta(minutes=1), False),
+            # Never any data: off-season.
+            "MLB": owls_entry(NOW - timedelta(minutes=3), None, False),
+        }
+    }
+    result = system.owls_feed_status(state, NOW)
+
+    assert result["status"] == "critical"
+    assert "NBA, NHL since 11:35 UTC" in result["summary"]
+    assert "EPL since 01:00 UTC" in result["summary"]
+    assert "NCAAB" not in result["summary"] and "MLB" not in result["summary"]
+    assert "No games: NCAAB" in result["detail"]
+    assert "Off-season or unlisted: MLB" in result["detail"]
+    assert result["leagues"]["NBA"]["state"] == "down"
+
+
+def test_owls_feed_partial_outage_warns_even_when_other_leagues_flow():
+    state = {
+        "leagues": {
+            "NBA": owls_entry(NOW, NOW - timedelta(seconds=4), True, events=8),
+            "EPL": owls_entry(NOW, NOW - timedelta(hours=11), False),
+        }
+    }
+    result = system.owls_feed_status(state, NOW)
+    assert result["status"] == "warn"
+    assert result["summary"].startswith("Pinnacle feed unavailable: EPL")
+    assert "Live: NBA" in result["detail"]
+
+
+def test_owls_feed_healthy_dormant_unchecked_and_missing():
+    state = {
+        "leagues": {
+            "NBA": owls_entry(NOW, NOW - timedelta(seconds=4), True, events=8),
+            "MLB": owls_entry(NOW, NOW - timedelta(days=20), False),
+            "UCL": owls_entry(NOW - timedelta(hours=5), NOW - timedelta(hours=6), False),
+        }
+    }
+    result = system.owls_feed_status(state, NOW)
+    assert result["status"] == "ok" and result["summary"] == "Live for 1 league"
+    assert result["leagues"]["MLB"]["state"] == "dormant"
+    assert result["leagues"]["UCL"]["state"] == "not_checked"
+    assert system.owls_feed_status(None, NOW)["status"] == "unknown"
+    errored = {"leagues": {"NFL": {**owls_entry(NOW, None, False), "error": "Owls request failed"}}}
+    assert system.owls_feed_status(errored, NOW)["status"] == "critical"
+
+
+def test_kalshi_quiet_while_waiting_on_owls_is_not_a_warning(tmp_path):
+    import os
+    import time
+
+    write_host(tmp_path, host_snapshot())
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    for name in ("kalshi_rest", "owls_insight"):
+        (raw / f"{name}.jsonl").write_text("{}\n")
+    old = time.time() - 1800
+    os.utime(raw / "kalshi_rest.jsonl", (old, old))
+    (tmp_path / "derived").mkdir()
+    census = tmp_path / "derived" / "board_census.json"
+    census.write_text(json.dumps({"adaptive_series": [{"series": []}]}))
+    write_owls_feed(tmp_path, {"NBA": owls_entry(NOW, NOW - timedelta(minutes=20), False)})
+    checks = by_id(build(tmp_path))
+    assert checks["provider_kalshi_rest"].status == "ok"
+    assert checks["provider_kalshi_rest"].summary.startswith("Waiting: no Owls games")
+    assert checks["provider_owls_insight"].label == "Owls reachable"
+    assert "owls_feed" in checks
+
+    census.write_text(json.dumps({"adaptive_series": [{"series": ["KXNBAGAME"]}]}))
+    checks = by_id(build(tmp_path))
+    assert checks["provider_kalshi_rest"].status == "warn"
