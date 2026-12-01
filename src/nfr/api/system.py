@@ -726,6 +726,96 @@ def _budget_checks(c: _Checks, data_dir: Path, runner: dict, now: datetime) -> d
     }
 
 
+MAPPING_AUDIT_WARN_SECONDS = 36 * 3600  # it runs daily at 06:30 UTC
+
+
+def _mapping_check(c: _Checks, data_dir: Path, now: datetime) -> None:
+    """The daily independent audit of Pinnacle -> Kalshi mappings (research/mapping_audit.py)."""
+
+    report = _read_json(data_dir / "derived" / "mapping_audit.json")
+    if not isinstance(report, dict):
+        c.add("mapping_audit", "Trading safety", "Mapping audit", "unknown", "No audit report yet")
+        return
+    problems = report.get("problems") or {}
+    semantic = {k: v.get("count", 0) for k, v in problems.items() if k != "PRICE"}
+    settled = len((report.get("settled_trades") or {}).get("problems") or [])
+    price = (problems.get("PRICE") or {}).get("count", 0)
+    age = _age(report.get("generated_at"), now)
+    status = (
+        "critical"
+        if any(semantic.values()) or settled
+        else "warn"
+        if price or age is None or age > MAPPING_AUDIT_WARN_SECONDS
+        else "ok"
+    )
+    summary = (
+        f"{sum(semantic.values())} mapping and {settled} settlement mismatches"
+        if status == "critical"
+        else f"{report.get('contract_sides', 0):,} contract sides and "
+        f"{(report.get('settled_trades') or {}).get('settled', 0):,} settled trades consistent"
+    )
+    c.add(
+        "mapping_audit",
+        "Trading safety",
+        "Mapping audit",
+        status,
+        summary + f" · {_duration(age)} ago",
+        f"{price} sides priced >20c from Kalshi's mid (possible mis-map)" if price else None,
+    )
+
+
+def _safety_checks(c: _Checks, host: dict | None) -> None:
+    """Paper-only guarantees (nfr.safety), visible on the dashboard."""
+
+    from nfr.safety import EXECUTION_MODE, credential_exposure
+
+    group = "Trading safety"
+    c.add(
+        "execution_mode",
+        group,
+        "Execution mode",
+        "ok" if EXECUTION_MODE == "paper" else "critical",
+        "Paper only: no order path; Kalshi signing refuses anything but GET"
+        if EXECUTION_MODE == "paper"
+        else f"Execution mode is {EXECUTION_MODE}",
+    )
+    exposed = [name for name, present in credential_exposure().items() if present]
+    containers = (host or {}).get("containers")
+    if containers is not None:
+        for row in containers:
+            exposed += [
+                f"{row.get('service') or row.get('name')}:{name}"
+                for name, present in (row.get("credentials") or {}).items()
+                if present
+            ]
+            if row.get("secrets_mounted"):
+                exposed.append(f"{row.get('service') or row.get('name')}:secrets/ mounted")
+    c.add(
+        "venue_credentials",
+        group,
+        "Spend-capable credentials",
+        "critical" if exposed else "ok" if containers is not None else "unknown",
+        f"Reachable by the app: {', '.join(sorted(set(exposed)))}"
+        if exposed
+        else "None reachable by the API or runner"
+        if containers is not None
+        else "Container credentials not reported",
+        "Kalshi signing keys and the Odds API key are blanked in docker-compose and secrets/ is "
+        "not mounted; the runner keeps only its Owls read key.",
+    )
+    token = bool(os.environ.get("API_ACCESS_TOKEN", "").strip())
+    c.add(
+        "api_access",
+        group,
+        "Research API access",
+        "ok" if token else "warn",
+        "Requires the website's access token" if token else "Public: anyone can read the API",
+        None
+        if token
+        else "Set API_ACCESS_TOKEN on the server and RESEARCH_API_TOKEN on Vercel (docs/SAFETY.md).",
+    )
+
+
 def _api_checks(c: _Checks, health: dict, api_state: dict) -> None:
     group = "API"
     c.add(
@@ -806,6 +896,8 @@ def system_health(
     pipeline = _pipeline_checks(checks, data_dir, health, runner, now)
     budget = _budget_checks(checks, data_dir, runner, now)
     _api_checks(checks, health, api_state)
+    _safety_checks(checks, host)
+    _mapping_check(checks, data_dir, now)
 
     counts = {status: 0 for status in RANK}
     for check in checks.items:

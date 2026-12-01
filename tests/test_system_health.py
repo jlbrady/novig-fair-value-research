@@ -256,3 +256,35 @@ def test_endpoint_answers_and_health_reports_infra_faults(client, tmp_path):
     health = client.get("/api/v1/health").json()
     assert health["status"] == "degraded"
     assert "server disk nearly full (1.0 GB free)" in health["degraded_reasons"]
+
+
+def test_mapping_audit_mismatches_are_critical_and_staleness_warns(tmp_path):
+    write_host(tmp_path, host_snapshot())
+    (tmp_path / "derived").mkdir(exist_ok=True)
+    audit = tmp_path / "derived" / "mapping_audit.json"
+    audit.write_text(
+        json.dumps(
+            {
+                "generated_at": iso(NOW - timedelta(hours=2)),
+                "contract_sides": 646,
+                "problems": {},
+                "settled_trades": {"settled": 142, "problems": []},
+            }
+        )
+    )
+    assert by_id(build(tmp_path))["mapping_audit"].status == "ok"
+    audit.write_text(
+        json.dumps(
+            {
+                "generated_at": iso(NOW - timedelta(hours=2)),
+                "problems": {"PROP": {"count": 1, "examples": []}},
+                "settled_trades": {"settled": 1, "problems": []},
+            }
+        )
+    )
+    assert by_id(build(tmp_path))["mapping_audit"].status == "critical"
+    audit.write_text(json.dumps({"generated_at": iso(NOW - timedelta(hours=48)), "problems": {}}))
+    assert by_id(build(tmp_path))["mapping_audit"].status == "warn"
+    safety = by_id(build(tmp_path))
+    assert safety["execution_mode"].status == "ok"
+    assert safety["venue_credentials"].status == "ok"

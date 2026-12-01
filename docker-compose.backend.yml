@@ -13,11 +13,15 @@ services:
       DATA_DIR: /data
       DATABASE_URL: sqlite:////data/research.db
       PAPER_ARTIFACT_DIR: /data/derived
+      # Paper-only (nfr.safety): the read API needs no provider or venue credential.
+      OWLS_INSIGHT_API_KEY: ""
+      ODDS_API_KEY: ""
+      KALSHI_API_KEY_ID: ""
+      KALSHI_PRIVATE_KEY_PATH: ""
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
       - ./data:/data
-      - ./secrets:/app/secrets:ro
 
   runner:
     build:
@@ -29,9 +33,13 @@ services:
       DATA_DIR: /data
       DATABASE_URL: sqlite:////data/research.db
       PAPER_ARTIFACT_DIR: /data/derived
+      # Paper-only (nfr.safety): the runner reads public Kalshi data and Owls odds only. No
+      # Kalshi signing key and no Odds API key reach it, and secrets/ is not mounted.
+      ODDS_API_KEY: ""
+      KALSHI_API_KEY_ID: ""
+      KALSHI_PRIVATE_KEY_PATH: ""
     volumes:
       - ./data:/data
-      - ./secrets:/app/secrets:ro
     command:
       - /bin/sh
       - -lc

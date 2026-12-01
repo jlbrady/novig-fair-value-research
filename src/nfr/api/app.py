@@ -8,10 +8,12 @@ explicit operator decision through ``API_HOST``. Allowed browser origins come fr
 
 from __future__ import annotations
 
+import hmac
 import os
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from nfr.api.routes import API_VERSION, router
 from nfr.config import Settings
@@ -45,8 +47,33 @@ def create_app() -> FastAPI:
         allow_methods=["GET"],
         allow_headers=["*"],
     )
+    install_access_token(app)
     app.include_router(router, prefix="/api/v1")
     return app
+
+
+# Unauthenticated so the deploy check and uptime probes keep working; it reveals no data.
+OPEN_PATHS = frozenset({"/api/v1/health"})
+
+
+def install_access_token(app: FastAPI, token: str | None = None) -> None:
+    """Require ``X-Research-Token`` on every route but health when API_ACCESS_TOKEN is set.
+
+    Off when unset, so the API behaves as before until the owner configures the token on the
+    server and the same value as RESEARCH_API_TOKEN on the website (docs/SAFETY.md).
+    """
+
+    expected = (token if token is not None else os.environ.get("API_ACCESS_TOKEN", "")).strip()
+    if not expected:
+        return
+
+    @app.middleware("http")
+    async def require_token(request: Request, call_next):
+        if request.method != "OPTIONS" and request.url.path not in OPEN_PATHS:
+            supplied = request.headers.get("x-research-token", "")
+            if not hmac.compare_digest(supplied.encode(), expected.encode()):
+                return JSONResponse({"detail": "access token required"}, status_code=401)
+        return await call_next(request)
 
 
 app = create_app()
