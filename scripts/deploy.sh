@@ -7,8 +7,10 @@
 #   VERIFY_ONLY=1 scripts/deploy.sh   # only run the post-deploy health checks
 #
 # Steps: back up the database, runner state and current source on the server, keeping the
-# newest KEEP_BACKUPS (default 3) of each deploy-backup kind (a database backup is ~800 MB;
-# owner-approved 2026-11-14; other files in backups/ are never touched); rsync a clean
+# newest KEEP_BACKUPS (default 3) of each deploy-backup kind (owner-approved 2026-11-14; other
+# files in backups/ are never touched). The database backup is gzipped (a 7.5 GB store was
+# 5.7 GB per plain copy on 2026-11-18), and the deploy aborts before it if the plain copy would
+# leave less than MIN_FREE_BYTES free. rsync a clean
 # `git archive` of the ref (never data/, secrets/, .env or backups/); rebuild while the runner
 # is idle between cycles; verify the API and that the runner completes two more cycles.
 set -euo pipefail
@@ -19,6 +21,8 @@ KEY="${DEPLOY_KEY:-$HOME/.ssh/sillysportsdash_server}"
 ROOT="${DEPLOY_ROOT:-/opt/sillysportsdash}"
 SERVICES="${SERVICES:-api runner}"
 KEEP_BACKUPS="${KEEP_BACKUPS:-3}"
+# Free space that must remain after the plain database copy is written (deploys abort first).
+MIN_FREE_BYTES="${MIN_FREE_BYTES:-2000000000}"
 SSH=(ssh -i "$KEY" -o ConnectTimeout=15 "$HOST")
 
 # Remote health check: API responds, the runner advances two cycles without failures, and
@@ -51,11 +55,16 @@ echo "$COMMIT" > "$RELEASE/DEPLOYED_COMMIT"
 echo "deploying $COMMIT ($REF) -> $HOST:$ROOT [$SERVICES]"
 
 "${SSH[@]}" "set -e; cd $ROOT; T=\$(date -u +%Y%m%dT%H%M%SZ); mkdir -p backups
+  # The plain .backup copy needs the database's size free until it is gzipped (~4:1).
+  need=\$(( \$(stat -c %s data/research.db) + $MIN_FREE_BYTES ))
+  free=\$(df --output=avail -B1 / | tail -1 | tr -d ' ')
+  [ \$free -ge \$need ] || { echo \"deploy aborted: \$free bytes free, backup needs \$need\"; exit 1; }
   sqlite3 data/research.db \".backup backups/research-pre-$COMMIT-\$T.db\"
+  nice -n 19 gzip -4 backups/research-pre-$COMMIT-\$T.db
   tar czf backups/runner-state-pre-$COMMIT-\$T.tar.gz data/runner/live \$(ls data/derived/paper_*_cursor.json 2>/dev/null)
   tar czf backups/source-pre-$COMMIT-\$T.tar.gz --exclude=./data --exclude=./backups --exclude=./secrets --exclude=./.env .
   echo backup \$T: previous \$(cat DEPLOYED_COMMIT 2>/dev/null || echo unknown)
-  for kind in 'research-pre-*.db' 'runner-state-pre-*.tar.gz' 'source-pre-*.tar.gz'; do
+  for kind in 'research-pre-*.db*' 'runner-state-pre-*.tar.gz' 'source-pre-*.tar.gz'; do
     ls -1t backups/\$kind 2>/dev/null | tail -n +$((KEEP_BACKUPS + 1)) | xargs -r rm -f --
   done
   echo disk: \$(df -h --output=avail,pcent / | tail -1)"

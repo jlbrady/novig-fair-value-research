@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from nfr.storage import dumps
+from nfr.storage import dumps, iter_jsonl_lines, jsonl_segments
 
 SOURCES = {
     "board_census": Path("data/derived/board_census_rows.jsonl"),
@@ -158,10 +158,11 @@ def monitor(rows):
 def main():
     result = {"generated_at": datetime.now(UTC).isoformat(), "sources": {}}
     for name, path in SOURCES.items():
-        if not path.exists():
+        if not jsonl_segments(path):
             result["sources"][name] = {"status": "missing", "path": str(path)}
             continue
-        rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+        # Every rotated segment (scripts/rotate_raw.sh), then the live file.
+        rows = [json.loads(line) for line in iter_jsonl_lines(path) if line.strip()]
         summary, warnings = monitor(rows)
         result["sources"][name] = summary | {"warnings": warnings[:20]}
     result["warnings_total"] = sum(
