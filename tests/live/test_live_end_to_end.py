@@ -52,7 +52,7 @@ async def test_paper_and_live_from_one_signal(live_store, result, paper_won):
     sent = trader.created[0]
     assert sent.ticker == qualifying_row()["kalshi_ticker"]
     assert sent.contract_side == "yes" and sent.contract_price == Decimal("0.5000")
-    assert sent.count == 20
+    assert sent.count == 2  # $1 trial size at 0.50
 
     # 3. Fills confirm the real cost.
     with db.session_scope(live_store) as session:
@@ -62,13 +62,13 @@ async def test_paper_and_live_from_one_signal(live_store, result, paper_won):
     trader.fills_by_order[order_id] = [
         {
             "fill_id": "f1",
-            "count_fp": "20.00",
+            "count_fp": "2.00",
             "yes_price_dollars": "0.4900",
             "no_price_dollars": "0.5100",
-            "fee_cost": "0.35",
+            "fee_cost": "0.04",
         }
     ]
-    trader.position_list = [{"ticker": ticker, "position_fp": "20.00"}]
+    trader.position_list = [{"ticker": ticker, "position_fp": "2.00"}]
     await executor.cycle(SCAN + timedelta(seconds=11))
 
     # 4. The game finalizes; both records settle from the same venue result.
@@ -84,9 +84,9 @@ async def test_paper_and_live_from_one_signal(live_store, result, paper_won):
     assert live.position_status == "settled"
     assert paper_trade.status == ("won" if paper_won else "lost")
     if paper_won:
-        assert live.net_pnl == Decimal(20) - Decimal("9.8") - Decimal("0.35")
+        assert live.net_pnl == Decimal(2) - Decimal("0.98") - Decimal("0.04")
     else:
-        assert live.net_pnl == -(Decimal("9.8") + Decimal("0.35"))
+        assert live.net_pnl == -(Decimal("0.98") + Decimal("0.04"))
     # Paper P&L is unchanged by the live execution (assumed fill at the observed ask).
     assert paper_trade.net_pnl == (Decimal("9.6") if paper_won else Decimal("-10.4"))
 

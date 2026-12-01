@@ -121,13 +121,14 @@ async def test_an_armed_executor_mirrors_a_fresh_yes_signal(live_store, trader):
     assert summary["status"] == "armed" and len(summary["orders"]) == 1
     [sent] = trader.created
     body = sent.body()
-    assert body["side"] == "bid" and body["price"] == "0.4300" and body["count"] == "23.00"
+    assert body["side"] == "bid" and body["price"] == "0.4300" and body["count"] == "2.00"
     assert body["client_order_id"] == client_order_id(trade)
     [row] = orders(live_store)
     assert row.demo_trade_id == trade
     assert row.status == "filled" and row.position_status == "open"
-    assert row.filled_count == 23 and row.max_cost == D("9.89")
-    assert row.fill_cost == D("9.89")  # conservative until reconciled
+    assert row.filled_count == 2 and row.max_cost == D("0.86")
+    assert row.fill_cost == D("0.86")  # conservative until reconciled
+    assert row.max_cost <= limits.LIVE_STAKE
     assert row.fills_reconciled is False
     assert ("balance",) in trader.reads
 
@@ -137,7 +138,7 @@ async def test_a_no_selection_sells_yes_at_the_complement(live_store, trader):
     seed_signal(live_store, selection="AWAY", yes_side="HOME", price="0.3800")
     await executor(live_store, trader).cycle(NOW)
     body = trader.created[0].body()
-    assert body["side"] == "ask" and body["price"] == "0.6200" and body["count"] == "26.00"
+    assert body["side"] == "ask" and body["price"] == "0.6200" and body["count"] == "2.00"
     assert orders(live_store)[0].contract_side == "no"
 
 
@@ -192,10 +193,11 @@ async def test_a_no_fill_holds_no_position(live_store, trader):
 
 async def test_a_partial_fill_is_recorded_as_partial(live_store, trader):
     arm(live_store)
-    seed_signal(live_store)
+    seed_signal(live_store, price="0.1000")  # $1 buys 10 contracts
     trader.responses = [{"order_id": "o1", "fill_count": "7.00"}]
     await executor(live_store, trader).cycle(NOW)
     [row] = orders(live_store)
+    assert row.requested_count == 10
     assert row.status == "partial" and row.filled_count == 7 and row.position_status == "open"
 
 
@@ -317,7 +319,7 @@ async def test_fifty_real_open_positions_block_the_fifty_first(live_store, trade
 
 async def test_daily_loss_limit_blocks_and_yesterday_does_not_count(live_store, trader):
     arm(live_store)
-    realize(live_store, "-95")
+    realize(live_store, "-99.50")
     realize(live_store, "-500", settled_at=NOW - timedelta(days=1))
     seed_signal(live_store)
     await executor(live_store, trader).cycle(NOW)
@@ -345,7 +347,7 @@ async def test_the_daily_limit_nets_wins_and_losses_within_the_day(live_store, t
 
 
 async def test_insufficient_balance_blocks(live_store):
-    trader = FakeTrader(balance="4.00")
+    trader = FakeTrader(balance="0.40")
     arm(live_store)
     seed_signal(live_store)
     await executor(live_store, trader).cycle(NOW)
@@ -537,14 +539,14 @@ async def test_fills_replace_the_conservative_cost_with_the_real_one(live_store,
     await run.cycle(NOW)
     [row] = orders(live_store)
     trader.fills_by_order[row.venue_order_id] = [
-        fill(row.venue_order_id, "12.00", "0.4800", "0.5200", "0.10"),
-        fill(row.venue_order_id, "8.00", "0.5000", "0.5000", "0.07"),
+        fill(row.venue_order_id, "1.00", "0.4800", "0.5200", "0.01"),
+        fill(row.venue_order_id, "1.00", "0.5000", "0.5000", "0.01"),
     ]
-    trader.position_list = [{"ticker": row.venue_ticker, "position_fp": "20.00"}]
+    trader.position_list = [{"ticker": row.venue_ticker, "position_fp": "2.00"}]
     await run.cycle(NOW + timedelta(seconds=5))
     [row] = orders(live_store)
-    assert row.fills_reconciled and row.filled_count == 20
-    assert row.fill_cost == D("9.7600") and row.fees == D("0.17")
+    assert row.fills_reconciled and row.filled_count == 2
+    assert row.fill_cost == D("0.98") and row.fees == D("0.02")
     assert armed(live_store)
 
 
@@ -555,12 +557,12 @@ async def test_no_side_costs_use_the_no_price(live_store, trader):
     await run.cycle(NOW)
     [row] = orders(live_store)
     trader.fills_by_order[row.venue_order_id] = [
-        fill(row.venue_order_id, "25.00", "0.6100", "0.3900")
+        fill(row.venue_order_id, "2.00", "0.6100", "0.3900")
     ]
-    trader.position_list = [{"ticker": row.venue_ticker, "position_fp": "-25.00"}]
+    trader.position_list = [{"ticker": row.venue_ticker, "position_fp": "-2.00"}]
     await run.cycle(NOW + timedelta(seconds=5))
     [row] = orders(live_store)
-    assert row.fill_cost == D("9.7500") and armed(live_store)
+    assert row.fill_cost == D("0.78") and armed(live_store)
 
 
 async def test_a_position_on_the_wrong_side_disarms(live_store, trader):
@@ -570,9 +572,9 @@ async def test_a_position_on_the_wrong_side_disarms(live_store, trader):
     await run.cycle(NOW)
     [row] = orders(live_store)
     trader.fills_by_order[row.venue_order_id] = [
-        fill(row.venue_order_id, "25.00", "0.6000", "0.4000")
+        fill(row.venue_order_id, "2.00", "0.6000", "0.4000")
     ]
-    trader.position_list = [{"ticker": row.venue_ticker, "position_fp": "25.00"}]  # YES!
+    trader.position_list = [{"ticker": row.venue_ticker, "position_fp": "2.00"}]  # YES!
     await run.cycle(NOW + timedelta(seconds=5))
     assert not armed(live_store)
     assert "wrong way" in orders(live_store)[0].error
@@ -585,7 +587,7 @@ async def test_fills_costing_more_than_the_cap_disarm(live_store, trader):
     await run.cycle(NOW)
     [row] = orders(live_store)
     trader.fills_by_order[row.venue_order_id] = [
-        fill(row.venue_order_id, "20.00", "0.5500", "0.4500")
+        fill(row.venue_order_id, "2.00", "0.5500", "0.4500")
     ]
     await run.cycle(NOW + timedelta(seconds=5))
     assert not armed(live_store) and "above the order's cap" in orders(live_store)[0].error
@@ -611,8 +613,8 @@ async def test_an_unknown_order_found_at_the_venue_is_resolved(live_store, trade
     trader.orders_by_ticker[row.venue_ticker] = [
         {"order_id": "late-1", "client_order_id": row.client_order_id}
     ]
-    trader.fills_by_order["late-1"] = [fill("late-1", "20.00", "0.5000", "0.5000")]
-    trader.position_list = [{"ticker": row.venue_ticker, "position_fp": "20.00"}]
+    trader.fills_by_order["late-1"] = [fill("late-1", "2.00", "0.5000", "0.5000")]
+    trader.position_list = [{"ticker": row.venue_ticker, "position_fp": "2.00"}]
     await run.cycle(NOW + timedelta(seconds=5))
     [row] = orders(live_store)
     assert row.status == "filled" and row.venue_order_id == "late-1"
@@ -643,10 +645,10 @@ def finalized(result, ts="2026-12-05T23:30:00Z", **extra):
 @pytest.mark.parametrize(
     ("side", "result", "pnl"),
     [
-        ("HOME", "yes", "9.83"),  # 20 * 1 - 10 - 0.17
-        ("HOME", "no", "-10.17"),
-        ("AWAY", "no", "9.83"),
-        ("AWAY", "yes", "-10.17"),
+        ("HOME", "yes", "0.98"),  # 2 * 1 - 1.00 - 0.02
+        ("HOME", "no", "-1.02"),
+        ("AWAY", "no", "0.98"),
+        ("AWAY", "yes", "-1.02"),
     ],
 )
 async def test_settlement_books_real_pnl(live_store, trader, side, result, pnl):
@@ -656,7 +658,7 @@ async def test_settlement_books_real_pnl(live_store, trader, side, result, pnl):
     await run.cycle(NOW)
     [row] = orders(live_store)
     yes, no = ("0.5000", "0.5000")
-    trader.fills_by_order[row.venue_order_id] = [fill(row.venue_order_id, "20.00", yes, no, "0.17")]
+    trader.fills_by_order[row.venue_order_id] = [fill(row.venue_order_id, "2.00", yes, no, "0.02")]
     await run.cycle(NOW + timedelta(seconds=5))
     trader.markets[row.venue_ticker] = finalized(result)
     await run.cycle(NOW + timedelta(hours=6))
@@ -694,7 +696,7 @@ def test_a_closed_market_without_result_becomes_unresolved_after_48h():
 
 async def test_a_settled_loss_feeds_the_daily_limit(live_store, trader):
     arm(live_store)
-    realize(live_store, "-90.00")
+    realize(live_store, "-99.00")
     seed_signal(live_store, price="0.5000")
     await executor(live_store, trader).cycle(NOW)
     assert len(trader.created) == 1  # exactly $100 if it loses: allowed
@@ -742,9 +744,9 @@ async def test_a_yes_order_that_left_a_no_position_disarms(live_store, trader):
     await run.cycle(NOW)
     [row] = orders(live_store)
     trader.fills_by_order[row.venue_order_id] = [
-        fill(row.venue_order_id, "20.00", "0.5000", "0.5000")
+        fill(row.venue_order_id, "2.00", "0.5000", "0.5000")
     ]
-    trader.position_list = [{"ticker": row.venue_ticker, "position_fp": "-20.00"}]
+    trader.position_list = [{"ticker": row.venue_ticker, "position_fp": "-2.00"}]
     await run.cycle(NOW + timedelta(seconds=5))
     assert not armed(live_store) and "wrong way" in orders(live_store)[0].error
 
@@ -756,8 +758,71 @@ async def test_a_flat_position_after_a_fill_disarms(live_store, trader):
     await run.cycle(NOW)
     [row] = orders(live_store)
     trader.fills_by_order[row.venue_order_id] = [
-        fill(row.venue_order_id, "20.00", "0.5000", "0.5000")
+        fill(row.venue_order_id, "2.00", "0.5000", "0.5000")
     ]
     trader.position_list = [{"ticker": row.venue_ticker, "position_fp": "0.00"}]
     await run.cycle(NOW + timedelta(seconds=5))
     assert not armed(live_store)
+
+
+# -- fees at the live size ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("price", "count", "paper_fee", "expected"),
+    [
+        # 1 contract at 0.50, 7% rate: 1.75c, debit 0.5175 -> 0.52: 2c charged.
+        ("0.5000", 1, "0.0175", "0.02"),
+        # 2 contracts at 0.50: 3.5c -> debit 1.035 -> 1.04: 2c each.
+        ("0.5000", 2, "0.0175", "0.02"),
+        # 2 contracts at 0.43, 7%: 3.43c -> debit 0.8943 -> 0.90: 2c each.
+        ("0.4300", 2, "0.0172", "0.02"),
+        # 10 contracts at 0.10, 7%: 6.3c -> debit 1.063 -> 1.07: 0.7c each.
+        ("0.1000", 10, "0.0063", "0.007"),
+        # A fee-free market still pays the cent rounding of a sub-cent price.
+        ("0.4350", 1, "0", "0.005"),
+    ],
+)
+def test_live_fee_is_kalshis_rounded_fee_at_the_live_size(price, count, paper_fee, expected):
+    from nfr.live.executor import live_fee_per_contract
+
+    assert live_fee_per_contract(D(price), D(count), D(paper_fee)) == D(expected)
+
+
+@pytest.mark.parametrize("paper_fee", [None, "-0.01"])
+def test_live_fee_needs_fee_evidence(paper_fee):
+    from nfr.live.executor import live_fee_per_contract
+
+    fee = None if paper_fee is None else D(paper_fee)
+    assert live_fee_per_contract(D("0.5"), D(2), fee) is None
+
+
+async def test_a_paper_edge_eaten_by_the_live_fee_is_skipped(live_store, trader):
+    arm(live_store)
+    # Paper: +0.2c after a 1.75c fee at its $10 size. Live, 2 contracts: the fee rounds to 2c
+    # each, so the edge is -0.05c. Skipped, with the reason recorded.
+    seed_signal(live_store, price="0.5000", expected="0.0020", fee="0.0175")
+    await executor(live_store, trader).cycle(NOW)
+    assert trader.created == []
+    [row] = orders(live_store)
+    assert row.status == "skipped" and "after the 0.0200 fee at 2 contract(s)" in row.error
+
+
+async def test_a_paper_edge_that_survives_the_live_fee_is_sent(live_store, trader):
+    arm(live_store)
+    seed_signal(live_store, price="0.5000", expected="0.0030", fee="0.0175")
+    await executor(live_store, trader).cycle(NOW)
+    assert len(trader.created) == 1
+    [row] = orders(live_store)
+    # The live order records its own expected profit: 0.30 + 1.75 - 2.00 = 0.05c.
+    assert row.expected_profit_per_contract == D("0.0005")
+
+
+@pytest.mark.parametrize(("expected", "fee"), [(None, "0.01"), ("0.03", None)])
+async def test_signals_without_profit_or_fee_evidence_are_skipped(
+    live_store, trader, expected, fee
+):
+    arm(live_store)
+    seed_signal(live_store, expected=expected, fee=fee)
+    await executor(live_store, trader).cycle(NOW)
+    assert trader.created == [] and orders(live_store)[0].status == "skipped"
