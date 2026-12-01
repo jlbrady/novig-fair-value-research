@@ -1,4 +1,8 @@
-# Remote paper-demo deployment
+# Remote deployment
+
+> **v1.0.0:** the server now runs three services (`api`, `runner`, `executor`), and the API
+> requires a token and accepts one write (the arm switch). The complete, current manual is
+> [`SERVER_OPERATIONS.md`](SERVER_OPERATIONS.md); this page is kept for its original detail.
 
 > **Current procedure:** the root [README](../README.md) is the canonical guide to production
 > operations, the CI/deploy pipeline (`scripts/deploy.sh`), backup and rollback. This document
@@ -24,11 +28,12 @@ Compose file: `/opt/sillysportsdash/docker-compose.backend.yml`
 
 Services:
 
-- `api`: read-only FastAPI on `127.0.0.1:8000`, proxied by Nginx
+- `api`: FastAPI on `127.0.0.1:8000`, proxied by Nginx (read-only but for the arm switch)
 - `runner`: minute-check supervised paper runner, rotating six Owls league reads and reserving
   up to 40 Kalshi REST attempts (including at least three settlement reads) per cycle
+- `executor`: real-money executor (v1.0.0); the only container with the Kalshi trade key
 
-Both containers use `restart: unless-stopped`. Nginx and Docker are enabled at boot.
+All containers use `restart: unless-stopped`. Nginx and Docker are enabled at boot.
 
 ```bash
 ssh -i ~/.ssh/sillysportsdash_server root@162.243.122.231
@@ -47,7 +52,7 @@ docker compose -f docker-compose.backend.yml stop runner
 Restart:
 
 ```bash
-docker compose -f docker-compose.backend.yml up -d api runner
+docker compose -f docker-compose.backend.yml up -d api runner executor
 ```
 
 ## Persistent data
@@ -67,7 +72,8 @@ The purchased Owls allowance is 300,000 REST requests/month with a 400/minute bu
 rotating league reads each minute remain below its monthly average; Kalshi public reads stay
 below 12 requests/second aggregate. No paid overage or upgrade is enabled.
 
-Create a consistent backup:
+Create a consistent backup (stop `executor` and `runner` first, or the online backup
+restarts on every write and never finishes; see `SERVER_OPERATIONS.md` §7):
 
 ```bash
 sqlite3 /opt/sillysportsdash/data/research.db \
@@ -82,5 +88,7 @@ available in the integration environment, production uses the server-only fallba
 `lib/research/service.ts` when `VERCEL` is present. `RESEARCH_API_BASE_URL` still overrides it if
 configured in the Vercel project.
 
-Do not expose an API credential in this URL. The API is read-only, and Nginx rejects methods
-other than GET, HEAD and OPTIONS.
+Do not expose an API credential in this URL. The API is read-only but for
+`POST /api/v1/live/control`, and Nginx rejects methods other than GET, HEAD and OPTIONS on every
+other path. Vercel also needs `RESEARCH_API_TOKEN`, `LIVE_CONTROL_TOKEN` and `SITE_PASSWORD`
+(`SERVER_OPERATIONS.md` §3).

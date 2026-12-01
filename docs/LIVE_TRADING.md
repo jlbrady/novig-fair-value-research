@@ -4,6 +4,12 @@ Added 2026-12-01 at the owner's request, as the owner's reviewed conversion chan
 trading is unchanged and keeps running at all times; real money is a mirror of it that the
 owner switches on and off from the website.
 
+**Release v1.0.0, "Live Trading Release - (Kalshi Supported)"** (2026-12-01, `CHANGELOG.md`).
+State at release: every server-side gate is open (executor online, server switch on, RSA trade
+key loaded and accepted by Kalshi, control token set, site password gate on); the arm switch
+is **OFF** until the owner turns it on from the website. Server procedures (SSH, `.env`,
+deploys, key rotation, nginx, backups): [`SERVER_OPERATIONS.md`](SERVER_OPERATIONS.md).
+
 ## Decisions (owner, 2026-12-01)
 
 | Setting | Value | Where |
@@ -84,32 +90,50 @@ Every arm, disarm and automatic disarm is in `live_control_events` and on the we
 
 ## Owner activation checklist
 
-Do these in order. Nothing here can be done by an AI assistant (the key and the money are
-yours).
+Completed for v1.0.0 on 2026-12-01 (steps 1–6); step 7 is the owner's switch. Repeat the
+relevant steps after a server rebuild or a key rotation. Nothing here may be done by an AI
+assistant except deploying and the nginx edit with the owner's go-ahead (the key and the money
+are yours). Exact commands: [`SERVER_OPERATIONS.md`](SERVER_OPERATIONS.md).
 
 1. **Review and merge** the backend and website pull requests; deploy (`scripts/deploy.sh`
-   now also builds the `executor`; it runs idle with no key).
-2. **nginx**: apply `deploy/nginx-sillysportsdash.conf` to the server's site config (it allows
-   POST only on `/api/v1/live/control`), `nginx -t && systemctl reload nginx`.
-3. **Kalshi**: revoke the old full-access key. Create a new key with scopes `read` +
-   `write::trade` only. Put the PEM at `/opt/sillysportsdash/secrets/live/kalshi-trade.pem`
-   (`chmod 600`, directory `700`) and add `KALSHI_TRADE_KEY_ID=<id>` to the server `.env`.
-   Delete the old key's ID and PEM from the server. Turn off auto-deposits; fund only the trial
-   bankroll.
+   also builds the `executor`; it runs idle with no key). Stop `executor runner` before a
+   deploy, or its database backup never finishes (`SERVER_OPERATIONS.md` §6).
+2. **nginx**: allow POST only on `/api/v1/live/control` in the live site config, keeping the
+   server's hardening lines (edit in place; do not overwrite with
+   `deploy/nginx-sillysportsdash.conf`), `nginx -t && systemctl reload nginx`.
+3. **Kalshi**: revoke the old full-access key. Create a new key of type **RSA** (Kalshi's
+   default is Ed25519, which this release cannot sign with) with scopes `read` +
+   `write::trade` only. Put the private key at
+   `/opt/sillysportsdash/secrets/live/kalshi-trade.pem` (`chmod 600`, directory `700`) and add
+   `KALSHI_TRADE_KEY_ID=<id>` to the server `.env`. Delete the old key's ID and PEM from the
+   server. Turn off auto-deposits; fund only the trial bankroll (at $1 per order and 50 open,
+   about $50 plus fees can be at risk at once).
 4. **Control token**: `openssl rand -hex 32`; add `LIVE_CONTROL_TOKEN=<token>` to the server
    `.env` and the same value as `LIVE_CONTROL_TOKEN` on Vercel (Production).
 5. **Website gate**: set `SITE_PASSWORD` (and optionally `SITE_USERNAME`) on Vercel. The arm
    switch refuses to turn on without it. Also set `API_ACCESS_TOKEN`/`RESEARCH_API_TOKEN`.
 6. **Server switch**: add `LIVE_EXECUTION_ENABLED=1` to the server `.env`, then
-   `docker compose -f docker-compose.backend.yml up -d executor api`.
+   `docker compose -f docker-compose.backend.yml up -d --force-recreate executor api`
+   (`.env` changes need a recreate, not a restart).
 7. Open the website's **Live** page: every gate but "Real money switched on" should be green.
    Toggle **Live** in the header, enter the site password, confirm. Watch the first order on the
    Live page and in the Kalshi app.
 
 To stop: click **Paper** in the header (no password), or on the server
 `docker compose -f docker-compose.backend.yml exec executor kalshi-research live-disarm`. To
-make sending impossible regardless of the switch, remove `LIVE_EXECUTION_ENABLED` and restart
-the executor, or revoke the key in Kalshi.
+make sending impossible regardless of the switch, remove `LIVE_EXECUTION_ENABLED` and recreate
+the executor, or revoke the key in Kalshi (`SERVER_OPERATIONS.md` §5).
+
+## Known limitations (v1.0.0)
+
+* **RSA keys only.** Kalshi supports Ed25519 (its default) and RSA; the signer implements RSA-PSS
+  only. An Ed25519 key shows as `trade key unreadable: TypeError` in `live-status`.
+* **Deploy backups need the writers stopped.** SQLite's online backup restarts on every write;
+  the executor's 5 s heartbeat means `scripts/deploy.sh` must run with `executor` and `runner`
+  stopped.
+* **Daily loss limit counts realized P&L.** Positions already open can settle after the limit
+  is reached (at most 50 × $1 plus fees at the trial size).
+* **Order format first exercised live.** See below.
 
 ## Evidence caveat
 

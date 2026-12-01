@@ -4,6 +4,17 @@ Work that is valuable but blocked, premature or larger than one cycle. Prioritie
 **important** (do next), **worthwhile** (soon), **future** (only if evidence demands).
 Anything requiring user authorisation is marked as such.
 
+## Live trading follow-ups (v1.0.0, 2026-12-01; not started)
+
+Recorded at the v1.0.0 release; none is a fix shipped in that release.
+
+| # | Item | Why |
+| --- | --- | --- |
+| L1 | Ed25519 trade keys | Kalshi's default key type; the signer supports RSA-PSS only, so new keys must be created as RSA (`docs/SERVER_OPERATIONS.md` §8). |
+| L2 | Deploy backup with live writers | SQLite's online backup restarts on every write; the executor heartbeat (5 s) means `scripts/deploy.sh` needs `executor runner` stopped first. Options: pause writers inside `deploy.sh`, use `VACUUM INTO`, or write the heartbeat less often / outside the DB. |
+| L3 | First live order review | The Create Order V2 format was first exercised live; review the first orders (side, price, fees) against the Kalshi app and record the result here. |
+| L4 | Open-position risk in the daily limit | The $100 limit counts realized P&L; decide whether open exposure should count too. |
+
 ## Ranked next steps (updated 2026-11-15, 18:30 ET)
 
 Strategy history today: 2.0.0 (strict EV, proportional de-vig), 2.1.0 (robust de-vig),

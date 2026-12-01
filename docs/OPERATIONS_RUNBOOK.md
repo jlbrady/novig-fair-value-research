@@ -1,5 +1,9 @@
 # Operations runbook
 
+> Production server operations (SSH, `.env`, the three containers, deploys, backups, key
+> rotation, nginx, real-money commands) are in [`SERVER_OPERATIONS.md`](SERVER_OPERATIONS.md).
+> This runbook covers local setup and the research pipeline.
+
 > **Current procedure:** the root [README](../README.md) is the canonical guide to production
 > operations, the CI/deploy pipeline (`scripts/deploy.sh`), backup and rollback. This document
 > keeps supporting detail; where the two differ, the README wins.
