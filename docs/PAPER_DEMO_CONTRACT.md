@@ -79,7 +79,8 @@ dropped (an MLB doubleheader could price game 1's in-play contract from game 2's
 per-event cap also matches the Kalshi game ticker; unresolved positions no longer hold the
 50-position cap.
 
-`2.5.0` (2026-12-01, owner request) adds EPL and UCL match results; the profit rule, stake and
+`2.5.0` (2026-12-01, owner request) adds EPL and UCL match results and Asian-handicap spreads
+(goal totals were already supported) with main and alternate lines; the profit rule, stake and
 caps are unchanged. Report soccer results separately by league and version: the sample starts
 empty.
 
@@ -108,6 +109,17 @@ penalties (Kalshi rules read 2026-12-01; Pinnacle's 1X2 is regulation time).
   game ticker), so at most one side of a match is held.
 - Each contract is its own stored market (the identity key adds the outcome for three-way
   contracts only, so no existing market identity changes).
+- Totals ("Over 2.5 goals scored") and spreads ("Brighton wins by more than 1.5 goals", the
+  half-point Asian handicap) use the same two-way path as every other sport, main and alternate
+  lines, half-point lines only (quarter and whole-goal lines can push or split). Kalshi lists
+  soccer spreads from 1.5 goals; ±0.5 is the result contract. Replay of the 2026-11-17/18
+  boards against Kalshi's real listings priced 114 EPL and 118 UCL contracts per poll; every
+  Pinnacle line Kalshi lists was matched.
+- Owls publishes soccer alternate lines without per-line `last_seen` (0 of ~87k). Such a
+  ladder is accepted only whole, as a contiguous quarter-goal window within ±1 goal of the
+  *current* main line with monotonic half-point prices (`nfr.providers._unsighted_ladder`): a
+  withdrawn line left behind by a moving main line (the 2026-11-15 defect) cannot sit inside
+  that window. About 91% of soccer ladders passed on 2026-11-17/18; the rest are dropped.
 - Known limit: Owls refreshes soccer events less often (median ~240 s on 2026-11-18, like NHL),
   so many soccer polls fail the 120-second reference rule and are not tradeable. The rule is
   unchanged.
@@ -124,8 +136,9 @@ within the existing runner window.
 Supported paper lifecycles are full-game two-way moneyline, half-point spread and half-point
 total markets, and (since 2.5.0) the soccer three-way result. NHL includes overtime/shootout,
 NBA/NCAAB/NCAAF/NFL include overtime, MLB includes extra innings, soccer results and totals are
-regulation-only, and tennis is match winner. Integer/quarter lines, soccer spreads, player
-props, futures and live markets are excluded. A missing
+regulation-only, and tennis is match winner. Integer/quarter lines, both-teams-to-score and
+first-half markets (no Pinnacle reference / not tracked in other sports), player props,
+futures and live markets are excluded. A missing
 or unsupported lifecycle rejects the entry rather than creating an unresolved position.
 
 ## Strategy `ssd-paper-maker` (version `1.0.0`, 2026-11-15; **retired** the same day)

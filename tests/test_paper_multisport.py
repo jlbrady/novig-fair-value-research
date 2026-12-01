@@ -98,7 +98,7 @@ def test_paper_lifecycle_policies_are_sport_specific(league, market_type, rules)
 
 @pytest.mark.parametrize(
     ("league", "market_type"),
-    [("EPL", "SPREAD"), ("UCL", "SPREAD"), ("ATP", "SPREAD"), ("WTA", "TOTAL")],
+    [("ATP", "SPREAD"), ("WTA", "TOTAL"), ("WTA", "SPREAD")],
 )
 def test_unmodelled_sport_market_lifecycle_is_not_admitted_to_paper(league, market_type):
     policy, gap = settlement_policy(league, market_type)

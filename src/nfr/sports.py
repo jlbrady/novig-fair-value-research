@@ -35,7 +35,7 @@ PROFILES = {
         "REGULATION_ONLY",
         "England - Premier League",
         "England - Premier League",
-        ("h2h", "totals"),
+        ("h2h", "spreads", "totals"),
         "KXEPLTOTAL",
     ),
     "UCL": (
@@ -45,7 +45,7 @@ PROFILES = {
         "REGULATION_ONLY",
         "UEFA - Champions League",
         "UEFA - Champions League",
-        ("h2h", "totals"),
+        ("h2h", "spreads", "totals"),
         "KXUCLTOTAL",
     ),
     "ATP": ("tennis", "tennis", "tennis", "MATCH_WINNER", "ATP", None, ("h2h",), "KXATPMATCH"),
@@ -115,7 +115,8 @@ SETTLEMENT_POLICIES = {
 SETTLEMENT_POLICIES["EPL"] = {
     # MONEY is the three-way result (nfr.three_way): each of Kalshi's three binary contracts
     # settles yes/no on the result after 90 minutes plus stoppage time.
-    "market_types": ("MONEY", "TOTAL"),
+    # SPREAD is the half-point Asian handicap ("wins by more than 1.5 goals"): binary, no push.
+    "market_types": ("MONEY", "SPREAD", "TOTAL"),
     "rules": "REGULATION_ONLY",
     "period": "FULL_GAME",
     "normal_result": "yes_or_no",
@@ -127,7 +128,8 @@ SETTLEMENT_POLICIES["EPL"] = {
 SETTLEMENT_POLICIES["UCL"] = {
     # MONEY is the three-way result (nfr.three_way): each of Kalshi's three binary contracts
     # settles yes/no on the result after 90 minutes plus stoppage time.
-    "market_types": ("MONEY", "TOTAL"),
+    # SPREAD is the half-point Asian handicap ("wins by more than 1.5 goals"): binary, no push.
+    "market_types": ("MONEY", "SPREAD", "TOTAL"),
     "rules": "REGULATION_ONLY",
     "period": "FULL_GAME",
     "normal_result": "yes_or_no",
@@ -446,9 +448,13 @@ def proposals(quotes, markets):
                         for m in matches
                         # Venue titles use sport-specific units ("points", "goals", ...). The
                         # participant and exact half-point line are the semantic anchors.
+                        # Soccer titles say "wins by more than 1.5 goals".
                         if any(
-                            m.get("yes_sub_title", "").startswith(f"{variant} wins by over {line}")
+                            m.get("yes_sub_title", "").startswith(
+                                f"{variant} wins by {wording} {line}"
+                            )
                             for variant in _team_variants(favored, event.league)
+                            for wording in ("over", "more than")
                         )
                     ]
                     side = "HOME" if market.strike < 0 else "AWAY"
