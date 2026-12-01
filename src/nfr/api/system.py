@@ -52,6 +52,7 @@ CYCLE_WARN_SECONDS = 45  # the runner polls every 60 s
 WAL_WARN_BYTES = 2 * 10**9
 OWLS_MONTHLY_RESERVE = 9_000  # research/board_census.py throttles Owls below this
 HISTORY_HOURS = 24
+FORECAST_MIN_HOURS = 12
 SERIES_BUCKET_MINUTES = 10
 
 HOST_FILE = "ops/host.json"
@@ -223,6 +224,10 @@ def disk_forecast(points: list[dict], free_now: int | None) -> dict[str, Any]:
     hours = (last_at - first_at).total_seconds() / 3600
     if hours < 1:
         return {"window_hours": round(hours, 2), "bytes_per_day": None, "days_until_full": None}
+    # Deploys write ~1.4 GB backups in bursts; a short window extrapolates one burst into a false
+    # "full tomorrow" (seen 2026-12-01: three deploys in 2 h read as 30 GB/day). The rate is shown
+    # from one hour; the days-until-full judgement needs FORECAST_MIN_HOURS.
+    judged = hours >= FORECAST_MIN_HOURS
     per_day = (first_free - last_free) / hours * 24
     db_per_day = (
         (last_db - first_db) / hours * 24
@@ -234,7 +239,7 @@ def disk_forecast(points: list[dict], free_now: int | None) -> dict[str, Any]:
         "window_hours": round(hours, 1),
         "bytes_per_day": round(per_day),
         "database_bytes_per_day": round(db_per_day) if db_per_day is not None else None,
-        "days_until_full": round(free / per_day, 1) if per_day > 0 else None,
+        "days_until_full": round(free / per_day, 1) if per_day > 0 and judged else None,
     }
 
 
