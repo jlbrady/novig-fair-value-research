@@ -694,7 +694,9 @@ def performance_series(
 #
 # The rebuild opens its own read-only session: the request's session ends with the request.
 CLOSING_LINE_TTL_SECONDS = 120.0
-CLOSING_LINE_FIRST_WAIT_SECONDS = 10.0
+# A cold production build takes ~10 min; holding each request longer than this only stalls the
+# page that asked (2026-12-01: the Opportunities page waited 10 s per render after a restart).
+CLOSING_LINE_FIRST_WAIT_SECONDS = 1.0
 _closing_line_cache: OrderedDict[tuple, tuple[float, object]] = OrderedDict()
 # Guards the cache, the in-flight table and the last errors only; never held during a
 # compute (bug hunt M14).
