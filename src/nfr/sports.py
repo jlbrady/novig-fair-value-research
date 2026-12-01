@@ -5,6 +5,7 @@ from decimal import Decimal
 
 from nfr.config import Providers
 from nfr.domain import utc
+from nfr.three_way import is_three_way_league
 
 PROFILES = {
     "NFL": (
@@ -34,7 +35,7 @@ PROFILES = {
         "REGULATION_ONLY",
         "England - Premier League",
         "England - Premier League",
-        ("totals",),
+        ("h2h", "totals"),
         "KXEPLTOTAL",
     ),
     "UCL": (
@@ -44,7 +45,7 @@ PROFILES = {
         "REGULATION_ONLY",
         "UEFA - Champions League",
         "UEFA - Champions League",
-        ("totals",),
+        ("h2h", "totals"),
         "KXUCLTOTAL",
     ),
     "ATP": ("tennis", "tennis", "tennis", "MATCH_WINNER", "ATP", None, ("h2h",), "KXATPMATCH"),
@@ -112,7 +113,9 @@ SETTLEMENT_POLICIES = {
     if league not in {"EPL", "UCL"}
 }
 SETTLEMENT_POLICIES["EPL"] = {
-    "market_types": ("TOTAL",),
+    # MONEY is the three-way result (nfr.three_way): each of Kalshi's three binary contracts
+    # settles yes/no on the result after 90 minutes plus stoppage time.
+    "market_types": ("MONEY", "TOTAL"),
     "rules": "REGULATION_ONLY",
     "period": "FULL_GAME",
     "normal_result": "yes_or_no",
@@ -122,7 +125,9 @@ SETTLEMENT_POLICIES["EPL"] = {
     "paper_supported": True,
 }
 SETTLEMENT_POLICIES["UCL"] = {
-    "market_types": ("TOTAL",),
+    # MONEY is the three-way result (nfr.three_way): each of Kalshi's three binary contracts
+    # settles yes/no on the result after 90 minutes plus stoppage time.
+    "market_types": ("MONEY", "TOTAL"),
     "rules": "REGULATION_ONLY",
     "period": "FULL_GAME",
     "normal_result": "yes_or_no",
@@ -234,6 +239,17 @@ ALIASES = {
         "Wolverhampton Wanderers": "Wolverhampton",
         "Nottingham Forest": "Nottingham",
     },
+    # Pinnacle name -> Kalshi rule name, from KXUCLGAME listings of 2026-11-24/25.
+    "UCL": {
+        "RB Leipzig": "Leipzig",
+        "PSV": "Eindhoven",
+        "Sabah FK": "Sabah Masazir",
+        "Internazionale": "Inter",
+        "Bodo Glimt": "Bodoe/Glimt",
+        "LASK Linz": "LASK",
+        "Paris Saint-Germain": "PSG",
+        "Borussia Dortmund": "Dortmund",
+    },
 }
 
 
@@ -344,6 +360,23 @@ def proposals(quotes, markets):
             candidates = [m for m in candidates if start_matches(event.scheduled_start, m)]
             if not candidates:
                 continue
+            if market.market_type == "MONEY" and is_three_way_league(event.league):
+                triple = three_way_contracts(candidates, event)
+                if triple is None:
+                    continue
+                matched.append(
+                    [
+                        {
+                            "market": market,
+                            "kalshi_market": contract,
+                            "yes_side": yes_side,
+                            "event_ticker": ticker,
+                            "series_ticker": ticker.split("-")[0],
+                        }
+                        for yes_side, contract in triple.items()
+                    ]
+                )
+                continue
             if market.market_type == "MONEY":
                 # Venue rules name the full participant even when yes_sub_title is an
                 # abbreviated city/team label. Prefer that exact rule reference before the
@@ -426,17 +459,64 @@ def proposals(quotes, markets):
                     continue
                 chosen = matches[0]
             matched.append(
-                {
-                    "market": market,
-                    "kalshi_market": chosen,
-                    "yes_side": side,
-                    "event_ticker": ticker,
-                    "series_ticker": ticker.split("-")[0],
-                }
+                [
+                    {
+                        "market": market,
+                        "kalshi_market": chosen,
+                        "yes_side": side,
+                        "event_ticker": ticker,
+                        "series_ticker": ticker.split("-")[0],
+                    }
+                ]
             )
         if len(matched) == 1:
-            result.append(matched[0])
+            result.extend(matched[0])
     return result
+
+
+def _rule_subject(contract):
+    text = (contract.get("rules_primary") or "").strip()
+    if text.startswith("If ") and " wins " in text:
+        return text[3:].split(" wins ", 1)[0].strip().casefold()
+    return None
+
+
+def three_way_contracts(candidates, event):
+    """Kalshi's three result contracts for one soccer match, keyed by YES side, or ``None``.
+
+    The venue event must hold exactly three contracts: one whose rule subject is the home
+    team, one whose subject is the away team, and the "Tie" contract, each rule naming this
+    exact match. Anything else (a missing or extra contract, an ambiguous subject) is not
+    matched: a missed opportunity is preferable to a false semantic match.
+    """
+
+    if len(candidates) != 3 or len({c.get("ticker") for c in candidates}) != 3:
+        return None
+    aliases = ALIASES.get(event.league, {})
+    homes = {event.home_team.casefold(), aliases.get(event.home_team, event.home_team).casefold()}
+    aways = {event.away_team.casefold(), aliases.get(event.away_team, event.away_team).casefold()}
+
+    def names(subject, teams):
+        return any(team.startswith(subject) for team in teams)
+
+    found = {}
+    for contract in candidates:
+        rules = contract.get("rules_primary") or ""
+        if not _event_rule_matches(rules, event.home_team, event.away_team, event.league):
+            return None
+        subject = _rule_subject(contract)
+        if rules.startswith("If Tie is the result") and contract.get("yes_sub_title") == "Tie":
+            side = "DRAW"
+        elif subject and names(subject, homes) and not names(subject, aways):
+            side = "HOME"
+        elif subject and names(subject, aways) and not names(subject, homes):
+            side = "AWAY"
+        else:
+            return None
+        if side in found:
+            return None
+        found[side] = contract
+    return found if set(found) == {"HOME", "AWAY", "DRAW"} else None
 
 
 def verify_start(proposal, response):

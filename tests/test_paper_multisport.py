@@ -98,7 +98,7 @@ def test_paper_lifecycle_policies_are_sport_specific(league, market_type, rules)
 
 @pytest.mark.parametrize(
     ("league", "market_type"),
-    [("EPL", "MONEY"), ("ATP", "SPREAD"), ("WTA", "TOTAL")],
+    [("EPL", "SPREAD"), ("UCL", "SPREAD"), ("ATP", "SPREAD"), ("WTA", "TOTAL")],
 )
 def test_unmodelled_sport_market_lifecycle_is_not_admitted_to_paper(league, market_type):
     policy, gap = settlement_policy(league, market_type)
@@ -305,4 +305,4 @@ def test_monitoring_exposes_persisted_coverage_and_unsupported_gaps(tmp_path):
     assert coverage.leagues[0].rejection_reasons == [
         {"reason": "net edge below threshold", "count": 12}
     ]
-    assert any("three-way" in row.reason for row in coverage.unsupported)
+    assert any("EPL and UCL result (1X2)" in row.reason for row in coverage.unsupported)
