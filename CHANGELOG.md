@@ -1,0 +1,78 @@
+# Changelog
+
+Versions are git tags on `main` (`vX.Y.Z`) and GitHub Releases. The website
+([`jlbrady/Sports-app-dash`](https://github.com/jlbrady/Sports-app-dash)) is released with the
+same version number when the two ship together.
+
+## v1.0.0: Live Trading Release - (Kalshi Supported) (2026-12-01)
+
+The first clean live release: real-money trading on Kalshi alongside the paper strategy, gated
+by the owner. Paper trading is unchanged and keeps running at all times.
+
+### Added
+
+- **Real-money executor** (`nfr.live`, new `executor` container): mirrors fresh `ssd-paper-ev`
+  paper trades into Kalshi orders through Create Order V2 (`POST /portfolio/events/orders`).
+  Each order is an immediate-or-cancel limit at the paper strategy's observed ask: it fills at
+  that price or better, or not at all. Buying NO is sent as selling YES at `1 - price` (#50).
+- **Hard limits** (`nfr.live.limits`): **$1 per order (trial size, #51; first decided at $10)**,
+  $100 per UTC day of net realized loss (this order's full cost counted before sending),
+  50 open positions, one per game, venue balance must cover the order, one order in flight
+  until its fills and the venue position's side are confirmed.
+- **Fees at the live size**: expected profit is re-priced with Kalshi's fee at the live
+  contract count (each order's debit rounds up to the cent); signals that turn non-positive are
+  skipped with the reason recorded (#51).
+- **Automatic disarm** on an unconfirmed submission, a refused key (401/403), three failed
+  submissions in a row, an overfill, a fill above the cost cap, a venue position on the wrong
+  side or flat, or fills unconfirmed after 120 s.
+- **Arm switch** (default OFF) with an audit log (`live_state`, `live_control_events`), the
+  `live-executor`, `live-status` and `live-disarm` CLI commands, and the API endpoints
+  `GET /api/v1/live/status`, `GET /api/v1/live/orders`, `POST /api/v1/live/control`. The last
+  is the API's only write route, protected by `LIVE_CONTROL_TOKEN` and the research token.
+- **System page**: real-money state and the executor in "Trading safety"; the trade key is
+  allowed only in the executor container.
+- **Documentation**: `docs/LIVE_TRADING.md` (design, gates, activation),
+  `docs/SERVER_OPERATIONS.md` (SSH, layout, `.env`, deploys, backups, key rotation, nginx,
+  troubleshooting), this changelog.
+
+### Changed
+
+- `nfr.safety`: execution mode `paper` → `gated-live`. The signer signs `GET` plus exactly one
+  write route (create order). No cancel, amend, transfer, withdrawal, key or subaccount route
+  can be signed; `tests/test_safety.py` pins one write call site and one route.
+- Credentials: only the executor receives the new trade key (`KALSHI_TRADE_KEY_ID` +
+  `secrets/live/`). The legacy `KALSHI_API_KEY_ID` is blanked in every container.
+- nginx allows `POST` only on `/api/v1/live/control`.
+- `scripts/deploy.sh` deploys `api runner executor` by default.
+- Paper settlement and the executor share one selection→contract mapping
+  (`nfr.paper_demo.contract_side_for`).
+
+### Operations notes for this release
+
+- Kalshi now creates **Ed25519** API keys by default; this release signs with **RSA** only.
+  Create the trade key as RSA (`docs/SERVER_OPERATIONS.md` §8).
+- Stop the `executor` and `runner` before `scripts/deploy.sh`: the database backup restarts on
+  every write and cannot finish while the executor writes its 5 s heartbeat
+  (`docs/SERVER_OPERATIONS.md` §6).
+- The order format follows Kalshi's documentation as read on 2026-12-01 and was not exercised
+  against Kalshi before release; the first live order is the confirmation.
+
+### Evidence
+
+At release the taker strategy's clean closing-line value was −0.74¢ ± 0.32¢ per contract over
+64 events: no demonstrated edge. Judge live results by closing-line value and sample size.
+
+### Tests
+
+821 backend tests (271 added in this release: unit, Kalshi client contract via mock transport,
+executor integration on SQLite, API, end-to-end through the real paper path, side-mapping
+regression, the safety tripwire), mutation-checked.
+
+## Before v1.0.0 (unversioned, 2026-09-17 → 2026-12-01)
+
+Paper-trading research system, PRs #1–#49. Highlights: closing-line value reports (#2, #9,
+#21), strict EV strategy `ssd-paper-ev` 2.x with robust de-vig and per-event caps (#3, #5, #7,
+#17, #20), CI and `scripts/deploy.sh` (#6), the retired maker experiment (#23, #29, #30), the
+lag study (#32), the bug-hunt fixes (#35), API latency work (#24, #25, #37, #38), disk and
+system-health monitoring (#39, #40, #44, #45), EPL/UCL soccer (#41, #42), and the final review
+with paper-only guards (#43–#49). See `docs/FINAL_REVIEW_2026-12-01.md` and the git history.

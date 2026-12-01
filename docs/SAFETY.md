@@ -33,6 +33,10 @@ network call to open a position; settlement only *reads* `/markets/{ticker}`.
 
 ## Website and API exposure
 
+Since v1.0.0 the API requires `X-Research-Token` (`API_ACCESS_TOKEN`) on every route but
+`/health`, and has one write route, the token-protected arm switch `POST /api/v1/live/control`
+(nginx allows POST on that path only). The paragraph below is the pre-release description.
+
 The research API (`https://162-243-122-231.sslip.io/api/v1/...`) is public and read-only (GET,
 HEAD and OPTIONS only at nginx; no endpoint writes). It exposes paper-trading research, not
 credentials. To make it readable only by the website:
@@ -50,7 +54,12 @@ The website itself has no accounts. For one owner, an owner-only gate is enough:
 `SITE_USERNAME` and `SITE_PASSWORD` on Vercel and the site asks for them (HTTP Basic auth over
 HTTPS; `proxy.ts`). **Do this before real money**: the pages will then show real positions.
 
-## Before converting to real money (owner checklist)
+## Before converting to real money (owner checklist, completed 2026-12-01)
+
+Superseded by the activation checklist in [`LIVE_TRADING.md`](LIVE_TRADING.md), which v1.0.0
+followed; kept as the record of the conditions the conversion had to meet. Item 3 is
+`nfr.live` (PR #50); the trade key is RSA, `read` + `write::trade` only, in `secrets/live/`
+and the executor container only.
 
 1. Revoke the current Kalshi key. No subaccount (owner decision, 2026-12-01): the Kalshi
    account is dedicated to this bot and holds only the trial bankroll, so its balance is the

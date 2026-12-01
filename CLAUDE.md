@@ -1,7 +1,8 @@
 # Hard rules for AI assistants in this repository
 
 This is a research system with **paper trading** and an owner-gated **real-money executor**.
-Read `docs/SAFETY.md` and `docs/LIVE_TRADING.md` first.
+Read `docs/SAFETY.md` and `docs/LIVE_TRADING.md` first; server procedures are in
+`docs/SERVER_OPERATIONS.md`, releases in `CHANGELOG.md` (current: v1.0.0).
 
 - Never place, amend or cancel an order on Kalshi or any venue yourself: not in scripts, curl,
   a REPL or a test against the real API, and never by setting `LIVE_EXECUTION_ENABLED`, arming
@@ -21,5 +22,5 @@ Read `docs/SAFETY.md` and `docs/LIVE_TRADING.md` first.
 - Never fabricate or alter results; flag bad data instead of deleting it.
 - Report results with sample sizes and say plainly when evidence is insufficient.
 
-Deploys: `scripts/deploy.sh` (see README). Tests: `.venv/bin/python -m pytest -q`, lint with
+Deploys: `scripts/deploy.sh` after stopping `executor runner` on the server (`docs/SERVER_OPERATIONS.md` §6). Tests: `.venv/bin/python -m pytest -q`, lint with
 `ruff check . && ruff format --check .`.

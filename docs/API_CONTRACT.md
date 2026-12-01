@@ -1,8 +1,10 @@
 # Research API contract (v1)
 
 The interface a frontend consumes to display this project's research results. It is
-**read-only by construction**: there is no endpoint that inserts, mutates, settles, triggers
-research or touches a venue. Everything shown is computed by the backend; a client never
+**read-only by construction** for research data: no endpoint inserts, mutates, settles or
+triggers research, and no endpoint touches a venue. Since v1.0.0 there is exactly one write
+route, the real-money arm switch (`POST /api/v1/live/control`, see "Live trading" at the end),
+and every route but `/health` requires `X-Research-Token` when `API_ACCESS_TOKEN` is set. Everything shown is computed by the backend; a client never
 re-derives a probability, an edge or a P&L.
 
 Source of truth for the semantics below: `docs/PERSISTENCE_AND_API_SPEC.md` (frozen
@@ -368,6 +370,25 @@ Nothing was deferred, and no request was allowed to change a quantitative defini
 frontend multiplies probabilities by 100 for display; it never recomputes edge, EV or P&L.
 
 ## What this API does not yet provide
-* No order, cancellation, settlement or research-trigger endpoint exists, by design.
+* No order, cancellation, settlement or research-trigger endpoint exists, by design (orders are
+  sent by the executor process, never through the API).
 * `settlement_basis` is present but normally `null`: settlement dispositions remain UNRESOLVED
   in the research record, and this API never fabricates one.
+
+## Live trading (v1.0.0)
+
+Design and gates: `docs/LIVE_TRADING.md`. Money is a decimal string in dollars; times are UTC
+ISO-8601 with `Z`.
+
+| Route | Auth | Returns |
+| --- | --- | --- |
+| `GET /api/v1/live/status` | research token | `mode` (`paper`/`live`), `control` (armed, armed_at, armed_by, reason), `trading_active`, `can_arm` + `can_arm_reason`, `gates[]` (id, label, ok, detail), `executor` (heartbeat: status, online, age_seconds, balance, last_error, ...), `limits`, `today` (realized_pnl, loss_used, loss_remaining, loss_limit_reached, orders_sent, resets_at), `exposure` (open_positions, max, open_cost, worst_case_loss), `totals`, `positions[]`, `recent_orders[]` (latest 25), `events[]` (control log) |
+| `GET /api/v1/live/orders?limit=&offset=&include_skipped=` | research token | `{items: LiveOrder[], limit, offset}`, newest first |
+| `POST /api/v1/live/control` | research token + `X-Live-Control-Token` (`LIVE_CONTROL_TOKEN`, 32+ chars) | body `{"armed": true|false, "actor"?: str, "note"?: str}` (`armed` must be a JSON boolean); returns the status. 503 when the token is not configured, 401 on a wrong token, 409 when arming and the executor is not ready (the detail names the closed gate). Disarming is always accepted. |
+
+A `LiveOrder` carries `ticker`, `selection`, `contract_side` (`yes`/`no`), `contract_price`,
+`requested_count`, `max_cost`, `status` (`pending_submit`, `filled`, `partial`, `no_fill`,
+`rejected`, `error`, `unknown`, `skipped`), `position_status` (`none`, `open`, `settled`,
+`unresolved`), `filled_count`, `fill_cost`, `fees`, `fills_reconciled`, `payout`, `net_pnl`,
+`market_result`, `error` (the reason for a skip or failure), `expected_profit_per_contract` (at
+the live-size fee), `signal_age_seconds`, and timestamps.

@@ -1,10 +1,12 @@
 # Architecture
 
+> v1.0.0 adds a third process, the real-money executor (`nfr.live`, `executor` container): it mirrors fresh paper trades into Kalshi immediate-or-cancel orders behind the gates in `docs/LIVE_TRADING.md`. The research pipeline below is unchanged.
+
 One Python asyncio process, typed Pydantic models, deterministic Decimal arithmetic and single-writer fsynced JSONL. No infrastructure is provisioned.
 
 Owls raw HTTP → SDK envelope validation → American odds conversion → canonical NFL home-handicap line → reviewed Kalshi proposition → per-source de-vig/age → synchronized YES/NO book → series/account fee estimate → deterministic candidate/rejection record → receipt-ordered replay.
 
-`kalshi.py` replaces the previous destination integration: public GET discovery, signed private GETs, RSA WS handshake, explicit subscriptions, fixed-point price-level snapshots/deltas, legal-price ranges and conservative fee estimates. There are no trading POST/DELETE methods. `mapping.py` accepts only reviewed semantic metadata with matching market/event tickers and contract-rules hash. Unknown or changed rules fail closed. Kalshi YES/NO semantics replace outcome indices and IDs.
+`kalshi.py` replaces the previous destination integration: public GET discovery, signed private GETs, RSA WS handshake, explicit subscriptions, fixed-point price-level snapshots/deltas, legal-price ranges and conservative fee estimates. The research client has no trading POST/DELETE methods; real-money orders live only in `nfr.live.venue` (one create-order call, v1.0.0; see `docs/LIVE_TRADING.md`). `mapping.py` accepts only reviewed semantic metadata with matching market/event tickers and contract-rules hash. Unknown or changed rules fail closed. Kalshi YES/NO semantics replace outcome indices and IDs.
 
 Book state is INITIALIZING until a valid sequenced snapshot. Signed deltas add/subtract decimal contracts from aggregate levels; quantities are not divided by 100. YES ask = 1 - best NO bid, and vice versa. Subscription sid/seq must be continuous; duplicate or missing messages invalidate state. WS uses one orderbook subscription per market to make subscription sequence checks sound. Empty ladders are valid empty books, not liquidity.
 
