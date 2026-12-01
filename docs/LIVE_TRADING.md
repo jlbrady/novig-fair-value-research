@@ -8,10 +8,16 @@ owner switches on and off from the website.
 
 | Setting | Value | Where |
 | --- | --- | --- |
-| Bet size | $10 of contract cost per order (fees on top, as in paper) | `nfr.live.limits.LIVE_STAKE` |
+| Bet size | **$1** of contract cost per order for the trial (owner, 2026-12-01; first decided at $10). Fees on top; paper keeps $10 | `nfr.live.limits.LIVE_STAKE` |
 | Daily loss limit | $100 of net realized loss per UTC day | `LIVE_MAX_DAILY_LOSS` |
 | Open positions | 50 | `LIVE_MAX_OPEN_POSITIONS` |
 | Real-money switch | OFF by default; the owner turns it on (site password) | `nfr.live.control` |
+
+**Fees at the live size.** Kalshi rounds each order's debit up to the cent, so a $1 order pays
+more fee per contract than the paper strategy's $10 (one contract at 50¢: 2¢ instead of
+1.75¢). The executor re-prices each signal's expected profit with the fee at the live size
+(rate implied from the paper trade's own fee, which only overstates it) and skips signals that
+are no longer positive. Expect the live record to take fewer trades than paper.
 
 Also enforced: one position per game (as paper); **one order in flight** (after an order
 fills, nothing else is sent until its fills and the venue position are confirmed, and fills
@@ -22,7 +28,7 @@ not confirmed within 120 s disarm); venue balance must cover the order; signals 
 (it could lose all of it) to the loss already realized today; if that passes $100 the order is
 not sent. A winning day nets against losing trades the same day. Positions already open keep
 running after the cap is hit and can settle as further losses; the most those can lose together
-is the open-position cap times the stake (50 × $10 plus fees). The trial bankroll in the
+is the open-position cap times the stake (50 × $1 plus fees at the trial size). The trial bankroll in the
 dedicated Kalshi account is the absolute ceiling.
 
 ## How it works
@@ -117,4 +123,4 @@ The order format follows Kalshi's documentation as read on 2026-12-01 (Create Or
 has not been exercised against Kalshi because no AI assistant may send a real order. The
 executor sends one order, confirms its fills' cost and the resulting position's side before
 sending another, and disarms on any mismatch, so a format misunderstanding costs at most one
-$10 order. Watch the first order closely.
+order ($1 at the trial size). Watch the first order closely.

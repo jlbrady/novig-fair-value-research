@@ -33,6 +33,8 @@ from typing import Any
 
 from sqlalchemy import func, select
 
+from nfr.config import Strategy
+from nfr.kalshi import fee_per_contract
 from nfr.live import control, limits
 from nfr.live.venue import KalshiTrader, VenueError, dollars, order_for_contract
 from nfr.paper_demo import (
@@ -73,6 +75,7 @@ class Signal:
     entry_price: Decimal
     expected_profit: Decimal | None
     scheduled_start: datetime
+    paper_fee_per_contract: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -83,6 +86,8 @@ class Plan:
     contract_side: str | None
     count: Decimal
     reason: str | None
+    # Expected profit per contract at the live size (after the live-size fee).
+    expected_profit: Decimal | None = None
 
     @property
     def game_key(self) -> str | None:
@@ -138,6 +143,7 @@ def fresh_signals(session, *, armed_at: datetime, now: datetime) -> list[Signal]
             entry_price=Decimal(trade.entry_price),
             expected_profit=trade.entry_expected_return,
             scheduled_start=_utc(event.scheduled_start),
+            paper_fee_per_contract=trade.entry_fee_per_contract,
         )
         for trade, market, event in rows
         # Exactly at the boundary: the arm time is inclusive, the window start is inclusive.
@@ -218,12 +224,44 @@ def plan_signal(signal: Signal, now: datetime) -> Plan:
         return no(f"scan is {quote_age:.0f}s old (limit {limits.LIVE_MAX_QUOTE_AGE_SECONDS}s)")
     if not Decimal(0) < signal.entry_price < Decimal(1):
         return no(f"entry price {signal.entry_price} is outside (0, 1)")
-    if signal.expected_profit is not None and signal.expected_profit <= 0:
+    if signal.expected_profit is None:
+        return no("paper trade has no expected profit")
+    if signal.expected_profit <= 0:
         return no("paper expected profit is not positive")
     count = limits.order_count(signal.entry_price)
     if count < 1:
         return no(f"${limits.LIVE_STAKE} buys no whole contract at {signal.entry_price}")
-    return Plan(signal=signal, contract_side=side, count=count, reason=None)
+    fee = live_fee_per_contract(signal.entry_price, count, signal.paper_fee_per_contract)
+    if fee is None:
+        return no("no fee evidence on the paper trade")
+    # The paper decision priced the fee at the paper size. Kalshi rounds each order's debit up
+    # to the cent, so a small live order pays more per contract: re-price at the live size.
+    expected = signal.expected_profit + signal.paper_fee_per_contract - fee
+    if expected <= 0:
+        return no(
+            f"expected profit {expected:.4f}/contract after the {fee:.4f} fee at {count} "
+            f"contract(s) is not positive (paper: {signal.expected_profit:.4f})"
+        )
+    return Plan(
+        signal=signal, contract_side=side, count=count, reason=None, expected_profit=expected
+    )
+
+
+def live_fee_per_contract(
+    price: Decimal, count: Decimal, paper_fee_each: Decimal | None
+) -> Decimal | None:
+    """Kalshi's fee per contract for ``count`` contracts at ``price``, or ``None``.
+
+    Kalshi charges ``rate * n * p * (1 - p)`` and rounds the order's debit up to the cent
+    (``nfr.kalshi.fee_per_contract``). The rate is implied from the paper trade's own fee,
+    which was itself rounded up, so it can only overstate the live fee: conservative.
+    """
+
+    if paper_fee_each is None or paper_fee_each < 0 or not Decimal(0) < price < Decimal(1):
+        return None
+    rate = Decimal(paper_fee_each) / (price * (Decimal(1) - price))
+    strategy = Strategy(fee_coefficient=rate, fee_multiplier=Decimal(1), fee_type="quadratic")
+    return fee_per_contract(price, count, strategy)
 
 
 # -- the executor ---------------------------------------------------------------------------
@@ -370,7 +408,9 @@ class Executor:
             contract_price=signal.entry_price,
             requested_count=plan.count,
             max_cost=plan.count * signal.entry_price,
-            expected_profit_per_contract=signal.expected_profit,
+            expected_profit_per_contract=(
+                plan.expected_profit if plan.expected_profit is not None else signal.expected_profit
+            ),
             scheduled_start=signal.scheduled_start,
             signal_opened_at=signal.opened_at,
             signal_age_seconds=Decimal(str(round((now - signal.written_at).total_seconds(), 3))),

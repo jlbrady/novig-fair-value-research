@@ -887,7 +887,9 @@ def _safety_checks(c: _Checks, host: dict | None, live: dict | None = None) -> N
         mode_status = "ok"
         mode_summary = (
             f"Real money ON since {(live.get('control') or {}).get('armed_at')} · "
-            "limits $10/order, $100/day, 50 open"
+            f"limits ${(live.get('limits') or {}).get('stake_per_order')}/order, "
+            f"${(live.get('limits') or {}).get('max_daily_loss')}/day, "
+            f"{(live.get('limits') or {}).get('max_open_positions')} open"
             if armed
             else "Real money OFF · paper trading only (owner arms from the website)"
         )

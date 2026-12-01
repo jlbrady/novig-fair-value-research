@@ -28,7 +28,7 @@ def order(price="0.50", count=None, game="KXNBA:G1"):
 
 
 def test_the_owner_limits_are_exactly_as_decided():
-    assert limits.LIVE_STAKE == D("10.00")
+    assert limits.LIVE_STAKE == D("1.00")  # trial size (owner, 2026-12-01)
     assert limits.LIVE_MAX_DAILY_LOSS == D("100.00")
     assert limits.LIVE_MAX_OPEN_POSITIONS == 50
     assert limits.LIVE_MAX_OPEN_PER_GAME == 1
@@ -47,10 +47,21 @@ def test_the_owner_limits_are_exactly_as_decided():
     ],
 )
 def test_order_count_is_the_most_whole_contracts_within_the_stake(price, expected):
+    stake = D("10.00")
+    count = order_count(D(price), stake)
+    assert count == expected
+    assert count * D(price) <= stake
+    assert (count + 1) * D(price) > stake
+
+
+@pytest.mark.parametrize(
+    ("price", "expected"),
+    [("0.50", 2), ("0.43", 2), ("0.34", 2), ("0.33", 3), ("0.51", 1), ("0.99", 1), ("0.01", 100)],
+)
+def test_trial_orders_buy_what_one_dollar_buys(price, expected):
     count = order_count(D(price))
     assert count == expected
-    assert count * D(price) <= limits.LIVE_STAKE
-    assert (count + 1) * D(price) > limits.LIVE_STAKE
+    assert count * D(price) <= D("1.00") < (count + 1) * D(price)
 
 
 @pytest.mark.parametrize("price", ["0", "1", "-0.1", "1.5"])
@@ -64,9 +75,10 @@ def test_a_clean_order_passes():
 
 
 def test_order_cost_never_exceeds_the_bet_size():
-    reason = check_order(snap(), order("0.50", count=21))
-    assert reason and "exceeds the $10.00 bet size" in reason
-    assert check_order(snap(), order("0.50", count=20)) is None
+    reason = check_order(snap(), order("0.50", count=3))
+    assert reason and "exceeds the $1.00 bet size" in reason
+    assert check_order(snap(), order("0.50", count=2)) is None
+    assert check_order(snap(), order("0.50", count=20)) is not None  # the old $10 size
 
 
 @pytest.mark.parametrize("count", ["0", "0.5"])
@@ -93,10 +105,10 @@ def test_one_position_per_game():
     [
         ("0", True),
         ("50", True),
-        ("-89.99", True),  # 89.99 + 10 = 99.99
-        ("-90", True),  # exactly 100: allowed (limit is inclusive)
-        ("-90.01", False),
-        ("-95", False),
+        ("-95", True),
+        ("-98.99", True),  # 98.99 + 1 = 99.99
+        ("-99", True),  # exactly 100: allowed (limit is inclusive)
+        ("-99.01", False),
         ("-100", False),
         ("-250", False),
     ],
@@ -119,14 +131,14 @@ def test_a_reached_daily_limit_says_when_it_resets():
 
 
 def test_a_small_order_fits_under_a_nearly_used_budget():
-    # $95 lost: a 4-contract order at 0.50 ($2) still fits; the full $10 order does not.
-    assert check_order(snap(realized_pnl_today=D(-95)), order("0.50", count=4)) is None
-    assert check_order(snap(realized_pnl_today=D(-95)), order("0.50")) is not None
+    # $99.50 lost: one contract at 0.50 still fits; the full $1 order does not.
+    assert check_order(snap(realized_pnl_today=D("-99.50")), order("0.50", count=1)) is None
+    assert check_order(snap(realized_pnl_today=D("-99.50")), order("0.50")) is not None
 
 
 def test_venue_balance_must_cover_the_order():
-    assert check_order(snap(balance=D("9.99")), order("0.50")) is not None
-    assert check_order(snap(balance=D("10.00")), order("0.50")) is None
+    assert check_order(snap(balance=D("0.99")), order("0.50")) is not None
+    assert check_order(snap(balance=D("1.00")), order("0.50")) is None
     assert check_order(snap(balance=None), order("0.50")) is None  # not read: not judged
 
 
@@ -142,7 +154,7 @@ def test_utc_day_boundaries():
 
 def test_limits_summary_is_what_the_dashboard_shows():
     summary = limits.limits_summary()
-    assert summary["stake_per_order"] == "10.00"
+    assert summary["stake_per_order"] == "1.00"
     assert summary["max_daily_loss"] == "100.00"
     assert summary["max_open_positions"] == 50
     assert summary["day_boundary"] == "00:00 UTC"
