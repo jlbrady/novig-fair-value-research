@@ -205,6 +205,20 @@ def collect_services() -> dict:
     return result
 
 
+CREDENTIAL_VARIABLES = ("KALSHI_API_KEY_ID", "KALSHI_PRIVATE_KEY_PATH", "ODDS_API_KEY")
+
+
+def credential_presence(env: list[str]) -> dict[str, bool]:
+    """Whether each spend-capable credential variable is non-empty; values are discarded."""
+
+    present = {}
+    for entry in env:
+        name, _, value = str(entry).partition("=")
+        if name in CREDENTIAL_VARIABLES:
+            present[name] = bool(value.strip())
+    return {name: present.get(name, False) for name in CREDENTIAL_VARIABLES}
+
+
 def collect_containers() -> list:
     ids = run(["docker", "ps", "-aq"]).split()
     if not ids:
@@ -226,6 +240,12 @@ def collect_containers() -> list:
                 "exit_code": state.get("ExitCode"),
                 "oom_killed": bool(state.get("OOMKilled")),
                 "health": (state.get("Health") or {}).get("Status"),
+                # Spend-capable credentials this container can use: presence only, never values.
+                "credentials": credential_presence((item.get("Config") or {}).get("Env") or []),
+                "secrets_mounted": any(
+                    str(mount.get("Source", "")).rstrip("/").endswith("/secrets")
+                    for mount in item.get("Mounts") or []
+                ),
             }
         )
     return sorted(rows, key=lambda row: row["name"])

@@ -14,6 +14,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from nfr.domain import BookLevel, BookState
+from nfr.safety import assert_read_only
 
 D = Decimal
 
@@ -48,6 +49,8 @@ class Signer:
         self.key_id, self.private_key = key_id, private_key
 
     def headers(self, method, path, timestamp_ms=None):
+        # Paper-only build (nfr.safety): an order, amend or cancel can never be signed here.
+        assert_read_only(method)
         timestamp = str(timestamp_ms if timestamp_ms is not None else int(time() * 1000))
         message = (timestamp + method.upper() + path.split("?")[0]).encode()
         signature = self.private_key.sign(
