@@ -2,6 +2,8 @@ import math
 from decimal import Decimal
 
 from nfr.domain import FairValue
+from nfr.three_way import OUTCOMES as THREE_WAY_OUTCOMES
+from nfr.three_way import is_three_way_league, split_side
 
 DEVIG_METHODS = ("proportional", "power", "shin")
 
@@ -42,15 +44,17 @@ def _shin(implied):
 def devig(implied_by_side, side):
     """``side``'s fair probability under each method in ``DEVIG_METHODS``.
 
-    ``implied_by_side`` maps both sides to raw implied probabilities (1 / decimal odds).
-    Without an overround every method returns the same proportional value.
+    ``implied_by_side`` maps every outcome of one market (two, or three for a soccer 1X2) to
+    its raw implied probability (1 / decimal odds). Power and Shin are the standard n-outcome
+    forms, so a three-way market is de-vigged jointly. Without an overround every method
+    returns the same proportional value.
     """
     sides = sorted(implied_by_side)
     values = [float(implied_by_side[name]) for name in sides]
     index = sides.index(side)
     total = sum(values)
     result = {"proportional": implied_by_side[side] / sum(implied_by_side.values())}
-    if total <= 1.0 or len(values) != 2:
+    if total <= 1.0 or len(values) not in (2, 3):
         result.update(power=result["proportional"], shin=result["proportional"])
         return result
     result["power"] = Decimal(str(_power(values)[index]))
@@ -92,9 +96,19 @@ def estimate(quotes, side, now, risk):
     }
     if len(set(families.values())) != len(families):
         valid, reason = False, "correlated source families"
-    sides = {"OVER", "UNDER"} if market.market_type == "TOTAL" else {"HOME", "AWAY"}
+    # By league, never by which quotes arrived: a soccer moneyline missing its draw quote
+    # must fail as incomplete, not be priced as a two-way market.
+    three_way = market.market_type == "MONEY" and is_three_way_league(market.event.league)
+    if three_way:
+        # Soccer 1X2: the three outcomes are de-vigged together; a NO side (NOT_X) is the
+        # complement of outcome X under each method (see nfr.three_way).
+        sides = set(THREE_WAY_OUTCOMES)
+        outcome, negated = split_side(side)
+    else:
+        sides = {"OVER", "UNDER"} if market.market_type == "TOTAL" else {"HOME", "AWAY"}
+        outcome, negated = side, False
     for source, pair in sorted(groups.items()):
-        if len(pair) != 2 or {q.side for q in pair} != sides:
+        if len(pair) != len(sides) or {q.side for q in pair} != sides:
             valid, reason = False, "missing/duplicate side"
             continue
         if (
@@ -137,9 +151,10 @@ def estimate(quotes, side, now, risk):
         ):
             valid, reason = False, "stale/future external data"
         implied = {q.side: 1 / q.odds_decimal for q in pair}
-        probs[source] = implied[side] / sum(implied.values())
-        for method, value in devig(implied, side).items():
-            by_method[method].append(value)
+        probability = implied[outcome] / sum(implied.values())
+        probs[source] = 1 - probability if negated else probability
+        for method, value in devig(implied, outcome).items():
+            by_method[method].append(1 - value if negated else value)
     p = sum(probs.values()) / len(probs) if probs else Decimal(".5")
     disagreement = max(probs.values()) - min(probs.values()) if probs else Decimal(0)
     if disagreement > risk.max_source_disagreement:

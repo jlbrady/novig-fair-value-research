@@ -50,6 +50,8 @@ from nfr.owls import OwlsInsight
 from nfr.pipeline import persist_scan_rows
 from nfr.sports import PAPER_LEAGUE_PRIORITY, PROFILES, profile, proposals, settlement_policy
 from nfr.storage import Store, dumps
+from nfr.three_way import contract_sides as three_way_contract_sides
+from nfr.three_way import is_three_way_league
 
 ARTIFACT_ROOT = Path(os.environ.get("PAPER_ARTIFACT_DIR", "data/derived"))
 ROWS = ARTIFACT_ROOT / "board_census_rows.jsonl"
@@ -100,19 +102,19 @@ OWLS_LOW_QUOTA_LIMIT = 1
 SERIES_BY_LEAGUE = {
     "NFL": ("KXNFLSPREAD", "KXNFLGAME", "KXNFLTOTAL"),
     "MLB": ("KXMLBGAME", "KXMLBSPREAD", "KXMLBTOTAL"),
-    "EPL": ("KXEPLTOTAL",),
+    "EPL": ("KXEPLGAME", "KXEPLTOTAL"),
     "WTA": ("KXWTAMATCH",),
     "ATP": ("KXATPMATCH",),
     "NBA": ("KXNBAGAME", "KXNBASPREAD", "KXNBATOTAL"),
     "NHL": ("KXNHLGAME", "KXNHLSPREAD", "KXNHLTOTAL"),
     "NCAAB": ("KXNCAAMBGAME", "KXNCAAMBSPREAD", "KXNCAAMBTOTAL"),
     "NCAAF": ("KXNCAAFGAME", "KXNCAAFSPREAD", "KXNCAAFTOTAL"),
-    "UCL": ("KXUCLTOTAL",),
+    "UCL": ("KXUCLGAME", "KXUCLTOTAL"),
 }
 SERIES_BY_MARKET_TYPE = {
     "NFL": {"MONEY": "KXNFLGAME", "SPREAD": "KXNFLSPREAD", "TOTAL": "KXNFLTOTAL"},
     "MLB": {"MONEY": "KXMLBGAME", "SPREAD": "KXMLBSPREAD", "TOTAL": "KXMLBTOTAL"},
-    "EPL": {"TOTAL": "KXEPLTOTAL"},
+    "EPL": {"MONEY": "KXEPLGAME", "TOTAL": "KXEPLTOTAL"},
     "WTA": {"MONEY": "KXWTAMATCH"},
     "ATP": {"MONEY": "KXATPMATCH"},
     "NBA": {"MONEY": "KXNBAGAME", "SPREAD": "KXNBASPREAD", "TOTAL": "KXNBATOTAL"},
@@ -127,7 +129,7 @@ SERIES_BY_MARKET_TYPE = {
         "SPREAD": "KXNCAAFSPREAD",
         "TOTAL": "KXNCAAFTOTAL",
     },
-    "UCL": {"TOTAL": "KXUCLTOTAL"},
+    "UCL": {"MONEY": "KXUCLGAME", "TOTAL": "KXUCLTOTAL"},
 }
 MARKET_TYPE_PRIORITY = {"MONEY": 0, "SPREAD": 1, "TOTAL": 2}
 LEAGUE_BY_SERIES = {
@@ -136,14 +138,14 @@ LEAGUE_BY_SERIES = {
 MARKETS_BY_LEAGUE = {
     "NFL": ("h2h", "spreads", "totals"),
     "MLB": ("h2h", "spreads", "totals"),
-    "EPL": ("totals",),
+    "EPL": ("h2h", "totals"),
     "WTA": ("h2h",),
     "ATP": ("h2h",),
     "NBA": ("h2h", "spreads", "totals"),
     "NHL": ("h2h", "spreads", "totals"),
     "NCAAB": ("h2h", "spreads", "totals"),
     "NCAAF": ("h2h", "spreads", "totals"),
-    "UCL": ("totals",),
+    "UCL": ("h2h", "totals"),
 }
 
 
@@ -341,7 +343,14 @@ def executable_ask(market, side, yes_side):
     return price, Decimal(str(size)) if size not in (None, "") else None
 
 
-def contract_sides(market_type):
+def contract_sides(market_type, *, league=None, yes_side=None):
+    """The two sides of one Kalshi contract: YES and NO.
+
+    A two-way market's NO is the other outcome; a soccer result contract's NO is "not this
+    outcome" (``NOT_HOME``...; see ``nfr.three_way``).
+    """
+    if market_type == "MONEY" and is_three_way_league(league):
+        return three_way_contract_sides(yes_side)
     return ("OVER", "UNDER") if market_type == "TOTAL" else ("HOME", "AWAY")
 
 
@@ -368,7 +377,9 @@ def dislocation_rows(pairs, markets, now, risk, strategy, multipliers):
         market, kalshi = proposal["market"], proposal["kalshi_market"]
         quotes = pairs.get(market.key, [])
         lifecycle, lifecycle_gap = settlement_policy(market.event.league, market.market_type)
-        for side in contract_sides(market.market_type):
+        for side in contract_sides(
+            market.market_type, league=market.event.league, yes_side=proposal["yes_side"]
+        ):
             fair = estimate(quotes, side, now, risk)
             ask = executable_ask(kalshi, side, proposal["yes_side"])
             # The shared fair-value path reports one reason string for both "the reference is

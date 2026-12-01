@@ -51,6 +51,8 @@ opportunity.status   active | expired | event_started | settled | invalidated
 trade.status         open | won | lost | push | void | closed
 market.market_type   MONEY | SPREAD | TOTAL
 trade.selection      HOME | AWAY | OVER | UNDER | YES | NO
+                     DRAW | NOT_HOME | NOT_AWAY | NOT_DRAW   (soccer result contracts;
+                     see PAPER_DEMO_CONTRACT "Soccer three-way results")
 data_environment     live | synthetic        (query: live | synthetic | all, default live)
 ```
 

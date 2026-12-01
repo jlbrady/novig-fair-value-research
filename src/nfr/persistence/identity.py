@@ -34,14 +34,20 @@ def event_identity_key(sport, league, scheduled_start, home, away) -> str:
     )
 
 
-def market_identity_key(event_id, market_type, period, strike, venue) -> str:
-    return "mkt:" + _digest(
+def market_identity_key(event_id, market_type, period, strike, venue, outcome=None) -> str:
+    """``outcome`` separates the three result contracts of one soccer match (nfr.three_way),
+    which share event, type, period and (no) strike. It is omitted everywhere else, so every
+    existing market keeps its identity."""
+    parts = [
         str(event_id),
         str(market_type).upper(),
         str(period).upper(),
         _decimal_text(strike),
         str(venue).lower(),
-    )
+    ]
+    if outcome:
+        parts.append("outcome=" + str(outcome).upper())
+    return "mkt:" + _digest(*parts)
 
 
 def opportunity_identity_key(market_id, selection, model_id) -> str:

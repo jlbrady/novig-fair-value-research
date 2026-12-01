@@ -35,6 +35,7 @@ from nfr.api.schemas import (
     PaperOrderReportDTO,
     PerformancePointDTO,
     PerformanceSummaryDTO,
+    Selection,
     TradeClosingLineReportDTO,
     TradeDTO,
     TradePage,
@@ -231,6 +232,15 @@ def _selection_label(event: EventRow, market: MarketRow, selection: str) -> str:
         return f"Over {market.strike}" if market.strike else "Over"
     if token == "UNDER":
         return f"Under {market.strike}" if market.strike else "Under"
+    # Soccer result contracts (nfr.three_way): NO on one outcome is either of the other two.
+    if token == "DRAW":
+        return "Draw"
+    if token == "NOT_HOME":
+        return f"{event.away_participant} or draw"
+    if token == "NOT_AWAY":
+        return f"{event.home_participant} or draw"
+    if token == "NOT_DRAW":
+        return "No draw (either team wins)"
     if token == "YES":
         return f"{event.home_participant} YES" if market.yes_side == "HOME" else "YES"
     if token == "NO":
@@ -523,7 +533,7 @@ def list_all_observations(
         Literal["NO_RESEARCH_CANDIDATE", "CONDITIONAL_RESEARCH_CANDIDATE", "NOT_ENABLED"] | None
     ) = None,
     source: str | None = None,
-    selection: Literal["HOME", "AWAY", "OVER", "UNDER", "YES", "NO"] | None = None,
+    selection: Selection | None = None,
     sport: str | None = None,
     league: str | None = None,
     observed_after: AwareDatetime | None = None,

@@ -18,7 +18,7 @@ trade sizing, execution assumptions, settlement and P&L.
 - Missing, stale, ambiguous or exceptional settlement remains unresolved. It is never mapped to
   win, loss, push or void without authoritative venue evidence.
 
-## Strategy `ssd-paper-ev` (current version `2.4.0`)
+## Strategy `ssd-paper-ev` (current version `2.5.0`)
 
 Owner decision, 2026-11-14: enter whenever the trade is strictly profitable in expectation
 after the real fee. There is no allowance stack.
@@ -30,7 +30,8 @@ after the real fee. There is no allowance stack.
   1-contract fee and are refused);
 - **expected profit per contract = robust fair probability − ask − fee; it must be strictly
   > 0**. The robust fair probability is the least favourable of the proportional, power and
-  Shin de-vigs of Pinnacle's two-way price (census scoring `v3-robust-devig`). A trade
+  Shin de-vigs of Pinnacle's price (census scoring `v3-robust-devig`): two-way, or for a soccer
+  result all three outcomes de-vigged together (see "Soccer three-way results" below). A trade
   qualifies only if it is profitable whichever standard method is right;
 - the source reference must be valid, at most 120 seconds old and scored after receipt;
 - the event must not have started, and the market must not be in-play;
@@ -78,6 +79,39 @@ dropped (an MLB doubleheader could price game 1's in-play contract from game 2's
 per-event cap also matches the Kalshi game ticker; unresolved positions no longer hold the
 50-position cap.
 
+`2.5.0` (2026-12-01, owner request) adds EPL and UCL match results; the profit rule, stake and
+caps are unchanged. Report soccer results separately by league and version: the sample starts
+empty.
+
+### Soccer three-way results (`nfr.three_way`, since 2.5.0)
+
+Pinnacle prices a soccer result as one market of three outcomes (home, draw, away); Kalshi lists
+the match as three binary contracts in one event (`KXEPLGAME-26DEC13ARSBOU-ARS`, `-BOU`, `-TIE`).
+Both settle on the result after 90 minutes plus stoppage time, excluding extra time and
+penalties (Kalshi rules read 2026-12-01; Pinnacle's 1X2 is regulation time).
+
+- The three outcomes are de-vigged jointly under each method (proportional, and the n-outcome
+  power and Shin forms), so each method's three probabilities sum to 1.
+- Each contract has two sides. `HOME`, `AWAY`, `DRAW` buy YES on that outcome's contract at
+  `p(outcome)`. `NOT_HOME`, `NOT_AWAY`, `NOT_DRAW` buy NO on it: NO on "Arsenal wins" pays if the
+  match is drawn **or** the other team wins, so its fair value is `1 − p(outcome)`. Unlike a
+  two-way market, NO is never "the other team".
+- The robust fair value of a side is the least favourable method *for that side*, so for a NO
+  side it is `min over methods of (1 − p_method(outcome))`. The rule is then the same as every
+  other league: robust fair − ask − fee > 0, with the fee at the real quantity.
+- A Kalshi event is matched only when it holds exactly three contracts: one whose rule subject
+  is the home team, one the away team, and "Tie is the result", each rule naming this match
+  (exact names or the `ALIASES` table; no fuzzy matching). A Pinnacle 1X2 missing its draw quote
+  is rejected, never priced as two-way. Kalshi records soccer occurrence as kickoff + 3 h (27 of
+  27 November matches), inside the existing ±6 h start window.
+- The one-position-per-event cap spans all three contracts of a match (they share the Kalshi
+  game ticker), so at most one side of a match is held.
+- Each contract is its own stored market (the identity key adds the outcome for three-way
+  contracts only, so no existing market identity changes).
+- Known limit: Owls refreshes soccer events less often (median ~240 s on 2026-11-18, like NHL),
+  so many soccer polls fail the 120-second reference rule and are not tradeable. The rule is
+  unchanged.
+
 No qualifying opportunity is a valid outcome. The system must not manufacture a trade to fill
 the page.
 
@@ -88,9 +122,10 @@ cycle is capped at 10 Owls requests, 22 Kalshi market-list requests and 10 settl
 within the existing runner window.
 
 Supported paper lifecycles are full-game two-way moneyline, half-point spread and half-point
-total markets. NHL includes overtime/shootout, NBA/NCAAB/NCAAF/NFL include overtime, MLB includes
-extra innings, soccer totals are regulation-only, and tennis is match winner. Integer/quarter
-lines, soccer three-way winners, player props, futures and live markets are excluded. A missing
+total markets, and (since 2.5.0) the soccer three-way result. NHL includes overtime/shootout,
+NBA/NCAAB/NCAAF/NFL include overtime, MLB includes extra innings, soccer results and totals are
+regulation-only, and tennis is match winner. Integer/quarter lines, soccer spreads, player
+props, futures and live markets are excluded. A missing
 or unsupported lifecycle rejects the entry rather than creating an unresolved position.
 
 ## Strategy `ssd-paper-maker` (version `1.0.0`, 2026-11-15; **retired** the same day)
@@ -222,7 +257,8 @@ The only automated settlement source in this phase is the public Kalshi market r
    a tennis retirement, about 1.1% of historical tennis events). The NO side receives $1 minus
    the YES payout;
 3. derive the selected contract value from the stored `yes_side`, the selected canonical side
-   and the venue result;
+   and the venue result (a soccer `NOT_<outcome>` side is the NO side of that outcome's
+   contract);
 4. record `settlement_source = "kalshi_market_result"` and the settlement timestamp;
 5. apply the entry fee and store realized P&L through the existing backend settlement service.
 

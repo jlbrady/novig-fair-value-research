@@ -107,10 +107,13 @@ def test_paper_settlement_policy_matches_sport_rules(league, market_type, rule):
 
 
 def test_unsupported_market_lifecycle_fails_closed():
-    policy, gap = settlement_policy("EPL", "MONEY")
+    policy, gap = settlement_policy("EPL", "SPREAD")
 
     assert policy is None
     assert "unsupported" in gap
+    # The three-way result is supported since ssd-paper-ev 2.5.0 (nfr.three_way).
+    policy, gap = settlement_policy("EPL", "MONEY")
+    assert policy is not None and policy["rules"] == "REGULATION_ONLY" and gap is None
 
 
 def test_spread_matching_uses_line_and_participant_not_sport_specific_title_unit():

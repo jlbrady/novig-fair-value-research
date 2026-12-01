@@ -43,6 +43,8 @@ class MarketRecord(Model):
     venue_ticker: str | None = None
     venue_event_ticker: str | None = None
     yes_side: str | None = None
+    # Three-way result contracts only: the outcome this contract's YES pays on.
+    outcome: str | None = None
     data_environment: Environment = "live"
 
 

@@ -1333,7 +1333,11 @@
               "OVER",
               "UNDER",
               "YES",
-              "NO"
+              "NO",
+              "DRAW",
+              "NOT_HOME",
+              "NOT_AWAY",
+              "NOT_DRAW"
             ],
             "title": "Selection",
             "type": "string"
@@ -1600,7 +1604,11 @@
               "OVER",
               "UNDER",
               "YES",
-              "NO"
+              "NO",
+              "DRAW",
+              "NOT_HOME",
+              "NOT_AWAY",
+              "NOT_DRAW"
             ],
             "title": "Selection",
             "type": "string"
@@ -1807,7 +1815,11 @@
               "OVER",
               "UNDER",
               "YES",
-              "NO"
+              "NO",
+              "DRAW",
+              "NOT_HOME",
+              "NOT_AWAY",
+              "NOT_DRAW"
             ],
             "title": "Selection",
             "type": "string"
@@ -3755,7 +3767,11 @@
               "OVER",
               "UNDER",
               "YES",
-              "NO"
+              "NO",
+              "DRAW",
+              "NOT_HOME",
+              "NOT_AWAY",
+              "NOT_DRAW"
             ],
             "title": "Selection",
             "type": "string"
@@ -4418,7 +4434,11 @@
                     "OVER",
                     "UNDER",
                     "YES",
-                    "NO"
+                    "NO",
+                    "DRAW",
+                    "NOT_HOME",
+                    "NOT_AWAY",
+                    "NOT_DRAW"
                   ],
                   "type": "string"
                 },

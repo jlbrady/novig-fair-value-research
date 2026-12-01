@@ -153,8 +153,8 @@ def _paper_coverage(data_dir: Path) -> PaperCoverage:
         unsupported=[
             UnsupportedCoverage(
                 sport="soccer",
-                league="EPL/UCL",
-                reason="three-way moneyline draw payout is not modeled",
+                league="other competitions",
+                reason="only EPL and UCL result (1X2) and total-goals markets are configured",
             ),
             UnsupportedCoverage(
                 sport="all configured sports",

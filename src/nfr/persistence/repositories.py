@@ -112,7 +112,12 @@ class MarketRepository:
 
     def upsert(self, record: MarketRecord) -> MarketRow:
         key = identity.market_identity_key(
-            record.event_id, record.market_type, record.period, record.strike, record.venue
+            record.event_id,
+            record.market_type,
+            record.period,
+            record.strike,
+            record.venue,
+            record.outcome,
         )
 
         def build() -> MarketRow:

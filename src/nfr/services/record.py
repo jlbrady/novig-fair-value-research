@@ -25,6 +25,7 @@ from typing import Any, Literal
 
 from pydantic import Field
 
+from nfr import three_way
 from nfr.domain import Model
 from nfr.persistence import db
 from nfr.persistence.records import (
@@ -43,7 +44,7 @@ from nfr.persistence.repositories import (
 DEFAULT_MODEL_ID = "kalshi-fair-value"
 DEFAULT_MODEL_VERSION = "kalshi-baseline-v2"
 DEFAULT_SOURCE = "owls_insight"
-SELECTIONS = frozenset({"HOME", "AWAY", "OVER", "UNDER", "YES", "NO"})
+SELECTIONS = frozenset({"HOME", "AWAY", "OVER", "UNDER", "YES", "NO"}) | three_way.SIDES
 MARKET_TYPES = frozenset({"MONEY", "SPREAD", "TOTAL"})
 
 
@@ -214,6 +215,11 @@ def record_row(
             venue_ticker=ticker,
             venue_event_ticker=_text(row, "kalshi_event_ticker"),
             yes_side=_text(row, "yes_side"),
+            outcome=(
+                (_text(row, "yes_side") or "").upper() or None
+                if market_type == "MONEY" and three_way.is_three_way_league(league)
+                else None
+            ),
             data_environment=environment,
         )
     )

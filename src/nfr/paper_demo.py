@@ -17,6 +17,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+from nfr import three_way
 from nfr.budget import BudgetExceeded
 from nfr.persistence import db
 from nfr.persistence.models import DemoTradeRow, EventRow, MarketRow, OpportunityRow
@@ -41,8 +42,15 @@ from nfr.sports import settlement_policy
 #                        positive expected profit after the fee qualifies again. The 0.5c
 #                        estimate came mostly from data priced before the withdrawn-line fix;
 #                        post-fix closing-line value decides whether a haircut returns.
+# ssd-paper-ev    2.4.0  (2026-11-17) doubleheader pairing guard, per-game cap by Kalshi game
+#                        ticker, unresolved trades leave the cap.
+# ssd-paper-ev    2.5.0  (2026-12-01, owner request) EPL and UCL three-way results join the
+#                        universe: Kalshi's home / away / tie contracts priced against
+#                        Pinnacle's 1X2 de-vigged jointly, NO on an outcome valued as its
+#                        complement (nfr.three_way). Entry rule, stake, caps unchanged; the
+#                        per-game cap spans all three contracts of a match.
 PAPER_STRATEGY_ID = "ssd-paper-ev"
-PAPER_STRATEGY_VERSION = "2.4.0"
+PAPER_STRATEGY_VERSION = "2.5.0"
 PAPER_STAKE = Decimal("10.00")
 PAPER_MAX_OPEN = 50
 PAPER_MAX_OPEN_PER_EVENT = 1
@@ -552,8 +560,16 @@ def _apply_market_result(scoped, ticker, response, items, now) -> dict[str, Any]
             yes_side = str(item["yes_side"] or "").upper()
             selection = str(item["selection"]).upper()
             # A reviewed binary market maps YES to its recorded canonical side. The other
-            # canonical side is NO. If the mapping is absent, refuse to infer settlement.
-            if not yes_side or selection not in {yes_side, _other_side(yes_side)}:
+            # canonical side is NO: the other outcome of a two-way market, or NOT_<outcome>
+            # on a soccer result contract (nfr.three_way). If the mapping is absent, refuse to
+            # infer settlement.
+            no_selection = (
+                three_way.no_side(yes_side)
+                if yes_side in three_way.OUTCOMES
+                and (yes_side == "DRAW" or selection.startswith(three_way.NEGATION))
+                else _other_side(yes_side)
+            )
+            if not yes_side or selection not in {yes_side, no_selection}:
                 trading.mark_demo_trade_unresolved(
                     item["trade_id"],
                     note="stored canonical selection does not map to the market YES/NO sides",

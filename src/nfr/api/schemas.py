@@ -42,7 +42,19 @@ Environment = Literal["live", "synthetic", "mixed", "none"]
 MarketType = Literal["MONEY", "SPREAD", "TOTAL"]
 OpportunityStatus = Literal["active", "expired", "event_started", "settled", "invalidated"]
 TradeStatus = Literal["open", "won", "lost", "push", "void", "closed"]
-Selection = Literal["HOME", "AWAY", "OVER", "UNDER", "YES", "NO"]
+Selection = Literal[
+    "HOME",
+    "AWAY",
+    "OVER",
+    "UNDER",
+    "YES",
+    "NO",
+    # Soccer result contracts (nfr.three_way): YES on the draw, and NO on each outcome.
+    "DRAW",
+    "NOT_HOME",
+    "NOT_AWAY",
+    "NOT_DRAW",
+]
 
 
 class EventSummary(DTO):

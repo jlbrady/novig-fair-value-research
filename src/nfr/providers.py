@@ -8,6 +8,7 @@ import httpx
 from nfr.config import Providers
 from nfr.domain import Event, Market, Quote, utc
 from nfr.storage import Store
+from nfr.three_way import PROVIDER_DRAW_NAME, is_three_way_league
 
 
 class Provider(Protocol):
@@ -176,13 +177,25 @@ def normalize(
                         continue
                     outcomes = market["outcomes"]
                     total = market["key"] == "totals"
+                    # Soccer 1X2 (nfr.three_way): exactly home, away and the draw, all on the
+                    # regulation result. Anywhere else a moneyline must be exactly two-way.
+                    three_way = market["key"] == "h2h" and is_three_way_league(config.league)
                     names = {o["name"].upper() if total else o["name"] for o in outcomes}
                     expected = (
-                        {"OVER", "UNDER"} if total else {canonical.home_team, canonical.away_team}
+                        {"OVER", "UNDER"}
+                        if total
+                        else {canonical.home_team, canonical.away_team, PROVIDER_DRAW_NAME}
+                        if three_way
+                        else {canonical.home_team, canonical.away_team}
                     )
-                    if len(outcomes) != 2 or names != expected:
+                    if len(outcomes) != len(expected) or names != expected:
                         failures.append(
-                            {"event_id": event["id"], "reason": "not exact two-way market"}
+                            {
+                                "event_id": event["id"],
+                                "reason": "not exact three-way market"
+                                if three_way
+                                else "not exact two-way market",
+                            }
                         )
                         continue
                     strike = None
@@ -279,7 +292,9 @@ def normalize(
                                 if total
                                 else "HOME"
                                 if o["name"] == canonical.home_team
-                                else "AWAY",
+                                else "AWAY"
+                                if o["name"] == canonical.away_team
+                                else "DRAW",
                                 odds_decimal=odds_decimal,
                                 raw_odds=raw_price,
                                 odds_format=odds_format,
