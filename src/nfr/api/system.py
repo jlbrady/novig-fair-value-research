@@ -1,0 +1,840 @@
+"""End-to-end system health: the server, its storage, the data pipeline, the request budget
+and the API itself, judged into one list of checks.
+
+Additive to the v1 contract (``GET /api/v1/system/health``). It reads only small files —
+the host agent's snapshot (``scripts/host_agent.py``, every minute from cron, because the API
+container cannot see the machine), runner state, the last census report — plus the cached
+health aggregates, so polling it never scans the research store.
+
+Why: on 2026-11-19 the disk filled and rsyslogd/journald spent nine days at 100% CPU while
+every research signal said only "runner stale". Each threshold below names the failure it
+would have caught. A check is ``ok``, ``warn``, ``critical`` or ``unknown`` (no data: never
+shown as healthy); the overall status is the worst of them.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import statistics
+import threading
+import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+CheckStatus = Literal["ok", "warn", "critical", "unknown"]
+RANK = {"ok": 0, "unknown": 1, "warn": 2, "critical": 3}
+
+# -- thresholds (each names what it would have caught) ---------------------------------------
+HOST_SNAPSHOT_WARN_SECONDS = 180  # cron runs every minute
+HOST_SNAPSHOT_CRITICAL_SECONDS = 600
+CPU_WARN_PERCENT = 75  # 15-minute average; the app's steady state is ~15%
+CPU_CRITICAL_PERCENT = 90  # 2026-11-19 -> 11-28: 100% for nine days
+FOREIGN_PROCESS_WARN_PERCENT = 25  # a non-app process this busy (rsyslogd was ~50%)
+MEMORY_WARN_PERCENT = 15  # available
+MEMORY_CRITICAL_PERCENT = 5
+DISK_WARN_BYTES = 8 * 10**9
+DISK_CRITICAL_BYTES = 4 * 10**9  # disk_guard.sh pauses the runner at 3 GB
+DISK_DAYS_WARN = 14
+DISK_DAYS_CRITICAL = 5
+LOG_LINES_WARN = 3_000  # per 5 minutes; normal is ~150
+LOG_LINES_CRITICAL = 30_000  # the ENOSPC loop logged ~300,000
+TLS_DAYS_WARN = 21  # certbot renews at 30 days left
+TLS_DAYS_CRITICAL = 7
+ROTATION_WARN_SECONDS = 2 * 3600  # hourly cron
+GUARD_WARN_SECONDS = 15 * 60  # every 5 minutes
+INGEST_CRITICAL_SECONDS = 600  # same as /health
+PROVIDER_RAW_WARN_SECONDS = 300
+CYCLE_WARN_SECONDS = 45  # the runner polls every 60 s
+WAL_WARN_BYTES = 2 * 10**9
+OWLS_MONTHLY_RESERVE = 9_000  # research/board_census.py throttles Owls below this
+HISTORY_HOURS = 24
+SERIES_BUCKET_MINUTES = 10
+
+HOST_FILE = "ops/host.json"
+HISTORY_FILE = "ops/host_history.jsonl"
+APP_CONTAINERS = ("api", "runner")
+
+
+class Check(BaseModel):
+    id: str
+    group: str
+    label: str
+    status: CheckStatus
+    summary: str
+    detail: str | None = None
+
+
+class SeriesPoint(BaseModel):
+    at: str
+    cpu_percent: float | None = None
+    iowait_percent: float | None = None
+    memory_available_percent: float | None = None
+    disk_free_bytes: int | None = None
+    database_bytes: int | None = None
+    log_lines: int | None = None
+
+
+class SystemHealthDTO(BaseModel):
+    status: CheckStatus
+    generated_at: str
+    counts: dict[str, int]
+    checks: list[Check]
+    host: dict[str, Any] | None = None
+    host_snapshot_age_seconds: float | None = None
+    series: list[SeriesPoint] = Field(default_factory=list)
+    disk_forecast: dict[str, Any] = Field(default_factory=dict)
+    pipeline: dict[str, Any] = Field(default_factory=dict)
+    request_budget: dict[str, Any] = Field(default_factory=dict)
+    api: dict[str, Any] = Field(default_factory=dict)
+
+
+# -- small readers --------------------------------------------------------------------------
+
+
+def _read_json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def _parse(moment: Any) -> datetime | None:
+    if not isinstance(moment, str) or not moment:
+        return None
+    try:
+        parsed = datetime.fromisoformat(moment)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def _age(moment: Any, now: datetime) -> float | None:
+    parsed = _parse(moment)
+    return None if parsed is None else max(0.0, (now - parsed).total_seconds())
+
+
+def _gb(value: float | None) -> str:
+    return "—" if value is None else f"{value / 10**9:.1f} GB"
+
+
+def _duration(seconds: float | None) -> str:
+    if seconds is None:
+        return "never"
+    seconds = int(seconds)
+    if seconds < 90:
+        return f"{seconds} s"
+    if seconds < 5400:
+        return f"{seconds // 60} min"
+    if seconds < 2 * 86400:
+        return f"{seconds // 3600} h {seconds % 3600 // 60} min"
+    return f"{seconds // 86400} days"
+
+
+_history_lock = threading.Lock()
+_history_cache: dict[str, tuple[float, list[dict]]] = {}
+
+
+def load_history(data_dir: Path, now: datetime, hours: int = HISTORY_HOURS) -> list[dict]:
+    """Host history points of the last ``hours``; re-parsed only when the file changes."""
+
+    path = data_dir / HISTORY_FILE
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        return []
+    key = str(path)
+    with _history_lock:
+        cached = _history_cache.get(key)
+        if cached is None or cached[0] != mtime:
+            points = []
+            try:
+                with path.open() as handle:
+                    for line in handle:
+                        try:
+                            points.append(json.loads(line))
+                        except ValueError:
+                            continue
+            except OSError:
+                points = []
+            _history_cache[key] = (mtime, points)
+            cached = _history_cache[key]
+    since = now - timedelta(hours=hours)
+    return [p for p in cached[1] if (_parse(p.get("at")) or since) > since]
+
+
+def downsample(points: list[dict], minutes: int = SERIES_BUCKET_MINUTES) -> list[SeriesPoint]:
+    buckets: dict[int, list[dict]] = {}
+    for point in points:
+        at = _parse(point.get("at"))
+        if at is None:
+            continue
+        buckets.setdefault(int(at.timestamp()) // (minutes * 60), []).append(point)
+
+    def mean(rows, key):
+        values = [row[key] for row in rows if isinstance(row.get(key), (int, float))]
+        return round(statistics.fmean(values), 1) if values else None
+
+    def last(rows, key):
+        values = [row[key] for row in rows if isinstance(row.get(key), (int, float))]
+        return values[-1] if values else None
+
+    series = []
+    for bucket in sorted(buckets):
+        rows = buckets[bucket]
+        available = [
+            100 * row["mem_available"] / row["mem_total"]
+            for row in rows
+            if row.get("mem_available") and row.get("mem_total")
+        ]
+        log_lines = last(rows, "log_lines")
+        series.append(
+            SeriesPoint(
+                at=datetime.fromtimestamp(bucket * minutes * 60, UTC)
+                .isoformat()
+                .replace("+00:00", "Z"),
+                cpu_percent=mean(rows, "cpu"),
+                iowait_percent=mean(rows, "iowait"),
+                memory_available_percent=round(statistics.fmean(available), 1)
+                if available
+                else None,
+                disk_free_bytes=last(rows, "disk_free"),
+                database_bytes=last(rows, "db"),
+                log_lines=int(log_lines) if log_lines is not None else None,
+            )
+        )
+    return series
+
+
+def disk_forecast(points: list[dict], free_now: int | None) -> dict[str, Any]:
+    """Net disk consumption over the history window (rotation's hourly sawtooth averages out)."""
+
+    rows = [
+        (at, p["disk_free"], p.get("db"))
+        for p in points
+        if (at := _parse(p.get("at"))) is not None and isinstance(p.get("disk_free"), int)
+    ]
+    if len(rows) < 2:
+        return {"window_hours": 0.0, "bytes_per_day": None, "days_until_full": None}
+    (first_at, first_free, first_db), (last_at, last_free, last_db) = rows[0], rows[-1]
+    hours = (last_at - first_at).total_seconds() / 3600
+    if hours < 1:
+        return {"window_hours": round(hours, 2), "bytes_per_day": None, "days_until_full": None}
+    per_day = (first_free - last_free) / hours * 24
+    db_per_day = (
+        (last_db - first_db) / hours * 24
+        if isinstance(first_db, int) and isinstance(last_db, int)
+        else None
+    )
+    free = free_now if free_now is not None else last_free
+    return {
+        "window_hours": round(hours, 1),
+        "bytes_per_day": round(per_day),
+        "database_bytes_per_day": round(db_per_day) if db_per_day is not None else None,
+        "days_until_full": round(free / per_day, 1) if per_day > 0 else None,
+    }
+
+
+# -- check builders -------------------------------------------------------------------------
+
+
+class _Checks:
+    def __init__(self) -> None:
+        self.items: list[Check] = []
+
+    def add(self, id, group, label, status, summary, detail=None) -> None:
+        self.items.append(
+            Check(id=id, group=group, label=label, status=status, summary=summary, detail=detail)
+        )
+
+
+def _server_checks(c: _Checks, host: dict | None, age: float | None, points: list[dict]) -> None:
+    group = "Server"
+    if host is None:
+        c.add(
+            "host_agent",
+            group,
+            "Host monitor",
+            "unknown",
+            "No host snapshot",
+            "scripts/host_agent.py has not written data/ops/host.json; CPU, memory, disk and "
+            "service health are unknown.",
+        )
+        return
+    status = (
+        "ok"
+        if age is not None and age <= HOST_SNAPSHOT_WARN_SECONDS
+        else "warn"
+        if age is not None and age <= HOST_SNAPSHOT_CRITICAL_SECONDS
+        else "critical"
+    )
+    errors = host.get("errors") or []
+    c.add(
+        "host_agent",
+        group,
+        "Host monitor",
+        "warn" if status == "ok" and errors else status,
+        f"Reported {_duration(age)} ago",
+        "; ".join(errors) if errors else "Runs every minute from cron.",
+    )
+
+    cpu = host.get("cpu") or {}
+    recent = [p["cpu"] for p in points[-15:] if isinstance(p.get("cpu"), (int, float))]
+    average = statistics.fmean(recent) if recent else cpu.get("busy_percent")
+    top = host.get("top_processes") or []
+    leader = top[0] if top else None
+    leader_text = (
+        f"Busiest: {leader['name']} {leader['cpu_percent']}%"
+        + (f" ({leader['container']})" if leader.get("container") else "")
+        if leader
+        else None
+    )
+    if average is None:
+        c.add("cpu", group, "CPU", "unknown", "No CPU sample yet")
+    else:
+        c.add(
+            "cpu",
+            group,
+            "CPU",
+            "critical"
+            if average >= CPU_CRITICAL_PERCENT
+            else "warn"
+            if average >= CPU_WARN_PERCENT
+            else "ok",
+            f"{average:.0f}% busy (15-min average) on {cpu.get('count', '?')} vCPU",
+            leader_text,
+        )
+    foreign = [
+        p
+        for p in top
+        if not p.get("container") and p.get("cpu_percent", 0) >= FOREIGN_PROCESS_WARN_PERCENT
+    ]
+    c.add(
+        "system_processes",
+        group,
+        "System processes",
+        "warn" if foreign else "ok",
+        ", ".join(f"{p['name']} at {p['cpu_percent']}%" for p in foreign)
+        if foreign
+        else "No system process is busy",
+        "A system process (not the API or runner) using this much CPU usually means a fault, "
+        "e.g. a logging loop."
+        if foreign
+        else None,
+    )
+
+    memory = host.get("memory") or {}
+    if memory.get("total_bytes") and memory.get("available_bytes") is not None:
+        pct = 100 * memory["available_bytes"] / memory["total_bytes"]
+        c.add(
+            "memory",
+            group,
+            "Memory",
+            "critical"
+            if pct < MEMORY_CRITICAL_PERCENT
+            else "warn"
+            if pct < MEMORY_WARN_PERCENT
+            else "ok",
+            f"{_gb(memory['available_bytes'])} available of {_gb(memory['total_bytes'])} "
+            f"({pct:.0f}%)",
+        )
+    else:
+        c.add("memory", group, "Memory", "unknown", "Not reported")
+
+    logs = host.get("logs") or {}
+    lines = logs.get("lines")
+    if lines is None:
+        c.add("system_log", group, "System log rate", "unknown", "Not reported")
+    else:
+        c.add(
+            "system_log",
+            group,
+            "System log rate",
+            "critical"
+            if lines >= LOG_LINES_CRITICAL
+            else "warn"
+            if lines >= LOG_LINES_WARN or (logs.get("error_lines") or 0) >= 100
+            else "ok",
+            f"{lines:,} lines in 5 min, {logs.get('error_lines', 0):,} errors",
+            logs.get("last_error"),
+        )
+
+    services = host.get("services") or {}
+    down = [name for name, state in services.items() if state != "active"]
+    c.add(
+        "services",
+        group,
+        "System services",
+        "unknown" if not services else "critical" if down else "ok",
+        f"Not active: {', '.join(down)}"
+        if down
+        else f"{len(services)} active ({', '.join(services)})"
+        if services
+        else "Not reported",
+    )
+
+    containers = host.get("containers")
+    if containers is None:
+        c.add("containers", group, "Containers", "unknown", "Not reported")
+    else:
+        by_service = {row.get("service"): row for row in containers}
+        problems = []
+        for service in APP_CONTAINERS:
+            row = by_service.get(service)
+            if row is None:
+                problems.append(f"{service}: missing")
+            elif not row.get("running"):
+                problems.append(f"{service}: {row.get('state')} (exit {row.get('exit_code')})")
+            elif row.get("oom_killed"):
+                problems.append(f"{service}: killed for memory")
+        restarts = sum(int(row.get("restart_count") or 0) for row in containers)
+        c.add(
+            "containers",
+            group,
+            "Containers",
+            "critical" if problems else "warn" if restarts else "ok",
+            "; ".join(problems)
+            if problems
+            else f"api and runner running · {restarts} automatic restarts",
+        )
+
+    tls = host.get("tls") or []
+    now = datetime.now(UTC)
+    if not tls:
+        c.add("tls", group, "HTTPS certificate", "unknown", "Not reported")
+    else:
+        soonest = min(tls, key=lambda row: row.get("expires_at") or "")
+        expires = _parse(soonest.get("expires_at"))
+        days = (expires - now).total_seconds() / 86400 if expires else None
+        c.add(
+            "tls",
+            group,
+            "HTTPS certificate",
+            "unknown"
+            if days is None
+            else "critical"
+            if days < TLS_DAYS_CRITICAL
+            else "warn"
+            if days < TLS_DAYS_WARN
+            else "ok",
+            f"Expires in {days:.0f} days" if days is not None else "Expiry unreadable",
+            soonest.get("domain"),
+        )
+
+    synced = host.get("time_synchronized")
+    c.add(
+        "clock",
+        group,
+        "Clock sync",
+        "unknown" if synced is None else "ok" if synced else "warn",
+        "NTP synchronized" if synced else "Not synchronized: data ages may be wrong",
+        "A reboot is pending for system updates." if host.get("reboot_required") else None,
+    )
+
+
+def _storage_checks(
+    c: _Checks, host: dict | None, forecast: dict, data_dir: Path, now: datetime
+) -> None:
+    group = "Storage"
+    disk = (host or {}).get("disk") or {}
+    free = disk.get("free_bytes")
+    if free is None:
+        c.add("disk", group, "Disk space", "unknown", "Not reported")
+    else:
+        days = forecast.get("days_until_full")
+        status = (
+            "critical"
+            if free < DISK_CRITICAL_BYTES or (days is not None and days < DISK_DAYS_CRITICAL)
+            else "warn"
+            if free < DISK_WARN_BYTES or (days is not None and days < DISK_DAYS_WARN)
+            else "ok"
+        )
+        rate = forecast.get("bytes_per_day")
+        c.add(
+            "disk",
+            group,
+            "Disk space",
+            status,
+            f"{_gb(free)} free of {_gb(disk.get('total_bytes'))}"
+            + (f" · full in ~{days:.0f} days" if days is not None else ""),
+            (
+                f"Net use {_gb(rate)}/day over the last {forecast.get('window_hours')} h."
+                if rate is not None
+                else "Growth rate needs an hour of history."
+            )
+            + f" The runner is paused below {_gb(3 * 10**9)} free.",
+        )
+
+    storage = (host or {}).get("storage") or {}
+    wal = storage.get("research_db_wal_bytes")
+    if storage:
+        c.add(
+            "database_files",
+            group,
+            "Database files",
+            "warn" if (wal or 0) > WAL_WARN_BYTES else "ok",
+            f"research.db {_gb(storage.get('research_db_bytes'))}, WAL {_gb(wal)}",
+            (
+                f"Growing {_gb(forecast['database_bytes_per_day'])}/day."
+                if forecast.get("database_bytes_per_day") is not None
+                else None
+            ),
+        )
+
+    jobs = (host or {}).get("jobs") or {}
+    rotation = jobs.get("rotation") or _read_json(data_dir / "ops" / "rotation.json")
+    if not rotation:
+        c.add(
+            "rotation",
+            group,
+            "Log rotation",
+            "unknown",
+            "No run recorded",
+            "scripts/rotate_raw.sh runs hourly at :17 and records each run.",
+        )
+    else:
+        age = _age(rotation.get("finished_at"), now)
+        failed = rotation.get("exit_code") not in (0, None)
+        c.add(
+            "rotation",
+            group,
+            "Log rotation",
+            "warn" if failed or age is None or age > ROTATION_WARN_SECONDS else "ok",
+            f"Last run {_duration(age)} ago" + (" · failed" if failed else ""),
+            rotation.get("last_message") or None,
+        )
+
+    guard = jobs.get("disk_guard") or _read_json(data_dir / "ops" / "disk_guard.json")
+    if not guard:
+        c.add("disk_guard", group, "Disk guard", "unknown", "No check recorded")
+    else:
+        age = _age(guard.get("checked_at"), now)
+        paused = bool(guard.get("paused_by_guard"))
+        c.add(
+            "disk_guard",
+            group,
+            "Disk guard",
+            "critical" if paused else "warn" if age is None or age > GUARD_WARN_SECONDS else "ok",
+            "Data collection PAUSED: disk low"
+            if paused
+            else f"Checked {_duration(age)} ago · runner allowed",
+            "Pauses the runner below 3 GB free and resumes it above 6 GB.",
+        )
+
+    backups = {row.get("kind"): row for row in storage.get("backups") or []}
+    database = backups.get("research-pre")
+    if storage:
+        c.add(
+            "backups",
+            group,
+            "Deploy backups",
+            "ok" if database else "warn",
+            f"{database['count']} database backups, {_gb(storage.get('backups_bytes'))} total"
+            if database
+            else "No database backup on the server",
+            f"Newest: {database['newest']}" if database else None,
+        )
+
+
+def _pipeline_checks(c: _Checks, data_dir: Path, health: dict, runner: dict, now: datetime) -> dict:
+    group = "Data pipeline"
+    stale = bool(runner.get("stale"))
+    failures = int(runner.get("consecutive_failures") or 0)
+    status = runner.get("status") or "unknown"
+    c.add(
+        "runner",
+        group,
+        "Runner",
+        "critical"
+        if stale or failures >= 3 or status in ("stopped", "never_started", "budget_exhausted")
+        else "warn"
+        if failures or status == "waiting_budget"
+        else "ok",
+        f"{status.replace('_', ' ')} · heartbeat {_duration(runner.get('heartbeat_age_seconds'))} "
+        f"ago",
+        runner.get("last_failure")
+        if failures
+        else f"{runner.get('cycles_completed', 0):,} cycles completed, "
+        f"{runner.get('cycles_failed', 0):,} failed since it started",
+    )
+
+    state = _read_json(data_dir / "runner" / "live" / "state.json") or {}
+    cycles = state.get("cycles") or []
+    durations = []
+    for cycle in cycles:
+        started, finished = _parse(cycle.get("started_at")), _parse(cycle.get("finished_at"))
+        if started and finished and cycle.get("ok"):
+            durations.append((finished - started).total_seconds())
+    failed_recent = sum(1 for cycle in cycles if not cycle.get("ok"))
+    if durations:
+        median = statistics.median(durations)
+        c.add(
+            "cycle_time",
+            group,
+            "Cycle time",
+            "warn" if median > CYCLE_WARN_SECONDS else "ok",
+            f"median {median:.0f} s, max {max(durations):.0f} s over the last {len(cycles)} cycles",
+            f"{failed_recent} of the last {len(cycles)} cycles failed" if failed_recent else None,
+        )
+    else:
+        c.add("cycle_time", group, "Cycle time", "unknown", "No completed cycle recorded")
+
+    ingest = {}
+    for source, moment in (health.get("last_ingest_at") or {}).items():
+        age = _age(moment, now)
+        ingest[source] = {"at": moment, "age_seconds": age}
+        c.add(
+            f"ingest_{source}",
+            group,
+            f"Stored observations ({source})",
+            "critical" if age is None or age > INGEST_CRITICAL_SECONDS else "ok",
+            f"Newest {_duration(age)} ago",
+            "Observations the runner wrote to the database.",
+        )
+    if not ingest:
+        c.add("ingest", group, "Stored observations", "critical", "No observation recorded")
+
+    providers = {}
+    for provider, label in (("kalshi_rest", "Kalshi"), ("owls_insight", "Owls Insight")):
+        path = data_dir / "raw" / f"{provider}.jsonl"
+        try:
+            age = max(0.0, time.time() - path.stat().st_mtime)
+        except OSError:
+            age = None
+        providers[provider] = {"label": label, "last_response_age_seconds": age}
+        c.add(
+            f"provider_{provider}",
+            group,
+            f"{label} responses",
+            "unknown" if age is None else "warn" if age > PROVIDER_RAW_WARN_SECONDS else "ok",
+            f"Last stored response {_duration(age)} ago"
+            if age is not None
+            else "No live archive (rotated just now, or never written)",
+        )
+
+    census = _read_json(data_dir / "derived" / "board_census.json") or {}
+    errors = [*(census.get("errors") or []), *(census.get("step_errors") or [])]
+    retries = census.get("retries") or []
+    if census:
+        c.add(
+            "provider_errors",
+            group,
+            "Provider errors (last cycle)",
+            "warn" if errors else "ok",
+            f"{len(errors)} errors, {len(retries)} retries" if errors or retries else "None",
+            "; ".join(str(e)[:160] for e in errors[:3]) or None,
+        )
+    return {
+        "runner": {
+            "status": status,
+            "stale": stale,
+            "heartbeat_age_seconds": runner.get("heartbeat_age_seconds"),
+            "last_success_at": runner.get("last_success_at"),
+            "consecutive_failures": failures,
+            "cycles_completed": runner.get("cycles_completed"),
+            "cycles_failed": runner.get("cycles_failed"),
+            "cycle_seconds_median": round(statistics.median(durations), 1) if durations else None,
+            "interval_seconds": runner.get("interval_seconds"),
+        },
+        "ingest": ingest,
+        "providers": providers,
+        "last_cycle": {
+            "retrieved_at": census.get("retrieved_at"),
+            "ok": census.get("cycle_ok"),
+            "requests_used": census.get("requests_used"),
+            "request_limits": census.get("request_limits"),
+            "errors": len(errors),
+            "retries": len(retries),
+        },
+    }
+
+
+def _budget_checks(c: _Checks, data_dir: Path, runner: dict, now: datetime) -> dict:
+    group = "Request budget"
+    budget = runner.get("budget") or {}
+    limits, spent = budget.get("limits") or {}, budget.get("spent") or {}
+    windows = {}
+    seconds = budget.get("window_seconds")
+    window_label = (
+        f"{seconds // 3600} h window"
+        if isinstance(seconds, int) and seconds >= 3600
+        else f"{seconds} s window"
+        if seconds
+        else "per window"
+    )
+    for provider, limit in limits.items():
+        if not limit or provider == "websocket":
+            continue
+        used = spent.get(provider, 0)
+        pct = 100 * used / limit
+        windows[provider] = {"spent": used, "limit": limit, "used_percent": round(pct, 1)}
+        c.add(
+            f"budget_{provider}",
+            group,
+            f"{provider} allowance ({window_label})",
+            "critical" if pct >= 100 else "warn" if pct >= 90 else "ok",
+            f"{used:,} of {limit:,} used ({pct:.0f}%)",
+            f"Window resets {budget.get('next_window_at') or 'unknown'}",
+        )
+
+    census = _read_json(data_dir / "derived" / "board_census.json") or {}
+    headers = census.get("provider_rate_limits") or {}
+
+    def minimum(key):
+        values = []
+        for row in headers.values():
+            try:
+                values.append(int((row or {}).get(key)))
+            except (TypeError, ValueError):
+                continue
+        return min(values) if values else None
+
+    monthly = minimum("x-ratelimit-remaining-month")
+    if monthly is None:
+        quota = _read_json(data_dir / "derived" / "owls_quota.json") or {}
+        monthly = quota.get("remaining")
+    per_minute = minimum("x-ratelimit-remaining-minute")
+    guard = census.get("owls_quota_guard") or {}
+    if monthly is None:
+        c.add("owls_monthly", group, "Owls monthly quota", "unknown", "Not reported")
+    else:
+        c.add(
+            "owls_monthly",
+            group,
+            "Owls monthly quota",
+            "critical"
+            if monthly < OWLS_MONTHLY_RESERVE or guard.get("throttled")
+            else "warn"
+            if monthly < 3 * OWLS_MONTHLY_RESERVE
+            else "ok",
+            f"{monthly:,} requests left this month"
+            + (" · throttled to 1 league per cycle" if guard.get("throttled") else ""),
+            f"The runner throttles Owls below {OWLS_MONTHLY_RESERVE:,} left. "
+            f"Per-minute headroom: {per_minute if per_minute is not None else 'unknown'}.",
+        )
+    return {
+        "windows": windows,
+        "window_seconds": seconds,
+        "window_resets_at": budget.get("next_window_at"),
+        "owls_monthly_remaining": monthly,
+        "owls_monthly_reserve": OWLS_MONTHLY_RESERVE,
+        "owls_minute_remaining": per_minute,
+        "owls_throttled": bool(guard.get("throttled")),
+    }
+
+
+def _api_checks(c: _Checks, health: dict, api_state: dict) -> None:
+    group = "API"
+    c.add(
+        "database",
+        group,
+        "Database",
+        "ok" if health.get("database") == "ok" else "critical",
+        f"{health.get('database', 'unknown')} · schema {health.get('schema_version', '?')}",
+        f"{health.get('observations', 0):,} observations, {health.get('trades', 0):,} trades",
+    )
+    reports = api_state.get("reports") or []
+    failing = [r for r in reports if r.get("error")]
+    cold = [r for r in reports if r.get("state") == "building"]
+    if failing:
+        summary = "; ".join(f"{r['name']}: {r['error'][:120]}" for r in failing)
+    elif cold:
+        summary = f"{len(cold)} building (the first build after a restart takes ~10 min)"
+    else:
+        summary = f"{len(reports)} ready" if reports else "None requested since the API started"
+    c.add(
+        "reports",
+        group,
+        "Evaluation reports",
+        "warn" if failing or cold else "ok",
+        summary,
+        "Closing-line reports are cached in memory and rebuilt in the background.",
+    )
+    uptime = api_state.get("uptime_seconds")
+    c.add(
+        "api_process",
+        group,
+        "API process",
+        "ok",
+        f"Up {_duration(uptime)} · pid {api_state.get('pid')}",
+        f"Version {api_state.get('version')}",
+    )
+
+
+# -- entry points ---------------------------------------------------------------------------
+
+
+def infra_degraded_reasons(data_dir: Path, now: datetime | None = None) -> list[str]:
+    """Server faults severe enough for ``/health`` itself to report ``degraded``.
+
+    Read from the host snapshot only; empty when there is none (local runs and tests).
+    """
+
+    host = _read_json(data_dir / HOST_FILE)
+    if not isinstance(host, dict):
+        return []
+    reasons = []
+    free = (host.get("disk") or {}).get("free_bytes")
+    if isinstance(free, int) and free < DISK_CRITICAL_BYTES:
+        reasons.append(f"server disk nearly full ({free / 10**9:.1f} GB free)")
+    guard = (host.get("jobs") or {}).get("disk_guard") or {}
+    if guard.get("paused_by_guard"):
+        reasons.append("data collection paused by the disk guard")
+    return reasons
+
+
+def system_health(
+    data_dir: Path,
+    health: dict,
+    runner: dict,
+    api_state: dict,
+    now: datetime | None = None,
+) -> SystemHealthDTO:
+    now = now or datetime.now(UTC)
+    host = _read_json(data_dir / HOST_FILE)
+    host = host if isinstance(host, dict) else None
+    age = _age(host.get("collected_at"), now) if host else None
+    points = load_history(data_dir, now)
+    forecast = disk_forecast(points, ((host or {}).get("disk") or {}).get("free_bytes"))
+
+    checks = _Checks()
+    _server_checks(checks, host, age, points)
+    _storage_checks(checks, host, forecast, data_dir, now)
+    pipeline = _pipeline_checks(checks, data_dir, health, runner, now)
+    budget = _budget_checks(checks, data_dir, runner, now)
+    _api_checks(checks, health, api_state)
+
+    counts = {status: 0 for status in RANK}
+    for check in checks.items:
+        counts[check.status] += 1
+    worst = max((check.status for check in checks.items), key=RANK.__getitem__, default="unknown")
+    return SystemHealthDTO(
+        status=worst,
+        generated_at=now.isoformat().replace("+00:00", "Z"),
+        counts=counts,
+        checks=checks.items,
+        host=host,
+        host_snapshot_age_seconds=round(age, 1) if age is not None else None,
+        series=downsample(points),
+        disk_forecast=forecast,
+        pipeline=pipeline,
+        request_budget=budget,
+        api=api_state,
+    )
+
+
+PROCESS_STARTED = time.time()
+
+
+def process_state(version: str) -> dict[str, Any]:
+    return {
+        "pid": os.getpid(),
+        "version": version,
+        "started_at": datetime.fromtimestamp(PROCESS_STARTED, UTC)
+        .isoformat()
+        .replace("+00:00", "Z"),
+        "uptime_seconds": round(time.time() - PROCESS_STARTED),
+    }

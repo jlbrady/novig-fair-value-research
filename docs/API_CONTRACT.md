@@ -80,6 +80,7 @@ state from a venue-authoritative settlement. See
 | GET | `/api/v1/performance/summary` | counts and sums over settled demo trades |
 | GET | `/api/v1/performance/series` | cumulative realized P&L per day or hour |
 | GET | `/api/v1/monitoring` | runner health, persistent budget and prospective paper-record summary |
+| GET | `/api/v1/system/health` | end-to-end health: server, storage, data pipeline, request budget and API, as judged checks |
 | GET | `/api/v1/evaluation/closing-line` | closing-line value (`clv-v2`, robust fair) of fee-clearing candidates; evidence, not P&L |
 | GET | `/api/v1/paper/maker/orders` | simulated resting orders of `ssd-paper-maker` (retired 2026-11-15): counts by status, fill rate excluding retirement cancels, `active`, `retirement_reason`, `retired_cancelled`, recent orders (`status`, `environment`, `limit`) |
 | GET | `/api/v1/evaluation/closing-line/trades` | closing-line value (`clv-trades-v2`, robust fair) of the paper trades themselves, by version, entry audit and line source |
