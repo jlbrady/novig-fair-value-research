@@ -129,13 +129,19 @@ docker compose -f docker-compose.backend.yml up -d api runner     # start or res
 Deploys are deliberately manual: the server key is not stored in GitHub. The frontend deploys
 itself, because Vercel builds `main` of `Sports-app-dash` on every merge.
 
-**Disk.** Raw provider archives grow ~500 MB/hour (Kalshi `/markets` pages are ~660 KB
-each). `scripts/rotate_raw.sh` runs hourly: any `data/raw/*.jsonl` over 100 MB is renamed to
-`<stream>-<UTC timestamp>.jsonl` and gzipped (~20:1). Nothing is deleted. Tools that read history must read every segment:
-`nfr.storage.iter_raw_lines(raw_dir, stream)` yields the rotated `.jsonl.gz` files in time
-order, then the live file (`scripts/flag_withdrawn_entries.py` and
-`research/maker_simulation.py` use it). Older one-off research scripts read only the live file. The database
-itself grows ~28 MB/hour; check `df -h /` in the deploy output.
+**Disk.** The droplet has 48 GB. Raw provider archives grow ~500 MB/hour (Kalshi `/markets`
+pages are ~660 KB each), and `normalized/quotes.jsonl`, `normalized/rejections.jsonl` and
+`derived/board_census_rows.jsonl` grow too. `scripts/rotate_raw.sh` runs hourly: each of those
+files and every `data/raw/*.jsonl` over 100 MB is renamed to `<stream>-<UTC timestamp>.jsonl`
+and gzipped (~20:1); a segment a failed run left behind is finished first. Nothing is deleted.
+Tools that read history must read every segment: `nfr.storage.iter_jsonl_lines(path)` (or
+`iter_raw_lines(raw_dir, stream)`) yields the rotated `.jsonl.gz` files in time order, then
+the live file. Older one-off research scripts read only the live file.
+`scripts/disk_guard.sh` runs every 5 minutes: below 3 GB free it stops the runner, and it
+restarts it above 6 GB. (2026-11-19 to 11-28 the disk was full and rsyslogd/journald spent
+nine days at 100% CPU logging each other's write errors.) Deploys gzip their database backup
+and abort if the plain copy would leave less than 2 GB free. Check `df -h /` in the deploy
+output.
 
 **Rollback.** Run `scripts/deploy.sh <previous-commit>`. `DEPLOYED_COMMIT` and the backup names
 record each previous version. You can also restore `backups/source-*.tar.gz` by hand and rebuild. Restore the database only if the release changed it: stop both services, delete

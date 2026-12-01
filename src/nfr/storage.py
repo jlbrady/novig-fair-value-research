@@ -61,6 +61,22 @@ def raw_segments(raw_dir, stream):
     return [*sorted([*compressed, *pending]), *([live] if live.exists() else [])]
 
 
+def jsonl_segments(path):
+    """Every file of the rotated JSONL log whose live file is ``path``, in time order."""
+
+    path = Path(path)
+    return raw_segments(path.parent, path.name.removesuffix(".jsonl"))
+
+
+def iter_jsonl_lines(path):
+    """Yield every stored line (bytes) of a rotated JSONL log across all its segments."""
+
+    for segment in jsonl_segments(path):
+        opener = gzip.open if segment.suffix == ".gz" else open
+        with opener(segment, "rb") as handle:
+            yield from handle
+
+
 def iter_raw_lines(raw_dir, stream):
     """Yield every stored record line (bytes) of a raw stream across all segments."""
 

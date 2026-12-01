@@ -1,3 +1,5 @@
 # /etc/cron.d/sillysportsdash — installed by scripts/deploy.sh.
-# Hourly: rotate and gzip raw JSONL archives over 100 MB (see scripts/rotate_raw.sh).
+# Hourly: rotate and gzip JSONL logs over 100 MB (see scripts/rotate_raw.sh).
 17 * * * * root /opt/sillysportsdash/scripts/rotate_raw.sh >> /var/log/sillysportsdash-rotate.log 2>&1
+# Every 5 minutes: pause the runner below 3 GB free, resume above 6 GB (scripts/disk_guard.sh).
+*/5 * * * * root /opt/sillysportsdash/scripts/disk_guard.sh >> /var/log/sillysportsdash-disk-guard.log 2>&1

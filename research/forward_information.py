@@ -34,6 +34,8 @@ from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
+from nfr.storage import iter_jsonl_lines
+
 LONGER_WINDOW = Path("data/derived/longer_window_opportunities.jsonl")
 CENSUS_ROWS = Path("data/derived/board_census_rows.jsonl")
 OUT = Path("data/derived/forward_information.json")
@@ -62,21 +64,21 @@ def side_quotes(row):
 def load_census_series(path=CENSUS_ROWS):
     """Per contract side, the poll sequence with a valid reference and a two-sided book."""
     series = defaultdict(list)
-    with Path(path).open() as handle:
-        for line in handle:
-            row = json.loads(line)
-            if not row.get("fair_valid") or row.get("fair_probability") is None:
-                continue
-            bid, ask = side_quotes(row)
-            if bid is None:
-                continue
-            series[(row["kalshi_ticker"], row["side"])].append(
-                {
-                    "ts": parse_ts(row["poll_started_at"]),
-                    "mid": (bid + ask) / 2,
-                    "fair": dec(row["fair_probability"]),
-                }
-            )
+    # Every rotated segment (scripts/rotate_raw.sh), then the live file.
+    for line in iter_jsonl_lines(path):
+        row = json.loads(line)
+        if not row.get("fair_valid") or row.get("fair_probability") is None:
+            continue
+        bid, ask = side_quotes(row)
+        if bid is None:
+            continue
+        series[(row["kalshi_ticker"], row["side"])].append(
+            {
+                "ts": parse_ts(row["poll_started_at"]),
+                "mid": (bid + ask) / 2,
+                "fair": dec(row["fair_probability"]),
+            }
+        )
     for rows in series.values():
         rows.sort(key=lambda item: item["ts"])
     return series
