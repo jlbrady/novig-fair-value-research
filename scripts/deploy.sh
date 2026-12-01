@@ -77,6 +77,8 @@ rsync -a -e "ssh -i $KEY" --exclude data --exclude secrets --exclude .env --excl
   # Rebuild between cycles so no worker is interrupted mid-scan.
   for i in \$(seq 1 75); do [ \"\$(status)\" = waiting_interval ] && break; sleep 4; done
   docker compose -f docker-compose.backend.yml up -d --build $SERVICES 2>&1
-  install -m 0644 deploy/cron-sillysportsdash /etc/cron.d/sillysportsdash"
+  install -m 0644 deploy/cron-sillysportsdash /etc/cron.d/sillysportsdash
+  # Bound the Docker build cache each deploy adds to (owner-approved cleanup, 2026-12-01).
+  docker builder prune -f --keep-storage 2GB >/dev/null 2>&1 || true"
 "${SSH[@]}" "$VERIFY"
 echo "deployed $COMMIT"

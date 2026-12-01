@@ -221,12 +221,15 @@ def test_pipeline_and_budget_checks(tmp_path):
 
 
 def test_disk_forecast_and_series():
-    points = history(10, 20.0, 20 * GB, 19 * GB)
+    points = history(12, 20.0, 20 * GB, 19 * GB)
     forecast = system.disk_forecast(points, 19 * GB)
-    assert forecast["bytes_per_day"] == pytest.approx(2.4 * GB, rel=0.01)
-    assert forecast["days_until_full"] == pytest.approx(7.9, abs=0.1)
+    assert forecast["bytes_per_day"] == pytest.approx(2 * GB, rel=0.01)
+    assert forecast["days_until_full"] == pytest.approx(9.5, abs=0.1)
     series = system.downsample(points)
-    assert len(series) in (60, 61)
+    assert len(series) in (72, 73)
+    # A short window (a burst of deploy backups) reports the rate but never a days-to-full.
+    burst = system.disk_forecast(history(2, 20.0, 33 * GB, 31 * GB), 31 * GB)
+    assert burst["bytes_per_day"] is not None and burst["days_until_full"] is None
     assert series[-1].cpu_percent == 20.0 and series[-1].memory_available_percent == 50.0
     assert system.disk_forecast(points[:10], None)["days_until_full"] is None
 
