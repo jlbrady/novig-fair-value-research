@@ -23,7 +23,7 @@ network call to open a position; settlement only *reads* `/markets/{ticker}`.
 - The Kalshi key is a **production** key for `external-api.kalshi.com`, and Kalshi API keys
   can trade. Nothing deployed needs it. **Recommended: revoke it in Kalshi (Account → API
   keys) and delete the two server files.** When the real-money trial starts, issue a new key
-  for a dedicated subaccount funded with only the trial amount.
+  as described in the checklist below.
 - `.env` should be mode 600 (`scripts/harden_server.sh`).
 
 ## Website and API exposure
@@ -47,8 +47,13 @@ HTTPS; `proxy.ts`). **Do this before real money**: the pages will then show real
 
 ## Before converting to real money (owner checklist)
 
-1. Revoke the current Kalshi key; issue a new one for a subaccount holding only the trial
-   bankroll.
+1. Revoke the current Kalshi key. No subaccount (owner decision, 2026-12-01): the Kalshi
+   account is dedicated to this bot and holds only the trial bankroll, so its balance is the
+   loss ceiling. Create the new key only when the execution change is ready, with scopes
+   `read` + `write::trade` and nothing else (no `write::transfer`, no key or subaccount
+   management; Kalshi defaults to full access if scopes are omitted). Confirm with
+   `GET /api_keys`, store it on the server only (root-only file), and turn off any automatic
+   deposits on the account.
 2. Enable the website gate and the API token (above). Run `scripts/harden_server.sh`.
 3. Write the execution component as a separate, reviewed change: it must change
    `nfr.safety.EXECUTION_MODE`, `ALLOWED_SIGNED_METHODS` and `tests/test_safety.py` on purpose,

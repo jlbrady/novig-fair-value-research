@@ -118,8 +118,9 @@ moneyline observations show team names; an intermittent React hydration error.
 
 ## 8. Owner checklist before a real-money trial
 
-1. Revoke the current Kalshi API key; create a new one on a subaccount funded with only the
-   trial bankroll.
+1. Revoke the current Kalshi API key. No subaccount (owner decision): the dedicated account
+   holds only the trial bankroll; the new key gets `read` + `write::trade` only, created when
+   the execution change is ready (docs/SAFETY.md).
 2. Run `scripts/harden_server.sh`; set `API_ACCESS_TOKEN`/`RESEARCH_API_TOKEN` and
    `SITE_PASSWORD` (docs/SAFETY.md).
 3. Build execution as its own reviewed change: deliberately change `nfr.safety`
