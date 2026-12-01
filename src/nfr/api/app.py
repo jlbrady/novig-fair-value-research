@@ -1,4 +1,4 @@
-"""FastAPI application for the read-only research API.
+"""FastAPI application for the research API (read-only but for the live arm switch).
 
 Run it with ``.venv/bin/python -m nfr.api.app`` (or ``uvicorn nfr.api.app:create_app
 --factory``). It binds to loopback by default; exposing it on a routable interface is an
@@ -15,6 +15,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from nfr.api.live import router as live_router
 from nfr.api.routes import API_VERSION, router
 from nfr.config import Settings
 
@@ -36,8 +37,9 @@ def create_app() -> FastAPI:
         title="Kalshi fair-value research API",
         version=API_VERSION,
         description=(
-            "Read-only, versioned access to persisted research results. Every value is "
-            "computed by the backend; no endpoint writes, settles or triggers research."
+            "Versioned access to persisted research results, read-only, plus one write: "
+            "POST /live/control (the real-money arm switch, token-protected). No endpoint "
+            "places orders, settles or triggers research."
         ),
     )
     app.add_middleware(
@@ -49,6 +51,7 @@ def create_app() -> FastAPI:
     )
     install_access_token(app)
     app.include_router(router, prefix="/api/v1")
+    app.include_router(live_router, prefix="/api/v1")
     return app
 
 

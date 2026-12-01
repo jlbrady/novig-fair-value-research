@@ -1,8 +1,11 @@
-"""Paper-only guarantees (nfr.safety, docs/SAFETY.md). A failure here means real money could move.
+"""Execution guarantees (nfr.safety, docs/SAFETY.md, docs/LIVE_TRADING.md). A failure here means
+money could move in a way the owner did not approve.
 
-These tests are the build's tripwire: they fail if any code gains a way to send a write
-request to a venue, if the signer would authenticate one, or if the deployment hands a
-spend-capable credential to a container.
+Real-money execution was added on 2026-12-01 as the owner's reviewed change. These tests pin
+its shape: exactly one module may send a venue write, to exactly one route (create order);
+the signer signs nothing else; only the executor container holds the trade key; the server
+switch is never set by the repository; the arm switch defaults to OFF; the API's only write
+route is the token-protected arm switch.
 """
 
 from __future__ import annotations
@@ -21,39 +24,115 @@ from scripts.host_agent import credential_presence
 
 ROOT = Path(__file__).resolve().parents[1]
 CODE = [p for d in ("src", "research", "scripts") for p in (ROOT / d).rglob("*.py")]
+VENUE_MODULE = ROOT / "src/nfr/live/venue.py"
+SAFETY_MODULE = ROOT / "src/nfr/safety.py"
 WRITE_CALL = re.compile(r"\.(post|put|patch|delete)\(|\.request\(\s*[\"'](POST|PUT|PATCH|DELETE)")
-ORDER_ROUTE = re.compile(r"portfolio/(orders|batch_orders)[^\"']*[\"']")
+ORDER_ROUTE = re.compile(r"portfolio/(orders|batch_orders|events/orders)[^\"']*[\"']")
+FORBIDDEN_ROUTES = re.compile(
+    r"portfolio/(transfers?|withdraw\w*|deposit\w*|subaccounts?|order_groups|batch_orders)"
+    r"|api_keys|/decrease|/amend",
+)
+CREDENTIALS = (
+    "KALSHI_API_KEY_ID",
+    "KALSHI_PRIVATE_KEY_PATH",
+    "KALSHI_TRADE_KEY_ID",
+    "KALSHI_TRADE_KEY_PATH",
+    "ODDS_API_KEY",
+)
 
 
-def test_execution_mode_is_paper():
-    assert safety.EXECUTION_MODE == "paper"
-    assert safety.ALLOWED_SIGNED_METHODS == {"GET"}
+def compose():
+    return yaml.safe_load((ROOT / "docker-compose.backend.yml").read_text())
 
 
-@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE", "post"])
-def test_the_kalshi_signer_refuses_anything_but_get(method):
+# -- the build ------------------------------------------------------------------------------
+
+
+def test_execution_mode_is_gated_live_with_one_signable_write():
+    assert safety.EXECUTION_MODE == "gated-live"
+    assert safety.ALLOWED_SIGNED_METHODS == {"GET", "POST"}
+    assert safety.ALLOWED_SIGNED_WRITES == {("POST", "/trade-api/v2/portfolio/events/orders")}
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", "/trade-api/v2/portfolio/orders"),  # legacy create (410 at Kalshi anyway)
+        ("POST", "/trade-api/v2/portfolio/events/orders/batched"),
+        ("POST", "/trade-api/v2/portfolio/events/orders/x/amend"),
+        ("POST", "/trade-api/v2/portfolio/events/orders/../transfers"),
+        ("POST", "/trade-api/v2/portfolio/transfers"),
+        ("POST", "/trade-api/v2/api_keys"),
+        ("POST", "/trade-api/v2/portfolio/subaccounts"),
+        ("POST", "/trade-api/v2/portfolio/batch_orders"),
+        ("DELETE", "/trade-api/v2/portfolio/orders/abc"),
+        ("DELETE", "/trade-api/v2/portfolio/events/orders"),
+        ("PUT", "/trade-api/v2/portfolio/events/orders"),
+        ("PATCH", "/trade-api/v2/portfolio/events/orders"),
+        ("post", "/trade-api/v3/portfolio/events/orders"),
+    ],
+)
+def test_the_kalshi_signer_refuses_every_other_write(method, path):
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     signer = Signer("key-id", key)
     assert "KALSHI-ACCESS-SIGNATURE" in signer.headers("GET", "/trade-api/v2/portfolio/fills")
+    assert "KALSHI-ACCESS-SIGNATURE" in signer.headers("POST", safety.ORDER_CREATE_PATH)
+    assert signer.headers("post", safety.ORDER_CREATE_PATH + "?x=1")  # query is not the path
     with pytest.raises(safety.LiveTradingDisabled):
-        signer.headers(method, "/trade-api/v2/portfolio/orders")
+        signer.headers(method, path)
 
 
-def test_no_code_sends_a_write_request():
+def test_read_only_assertion_still_refuses_writes():
+    safety.assert_read_only("GET")
+    for method in ("POST", "PUT", "PATCH", "DELETE"):
+        with pytest.raises(safety.LiveTradingDisabled):
+            safety.assert_read_only(method)
+
+
+def test_exactly_one_write_call_site_in_the_codebase():
+    # Route decorators (``@router.post``) declare our own API, not a venue call.
     offenders = [
-        f"{path.relative_to(ROOT)}:{number}: {line.strip()}"
+        (path, number, line.strip())
         for path in CODE
         for number, line in enumerate(path.read_text().splitlines(), 1)
-        if WRITE_CALL.search(line)
+        if WRITE_CALL.search(line) and not line.strip().startswith("@")
     ]
-    assert offenders == []
+    assert [(p.relative_to(ROOT).as_posix(), line) for p, _n, line in offenders] == [
+        (
+            "src/nfr/live/venue.py",
+            "response = await self.http.post(url, json=body, headers=headers)",
+        )
+    ]
 
 
-def test_order_routes_are_only_ever_read():
+def test_the_write_call_is_inside_create_order_only():
+    source = VENUE_MODULE.read_text()
+    create = source[source.index("async def create_order") :]
+    create = create[: create.index("\n    async def ", 1)]
+    assert "self.http.post(" in create
+    assert "if path != ORDER_CREATE_PATH" in create
+    assert 'ORDER_ROUTE = "/portfolio/events/orders"' in source
+    assert 'TIME_IN_FORCE = "immediate_or_cancel"' in source
+
+
+def test_order_routes_are_only_read_outside_the_venue_module():
     for path in CODE:
         for line in path.read_text().splitlines():
-            if ORDER_ROUTE.search(line):
-                assert ".get(" in line or "get(" in line, f"{path}: {line.strip()}"
+            if not ORDER_ROUTE.search(line):
+                continue
+            if path in {VENUE_MODULE, SAFETY_MODULE}:
+                continue  # the client itself, and the allow-list constant
+            assert "get(" in line or "_read(" in line, f"{path}: {line.strip()}"
+
+
+def test_no_code_references_money_movement_or_key_routes():
+    offenders = [
+        f"{path.relative_to(ROOT)}: {line.strip()}"
+        for path in CODE
+        for line in path.read_text().splitlines()
+        if FORBIDDEN_ROUTES.search(line) and "FORBIDDEN_ROUTES" not in line
+    ]
+    assert offenders == []
 
 
 def test_websocket_commands_are_subscriptions_only():
@@ -63,36 +142,99 @@ def test_websocket_commands_are_subscriptions_only():
     assert commands <= {"subscribe", "unsubscribe"}
 
 
-def test_deployed_containers_get_no_spend_capable_credentials():
-    compose = yaml.safe_load((ROOT / "docker-compose.backend.yml").read_text())
-    for name, service in compose["services"].items():
+def test_the_server_switch_is_off_unless_exactly_one():
+    assert safety.live_execution_enabled({"LIVE_EXECUTION_ENABLED": "1"})
+    assert safety.live_execution_enabled({"LIVE_EXECUTION_ENABLED": " 1 "})
+    for value in ("", "0", "true", "yes", "on", "11", "1.0", None):
+        env = {} if value is None else {"LIVE_EXECUTION_ENABLED": value}
+        assert not safety.live_execution_enabled(env), value
+
+
+# -- the deployment -------------------------------------------------------------------------
+
+
+def test_api_and_runner_get_no_spend_capable_credential():
+    services = compose()["services"]
+    for name in ("api", "runner"):
+        service = services[name]
         assert not any("secrets" in str(v) for v in service.get("volumes", [])), name
         env = service.get("environment", {})
-        for variable in ("KALSHI_API_KEY_ID", "KALSHI_PRIVATE_KEY_PATH", "ODDS_API_KEY"):
+        for variable in (*CREDENTIALS, "LIVE_EXECUTION_ENABLED"):
             assert env.get(variable) == "", (name, variable)
-    assert compose["services"]["api"]["environment"]["OWLS_INSIGHT_API_KEY"] == ""
+    assert services["api"]["environment"]["OWLS_INSIGHT_API_KEY"] == ""
+    assert services["runner"]["environment"]["LIVE_CONTROL_TOKEN"] == ""
+
+
+def test_only_the_executor_holds_the_trade_key_and_nothing_else():
+    services = compose()["services"]
+    assert set(services) == {"api", "runner", "executor"}
+    executor = services["executor"]
+    env = executor["environment"]
+    for variable in (
+        "OWLS_INSIGHT_API_KEY",
+        "ODDS_API_KEY",
+        "KALSHI_API_KEY_ID",
+        "KALSHI_PRIVATE_KEY_PATH",
+        "LIVE_CONTROL_TOKEN",
+        "API_ACCESS_TOKEN",
+    ):
+        assert env.get(variable) == "", variable
+    assert env["KALSHI_TRADE_KEY_PATH"].startswith("/run/secrets/live/")
+    # The server switch comes only from the owner's .env on the server, never the repository.
+    assert "LIVE_EXECUTION_ENABLED" not in env
+    assert executor["volumes"] == ["./data:/data", "./secrets/live:/run/secrets/live:ro"]
+    assert "ports" not in executor
+    assert "live-executor" in " ".join(executor["command"])
+
+
+def test_nginx_allows_a_write_only_on_the_arm_switch():
+    conf = (ROOT / "deploy/nginx-sillysportsdash.conf").read_text()
+    assert "^(GET|HEAD|OPTIONS)$" in conf
+    assert "if ($uri = /api/v1/live/control)" in conf
+    assert conf.count("/api/v1/live/") == 1  # only the control path is exempted
+    assert "return 405" in conf
 
 
 def test_credential_reports_never_carry_values():
-    present = credential_presence(["KALSHI_API_KEY_ID=abc123", "ODDS_API_KEY=", "PATH=/usr/bin"])
+    present = credential_presence(
+        ["KALSHI_API_KEY_ID=abc123", "KALSHI_TRADE_KEY_ID=new", "ODDS_API_KEY=", "PATH=/usr/bin"]
+    )
     assert present == {
         "KALSHI_API_KEY_ID": True,
         "KALSHI_PRIVATE_KEY_PATH": False,
+        "KALSHI_TRADE_KEY_ID": True,
         "ODDS_API_KEY": False,
     }
-    exposure = safety.credential_exposure({"KALSHI_API_KEY_ID": "abc", "ODDS_API_KEY": ""})
-    assert exposure == {"kalshi_key_id": True, "kalshi_private_key": False, "odds_api_key": False}
-    assert "abc" not in repr(exposure)
+    exposure = safety.credential_exposure(
+        {"KALSHI_API_KEY_ID": "abc", "KALSHI_TRADE_KEY_ID": "zzz", "ODDS_API_KEY": ""}
+    )
+    assert exposure == {
+        "kalshi_key_id": True,
+        "kalshi_private_key": False,
+        "kalshi_trade_key_id": True,
+        "kalshi_trade_key": False,
+        "odds_api_key": False,
+    }
+    assert "abc" not in repr(exposure) and "zzz" not in repr(exposure)
 
 
-def test_the_access_token_gate_is_off_until_configured_then_enforced(tmp_path, monkeypatch):
+# -- the API --------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def api(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'api.db'}")
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
-    from nfr.api.app import create_app
+    monkeypatch.delenv("API_ACCESS_TOKEN", raising=False)
+    monkeypatch.delenv("LIVE_CONTROL_TOKEN", raising=False)
     from nfr.persistence import db
 
     db.init_db()
-    monkeypatch.delenv("API_ACCESS_TOKEN", raising=False)
+
+
+def test_the_access_token_gate_is_off_until_configured_then_enforced(api, monkeypatch):
+    from nfr.api.app import create_app
+
     with TestClient(create_app()) as client:
         assert client.get("/api/v1/monitoring").status_code == 200
 
@@ -107,3 +249,31 @@ def test_the_access_token_gate_is_off_until_configured_then_enforced(tmp_path, m
         body = client.get("/api/v1/system/health", headers=right).json()
         access = next(c for c in body["checks"] if c["id"] == "api_access")
         assert access["status"] == "ok"
+
+
+def test_the_only_api_write_route_is_the_arm_switch(api):
+    from nfr.api.app import create_app
+
+    paths = create_app().openapi()["paths"]
+    writes = sorted(
+        (path, method.upper())
+        for path, methods in paths.items()
+        for method in methods
+        if method.upper() not in {"GET", "HEAD", "OPTIONS"}
+    )
+    assert writes == [("/api/v1/live/control", "POST")]
+    assert len(paths) > 15  # the walk saw the whole API, not an empty schema
+
+
+def test_real_money_is_off_on_a_fresh_store_and_the_switch_is_closed(api):
+    from nfr.api.app import create_app
+    from nfr.live import control
+    from nfr.persistence import db
+
+    with db.session_scope() as session:
+        assert control.read_control(session).armed is False
+    with TestClient(create_app()) as client:
+        # No LIVE_CONTROL_TOKEN on the server: the switch cannot be flipped at all.
+        response = client.post("/api/v1/live/control", json={"armed": True})
+        assert response.status_code == 503
+        assert client.get("/api/v1/live/status").json()["mode"] == "paper"

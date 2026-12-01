@@ -446,6 +446,27 @@ def process_scan_rows(
         return run(scoped)
 
 
+def contract_side_for(selection: Any, yes_side: Any) -> str | None:
+    """``"yes"`` or ``"no"``: which Kalshi contract a canonical selection holds, or ``None``.
+
+    A reviewed binary market maps YES to its recorded canonical side. The other canonical side
+    is NO: the other outcome of a two-way market, or NOT_<outcome> on a soccer result contract
+    (nfr.three_way). If the mapping is absent, refuse to infer. Paper settlement and the live
+    executor (``nfr.live.executor``) both use this, so they can never disagree.
+    """
+
+    yes = str(yes_side or "").upper()
+    selection = str(selection or "").upper()
+    no_selection = (
+        three_way.no_side(yes)
+        if yes in three_way.OUTCOMES and (yes == "DRAW" or selection.startswith(three_way.NEGATION))
+        else _other_side(yes)
+    )
+    if not yes or not selection or selection not in {yes, no_selection}:
+        return None
+    return "yes" if selection == yes else "no"
+
+
 def _market_payload(payload: Mapping[str, Any]) -> Mapping[str, Any]:
     market = payload.get("market")
     return market if isinstance(market, Mapping) else payload
@@ -557,19 +578,8 @@ def _apply_market_result(scoped, ticker, response, items, now) -> dict[str, Any]
     yes_payout = _yes_payout(response, venue_result)
     if venue_status == "finalized" and yes_payout is not None and settlement_at:
         for item in items:
-            yes_side = str(item["yes_side"] or "").upper()
-            selection = str(item["selection"]).upper()
-            # A reviewed binary market maps YES to its recorded canonical side. The other
-            # canonical side is NO: the other outcome of a two-way market, or NOT_<outcome>
-            # on a soccer result contract (nfr.three_way). If the mapping is absent, refuse to
-            # infer settlement.
-            no_selection = (
-                three_way.no_side(yes_side)
-                if yes_side in three_way.OUTCOMES
-                and (yes_side == "DRAW" or selection.startswith(three_way.NEGATION))
-                else _other_side(yes_side)
-            )
-            if not yes_side or selection not in {yes_side, no_selection}:
+            side = contract_side_for(item["selection"], item["yes_side"])
+            if side is None:
                 trading.mark_demo_trade_unresolved(
                     item["trade_id"],
                     note="stored canonical selection does not map to the market YES/NO sides",
@@ -578,7 +588,7 @@ def _apply_market_result(scoped, ticker, response, items, now) -> dict[str, Any]
                 )
                 out["unresolved"] += 1
                 continue
-            payout = yes_payout if selection == yes_side else Decimal(1) - yes_payout
+            payout = yes_payout if side == "yes" else Decimal(1) - yes_payout
             # A scalar settlement (e.g. a tennis retirement) pays a fraction of $1; it is
             # an authoritative venue payout, recorded as "closed" at that price.
             outcome = "won" if payout == 1 else "lost" if payout == 0 else "closed"

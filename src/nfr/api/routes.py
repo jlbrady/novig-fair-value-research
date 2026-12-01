@@ -955,4 +955,10 @@ def get_system_health(session: SessionDep) -> SystemHealthDTO:
         health = {"database": f"unavailable ({type(error).__name__})"}
     data_dir = Path(Settings().data_dir)
     api_state = process_state(API_VERSION) | {"reports": report_cache_state()}
-    return system_health(data_dir, health, read_status(data_dir), api_state)
+    try:
+        from nfr.api.live import live_status
+
+        live = live_status(session)
+    except SQLAlchemyError:  # pragma: no cover - live tables missing on an old store
+        live = None
+    return system_health(data_dir, health, read_status(data_dir), api_state, live=live)

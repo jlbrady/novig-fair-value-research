@@ -20,7 +20,9 @@ from nfr.storage import Store, dumps
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Read-only market research; no trading commands")
+    parser = argparse.ArgumentParser(
+        description="Market research and paper trading; real money only via live-executor gates"
+    )
     sub = parser.add_subparsers(dest="command", required=True)
     r = sub.add_parser("replay")
     r.add_argument("fixture", type=Path)
@@ -74,8 +76,20 @@ def main():
         control.add_argument(
             "--dry-run", action="store_true", help="control the mechanics-only ledger"
         )
+    lx = sub.add_parser(
+        "live-executor",
+        help="real-money executor: mirrors paper signals when every gate is open "
+        "(docs/LIVE_TRADING.md)",
+    )
+    lx.add_argument("--interval", type=float, default=5.0)
+    sub.add_parser("live-status", help="arm switch, executor heartbeat and today's exposure")
+    ld = sub.add_parser("live-disarm", help="turn real-money trading OFF now (kill switch)")
+    ld.add_argument("--reason", default="disarmed from the server CLI")
     args = parser.parse_args()
     configure_logging()
+    if args.command in {"live-executor", "live-status", "live-disarm"}:
+        live_command(args)
+        return
     if args.command == "prospective-status":
         settings = Settings()
         print(dumps(summarise(ProspectiveLedger(settings.data_dir / "prospective"))))
@@ -147,6 +161,38 @@ def main():
         asyncio.run(record_owls(args.league))
     else:
         asyncio.run(record_odds())
+
+
+def live_command(args):
+    from datetime import UTC, datetime
+
+    from nfr.live import control
+    from nfr.live.executor import risk_snapshot, serve
+    from nfr.persistence import db
+
+    if args.command == "live-executor":
+        db.init_db()
+        asyncio.run(serve(args.interval))
+        return
+    with db.session_scope() as session:
+        if args.command == "live-disarm":
+            state = control.disarm(session, actor="cli", reason=args.reason)
+        else:
+            state = control.read_control(session)
+        now = datetime.now(UTC)
+        snapshot = risk_snapshot(session, now)
+        heartbeat = control.read_heartbeat(session)
+        print(
+            dumps(
+                {
+                    "control": state.as_dict(),
+                    "open_positions": snapshot.open_positions,
+                    "realized_pnl_today": str(snapshot.realized_pnl_today),
+                    "executor": heartbeat,
+                    "executor_age_seconds": control.heartbeat_age_seconds(heartbeat, now),
+                }
+            )
+        )
 
 
 async def record_odds():

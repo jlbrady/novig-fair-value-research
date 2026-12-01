@@ -294,3 +294,77 @@ class PaperOrderRow(TimestampMixin, Base):
     fill_ask_size: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
     demo_trade_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     data_environment: Mapped[str] = mapped_column(String(16), index=True)
+
+
+class LiveOrderRow(TimestampMixin, Base):
+    """A real-money Kalshi order mirrored from one paper signal (``nfr.live.executor``).
+
+    One row per paper trade (``demo_trade_id`` is unique), written *before* the order is sent,
+    so a crash or retry can never send the same signal twice. Lifecycle of ``status``:
+    ``pending_submit`` -> ``filled`` | ``partial`` | ``no_fill`` | ``rejected`` | ``error``
+    | ``unknown`` (sent, outcome not confirmed: the executor disarms and the owner reviews).
+    ``position_status``: ``none`` (nothing held) | ``open`` | ``settled`` | ``unresolved``.
+    Money fields are dollars; counts are contracts.
+    """
+
+    __tablename__ = "live_orders"
+
+    live_order_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    client_order_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    demo_trade_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    strategy_id: Mapped[str] = mapped_column(String(64))
+    strategy_version: Mapped[str] = mapped_column(String(64))
+    venue_ticker: Mapped[str] = mapped_column(String(96), index=True)
+    game_key: Mapped[str | None] = mapped_column(String(96), nullable=True, index=True)
+    event_id: Mapped[str] = mapped_column(String(64), index=True)
+    market_id: Mapped[str] = mapped_column(String(64), index=True)
+    selection: Mapped[str] = mapped_column(String(16))
+    contract_side: Mapped[str] = mapped_column(String(8))  # "yes" | "no": what we buy
+    book_side: Mapped[str] = mapped_column(String(8))  # "bid" | "ask" on the YES leg
+    order_price: Mapped[Decimal] = mapped_column(DecimalText)  # YES price sent to the venue
+    contract_price: Mapped[Decimal] = mapped_column(DecimalText)  # limit for our contract
+    requested_count: Mapped[Decimal] = mapped_column(DecimalText)
+    max_cost: Mapped[Decimal] = mapped_column(DecimalText)  # requested_count * contract_price
+    expected_profit_per_contract: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    scheduled_start: Mapped[datetime] = mapped_column(UtcDateTime)
+    signal_opened_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    signal_age_seconds: Mapped[Decimal] = mapped_column(DecimalText)
+    status: Mapped[str] = mapped_column(String(16), index=True)
+    venue_order_id: Mapped[str | None] = mapped_column(String(96), nullable=True)
+    submitted_at: Mapped[datetime] = mapped_column(UtcDateTime, index=True)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    filled_count: Mapped[Decimal] = mapped_column(DecimalText, default=Decimal(0))
+    fill_cost: Mapped[Decimal] = mapped_column(DecimalText, default=Decimal(0))
+    fees: Mapped[Decimal] = mapped_column(DecimalText, default=Decimal(0))
+    # False until the fills endpoint confirmed cost, fees and outcome side; until then the
+    # cost is the conservative upper bound filled_count * contract_price.
+    fills_reconciled: Mapped[bool] = mapped_column(Boolean, default=False)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    venue_response: Mapped[dict[str, Any] | None] = mapped_column(JSONText, nullable=True)
+    position_status: Mapped[str] = mapped_column(String(16), default="none", index=True)
+    market_result: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    payout: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    net_pnl: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    settled_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True, index=True)
+
+
+class LiveStateRow(Base):
+    """Small keyed state shared by the API and the executor: ``control`` and ``heartbeat``."""
+
+    __tablename__ = "live_state"
+
+    key: Mapped[str] = mapped_column(String(32), primary_key=True)
+    value: Mapped[dict[str, Any]] = mapped_column(JSONText, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utc_now, onupdate=utc_now)
+
+
+class LiveControlEventRow(Base):
+    """Append-only audit log of every arm, disarm and automatic disarm."""
+
+    __tablename__ = "live_control_events"
+
+    event_id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    at: Mapped[datetime] = mapped_column(UtcDateTime, default=utc_now, index=True)
+    action: Mapped[str] = mapped_column(String(24))  # arm | disarm | auto_disarm
+    actor: Mapped[str] = mapped_column(String(64))
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)

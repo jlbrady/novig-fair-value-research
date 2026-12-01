@@ -1,12 +1,17 @@
-# Safety: paper-only execution, credentials and spending (final review 2026-12-01)
+# Safety: execution, credentials and spending (final review 2026-12-01; live gates added)
+
+> **Update 2026-12-01 (owner's conversion change):** real-money execution now exists, gated
+> behind a build allow-list (one signable order route), an executor-only trade key, a server
+> switch, an owner arm switch (default OFF, site password) and hard limits. See
+> [`LIVE_TRADING.md`](LIVE_TRADING.md). Rows marked *(updated)* below describe that design.
 
 ## What cannot happen in this build
 
 | Risk | Guard | Where |
 | --- | --- | --- |
-| A real Kalshi order (place/amend/cancel) | No code sends any write request; `tests/test_safety.py` fails the build if one appears | `tests/test_safety.py` |
-| New code signing an order anyway | `nfr.kalshi.Signer` refuses to sign any method but `GET` (`LiveTradingDisabled`) | `src/nfr/safety.py` |
-| The deployed app using the Kalshi account key | Containers get no Kalshi key ID, no key path, no Odds API key; `secrets/` is not mounted. Production reads only *public* Kalshi market data | `docker-compose.backend.yml` |
+| An unapproved Kalshi order *(updated)* | Exactly one write call site (`nfr.live.venue`, create order, immediate-or-cancel); `tests/test_safety.py` fails the build on any other | `tests/test_safety.py` |
+| New code signing another write *(updated)* | `nfr.kalshi.Signer` signs `GET` plus only `POST /portfolio/events/orders`; no cancel, amend, transfer or key route | `src/nfr/safety.py` |
+| The wrong process holding a trade key *(updated)* | API and runner get no venue key; only the `executor` gets the new trade key (its own mount); the old full-access key is blanked everywhere | `docker-compose.backend.yml` |
 | Silent regression of the above | System page "Trading safety": execution mode, credentials reachable by each container (presence only, never values), API access | `/api/v1/system/health` |
 | Owls overage | Runner budget ≤ 2,160 Owls reads per 6 h window (≈259k/month of the 300k plan); below 9,000 left in the month the runner drops to one read per cycle | `research/board_census.py`, `nfr.budget` |
 | The Odds API (paid credits) | Not used by the runner; key blanked in containers | `docker-compose.backend.yml` |

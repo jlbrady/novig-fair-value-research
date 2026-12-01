@@ -26,7 +26,13 @@ def test_committed_examples_match_the_live_api():
         assert committed == payload, f"api/examples/{name} is stale; run scripts/export_examples.py"
 
 
-def test_every_documented_path_is_read_only():
+def test_every_documented_path_is_read_only_but_the_arm_switch():
     schema = json.loads(OPENAPI.read_text())
-    methods = {method.lower() for path in schema["paths"].values() for method in path}
-    assert methods <= {"get"}, f"write methods leaked into the contract: {methods}"
+    writes = {
+        (name, method.lower())
+        for name, path in schema["paths"].items()
+        for method in path
+        if method.lower() != "get"
+    }
+    # The one write (docs/LIVE_TRADING.md): the token-protected real-money arm switch.
+    assert writes == {("/api/v1/live/control", "post")}, f"write methods leaked: {writes}"
