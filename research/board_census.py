@@ -102,19 +102,19 @@ OWLS_LOW_QUOTA_LIMIT = 1
 SERIES_BY_LEAGUE = {
     "NFL": ("KXNFLSPREAD", "KXNFLGAME", "KXNFLTOTAL"),
     "MLB": ("KXMLBGAME", "KXMLBSPREAD", "KXMLBTOTAL"),
-    "EPL": ("KXEPLGAME", "KXEPLTOTAL"),
+    "EPL": ("KXEPLGAME", "KXEPLSPREAD", "KXEPLTOTAL"),
     "WTA": ("KXWTAMATCH",),
     "ATP": ("KXATPMATCH",),
     "NBA": ("KXNBAGAME", "KXNBASPREAD", "KXNBATOTAL"),
     "NHL": ("KXNHLGAME", "KXNHLSPREAD", "KXNHLTOTAL"),
     "NCAAB": ("KXNCAAMBGAME", "KXNCAAMBSPREAD", "KXNCAAMBTOTAL"),
     "NCAAF": ("KXNCAAFGAME", "KXNCAAFSPREAD", "KXNCAAFTOTAL"),
-    "UCL": ("KXUCLGAME", "KXUCLTOTAL"),
+    "UCL": ("KXUCLGAME", "KXUCLSPREAD", "KXUCLTOTAL"),
 }
 SERIES_BY_MARKET_TYPE = {
     "NFL": {"MONEY": "KXNFLGAME", "SPREAD": "KXNFLSPREAD", "TOTAL": "KXNFLTOTAL"},
     "MLB": {"MONEY": "KXMLBGAME", "SPREAD": "KXMLBSPREAD", "TOTAL": "KXMLBTOTAL"},
-    "EPL": {"MONEY": "KXEPLGAME", "TOTAL": "KXEPLTOTAL"},
+    "EPL": {"MONEY": "KXEPLGAME", "SPREAD": "KXEPLSPREAD", "TOTAL": "KXEPLTOTAL"},
     "WTA": {"MONEY": "KXWTAMATCH"},
     "ATP": {"MONEY": "KXATPMATCH"},
     "NBA": {"MONEY": "KXNBAGAME", "SPREAD": "KXNBASPREAD", "TOTAL": "KXNBATOTAL"},
@@ -129,7 +129,7 @@ SERIES_BY_MARKET_TYPE = {
         "SPREAD": "KXNCAAFSPREAD",
         "TOTAL": "KXNCAAFTOTAL",
     },
-    "UCL": {"MONEY": "KXUCLGAME", "TOTAL": "KXUCLTOTAL"},
+    "UCL": {"MONEY": "KXUCLGAME", "SPREAD": "KXUCLSPREAD", "TOTAL": "KXUCLTOTAL"},
 }
 MARKET_TYPE_PRIORITY = {"MONEY": 0, "SPREAD": 1, "TOTAL": 2}
 LEAGUE_BY_SERIES = {
@@ -138,14 +138,14 @@ LEAGUE_BY_SERIES = {
 MARKETS_BY_LEAGUE = {
     "NFL": ("h2h", "spreads", "totals"),
     "MLB": ("h2h", "spreads", "totals"),
-    "EPL": ("h2h", "totals"),
+    "EPL": ("h2h", "spreads", "totals"),
     "WTA": ("h2h",),
     "ATP": ("h2h",),
     "NBA": ("h2h", "spreads", "totals"),
     "NHL": ("h2h", "spreads", "totals"),
     "NCAAB": ("h2h", "spreads", "totals"),
     "NCAAF": ("h2h", "spreads", "totals"),
-    "UCL": ("h2h", "totals"),
+    "UCL": ("h2h", "spreads", "totals"),
 }
 
 

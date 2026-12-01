@@ -107,7 +107,7 @@ def test_paper_settlement_policy_matches_sport_rules(league, market_type, rule):
 
 
 def test_unsupported_market_lifecycle_fails_closed():
-    policy, gap = settlement_policy("EPL", "SPREAD")
+    policy, gap = settlement_policy("ATP", "SPREAD")
 
     assert policy is None
     assert "unsupported" in gap

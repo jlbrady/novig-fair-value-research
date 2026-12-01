@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
+from itertools import pairwise
 from time import monotonic_ns
 from typing import Protocol
 
@@ -40,16 +41,70 @@ def _seen(value):
         return None
 
 
+# A ladder published without per-line sightings (Owls soccer, 2026-11: 0 of ~87k alternates
+# carried ``last_seen``) is current only if it was generated with the current main line:
+# contiguous quarter-goal steps around it, at most this far away.
+UNSIGHTED_LADDER_STEP = Decimal("0.25")
+UNSIGHTED_LADDER_MAX_DISTANCE = Decimal(1)
+
+
+def _unsighted_ladder(outcome):
+    """Alternate point -> price for a ladder with no per-line sightings, or ``{}``.
+
+    A withdrawn alternate (the 2026-11-15 defect) is a point the feed kept after the main line
+    moved away; it cannot sit inside a contiguous quarter-step window around the *current* main
+    line. So the whole ladder is kept only when, together with the main point, it is exactly
+    such a window within ``UNSIGHTED_LADDER_MAX_DISTANCE``, and its half-point (binary) lines
+    are priced monotonically (a more generous line is never less likely). On 2026-11-17/18 ~91%
+    of soccer ladders passed; anything else is dropped whole.
+    """
+    try:
+        main = Decimal(str(outcome["point"]))
+        ladder = sorted(
+            [(Decimal(str(alt["point"])), alt.get("price")) for alt in outcome["alternateLines"]]
+            + [(main, outcome.get("price"))]
+        )
+        decimal_odds = {
+            point: american_to_decimal(price)
+            for point, price in ladder
+            # abs(): Decimal keeps the sign on remainders (-1.5 % 1 == -0.5).
+            if abs(point) % 1 == Decimal(".5")
+        }
+    except (KeyError, TypeError, ValueError, InvalidOperation):
+        return {}
+    points = [point for point, _ in ladder]
+    if any(b - a != UNSIGHTED_LADDER_STEP for a, b in pairwise(points)):
+        return {}
+    if any(abs(point - main) > UNSIGHTED_LADDER_MAX_DISTANCE for point in points):
+        return {}
+    # Implied probability along the half-point lines: rises with the point for a handicap or
+    # an Under, falls for an Over.
+    implied = [1 / decimal_odds[point] for point in sorted(decimal_odds)]
+    rising = str(outcome.get("name", "")).upper() != "OVER"
+    pairs = list(pairwise(implied))
+    if not all((b >= a) if rising else (b <= a) for a, b in pairs):
+        return {}
+    return {point: price for point, price in ladder if point != main}
+
+
 def _alternate_points(outcome, reference=None):
     """Map provider alternate point -> raw price, discarding malformed or withdrawn entries.
 
     `reference` is the market's latest sighting. When it is known, a point is kept only if
     its own `last_seen` is within ALT_LINE_MAX_LAG_SECONDS of it; a point with no
-    `last_seen` is then unverifiable and dropped. Without a reference (feeds that publish
-    no per-line sightings) every well-formed point is kept.
+    `last_seen` is then unverifiable and dropped, unless *no* alternate of the outcome carries
+    one: such a feed is checked as a whole ladder (`_unsighted_ladder`). Without a reference
+    every well-formed point is kept.
     """
+    alternates = outcome.get("alternateLines") or []
+    if (
+        reference is not None
+        and alternates
+        and not any(isinstance(alt, dict) and alt.get("last_seen") for alt in alternates)
+    ):
+        return _unsighted_ladder(outcome)
     points = {}
-    for alt in outcome.get("alternateLines") or []:
+    for alt in alternates:
         try:
             point = Decimal(str(alt["point"]))
         except (KeyError, TypeError, InvalidOperation):

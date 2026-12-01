@@ -366,9 +366,10 @@ async def test_settlement_pays_each_side_on_its_own_contract(store, side, result
         assert session.scalars(select(DemoTradeRow)).one().status == outcome
 
 
-def test_soccer_result_lifecycle_is_supported_and_spreads_are_not():
-    assert settlement_policy("UCL", "MONEY")[0]["rules"] == "REGULATION_ONLY"
-    assert settlement_policy("EPL", "SPREAD")[0] is None
+def test_soccer_results_spreads_and_totals_are_all_regulation_lifecycles():
+    for league in ("EPL", "UCL"):
+        for market_type in ("MONEY", "SPREAD", "TOTAL"):
+            assert settlement_policy(league, market_type)[0]["rules"] == "REGULATION_ONLY"
 
 
 def test_ucl_names_use_the_exact_alias_table():
