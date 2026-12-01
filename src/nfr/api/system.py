@@ -65,7 +65,9 @@ SERIES_BUCKET_MINUTES = 10
 
 HOST_FILE = "ops/host.json"
 HISTORY_FILE = "ops/host_history.jsonl"
-APP_CONTAINERS = ("api", "runner")
+APP_CONTAINERS = ("api", "runner", "executor")
+# The one container allowed to hold the venue trade key and the secrets/live mount.
+TRADE_KEY_CONTAINER = "executor"
 
 
 class Check(BaseModel):
@@ -410,7 +412,7 @@ def _server_checks(c: _Checks, host: dict | None, age: float | None, points: lis
             "critical" if problems else "warn" if restarts else "ok",
             "; ".join(problems)
             if problems
-            else f"api and runner running · {restarts} automatic restarts",
+            else f"{', '.join(APP_CONTAINERS)} running · {restarts} automatic restarts",
         )
 
     tls = host.get("tls") or []
@@ -871,44 +873,77 @@ def _mapping_check(c: _Checks, data_dir: Path, now: datetime) -> None:
     )
 
 
-def _safety_checks(c: _Checks, host: dict | None) -> None:
-    """Paper-only guarantees (nfr.safety), visible on the dashboard."""
+def _safety_checks(c: _Checks, host: dict | None, live: dict | None = None) -> None:
+    """Execution guarantees (nfr.safety, docs/LIVE_TRADING.md), visible on the dashboard."""
 
     from nfr.safety import EXECUTION_MODE, credential_exposure
 
     group = "Trading safety"
+    live = live or {}
+    armed = bool((live.get("control") or {}).get("armed"))
+    if EXECUTION_MODE == "paper":
+        mode_status, mode_summary = "ok", "Paper only: no order path"
+    elif EXECUTION_MODE == "gated-live":
+        mode_status = "ok"
+        mode_summary = (
+            f"Real money ON since {(live.get('control') or {}).get('armed_at')} · "
+            "limits $10/order, $100/day, 50 open"
+            if armed
+            else "Real money OFF · paper trading only (owner arms from the website)"
+        )
+    else:
+        mode_status, mode_summary = "critical", f"Unknown execution mode {EXECUTION_MODE}"
     c.add(
         "execution_mode",
         group,
         "Execution mode",
-        "ok" if EXECUTION_MODE == "paper" else "critical",
-        "Paper only: no order path; Kalshi signing refuses anything but GET"
-        if EXECUTION_MODE == "paper"
-        else f"Execution mode is {EXECUTION_MODE}",
+        mode_status,
+        mode_summary,
+        "Orders need: the executor's trade key, LIVE_EXECUTION_ENABLED=1, the owner's arm "
+        "switch, and the hard limits. Only the create-order route can be signed.",
     )
+    executor = live.get("executor") or {}
+    if armed:
+        c.add(
+            "live_executor",
+            group,
+            "Live executor",
+            "ok"
+            if executor.get("online") and not executor.get("last_error")
+            else "warn"
+            if executor.get("online")
+            else "critical",
+            f"{executor.get('status')} · {executor.get('open_positions')} open · "
+            f"today ${executor.get('realized_pnl_today')}"
+            if executor.get("online")
+            else "Real money is ON but the executor is not reporting",
+            executor.get("last_error"),
+        )
     exposed = [name for name, present in credential_exposure().items() if present]
     containers = (host or {}).get("containers")
     if containers is not None:
         for row in containers:
-            exposed += [
-                f"{row.get('service') or row.get('name')}:{name}"
-                for name, present in (row.get("credentials") or {}).items()
-                if present
-            ]
-            if row.get("secrets_mounted"):
-                exposed.append(f"{row.get('service') or row.get('name')}:secrets/ mounted")
+            service = row.get("service") or row.get("name")
+            for name, present in (row.get("credentials") or {}).items():
+                if not present:
+                    continue
+                if service == TRADE_KEY_CONTAINER and name == "KALSHI_TRADE_KEY_ID":
+                    continue  # expected: the executor is the trade key's only holder
+                exposed.append(f"{service}:{name}")
+            if row.get("secrets_mounted") and service != TRADE_KEY_CONTAINER:
+                exposed.append(f"{service}:secrets mounted")
     c.add(
         "venue_credentials",
         group,
         "Spend-capable credentials",
         "critical" if exposed else "ok" if containers is not None else "unknown",
-        f"Reachable by the app: {', '.join(sorted(set(exposed)))}"
+        f"Reachable outside the executor: {', '.join(sorted(set(exposed)))}"
         if exposed
-        else "None reachable by the API or runner"
+        else "Trade key only in the executor; none in the API or runner"
         if containers is not None
         else "Container credentials not reported",
-        "Kalshi signing keys and the Odds API key are blanked in docker-compose and secrets/ is "
-        "not mounted; the runner keeps only its Owls read key.",
+        "Only the executor gets KALSHI_TRADE_KEY_ID and secrets/live/. The legacy Kalshi key "
+        "and the Odds API key are blanked everywhere; the runner keeps only its Owls read key.",
     )
     token = bool(os.environ.get("API_ACCESS_TOKEN", "").strip())
     c.add(
@@ -989,6 +1024,7 @@ def system_health(
     runner: dict,
     api_state: dict,
     now: datetime | None = None,
+    live: dict | None = None,
 ) -> SystemHealthDTO:
     now = now or datetime.now(UTC)
     host = _read_json(data_dir / HOST_FILE)
@@ -1003,7 +1039,7 @@ def system_health(
     pipeline = _pipeline_checks(checks, data_dir, health, runner, now)
     budget = _budget_checks(checks, data_dir, runner, now)
     _api_checks(checks, health, api_state)
-    _safety_checks(checks, host)
+    _safety_checks(checks, host, live)
     _mapping_check(checks, data_dir, now)
 
     counts = {status: 0 for status in RANK}

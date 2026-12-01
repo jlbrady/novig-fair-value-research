@@ -13,11 +13,15 @@ services:
       DATA_DIR: /data
       DATABASE_URL: sqlite:////data/research.db
       PAPER_ARTIFACT_DIR: /data/derived
-      # Paper-only (nfr.safety): the read API needs no provider or venue credential.
+      # nfr.safety: the API needs no provider or venue credential. It holds LIVE_CONTROL_TOKEN
+      # (from .env) to accept the website's arm/disarm request, and nothing that can trade.
       OWLS_INSIGHT_API_KEY: ""
       ODDS_API_KEY: ""
       KALSHI_API_KEY_ID: ""
       KALSHI_PRIVATE_KEY_PATH: ""
+      KALSHI_TRADE_KEY_ID: ""
+      KALSHI_TRADE_KEY_PATH: ""
+      LIVE_EXECUTION_ENABLED: ""
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
@@ -33,11 +37,15 @@ services:
       DATA_DIR: /data
       DATABASE_URL: sqlite:////data/research.db
       PAPER_ARTIFACT_DIR: /data/derived
-      # Paper-only (nfr.safety): the runner reads public Kalshi data and Owls odds only. No
-      # Kalshi signing key and no Odds API key reach it, and secrets/ is not mounted.
+      # nfr.safety: the runner reads public Kalshi data and Owls odds and paper-trades. No
+      # Kalshi key, no Odds API key, no live switch reach it, and secrets/ is not mounted.
       ODDS_API_KEY: ""
       KALSHI_API_KEY_ID: ""
       KALSHI_PRIVATE_KEY_PATH: ""
+      KALSHI_TRADE_KEY_ID: ""
+      KALSHI_TRADE_KEY_PATH: ""
+      LIVE_EXECUTION_ENABLED: ""
+      LIVE_CONTROL_TOKEN: ""
     volumes:
       - ./data:/data
     command:
@@ -48,3 +56,31 @@ services:
         exec kalshi-research runner-start --supervise --interval 60
         --worker "python -m research.board_census
         --polls 1 --owls-limit 6 --rest-limit 40 --max-minutes 5 --paper"
+
+  # Real-money executor (docs/LIVE_TRADING.md). The only container with a venue trade key:
+  # KALSHI_TRADE_KEY_ID from .env and the key file from secrets/live/ (read-only). It sends
+  # nothing unless LIVE_EXECUTION_ENABLED=1 is in .env AND the owner armed real money from
+  # the website. No Owls, Odds API or legacy Kalshi key, no control token.
+  executor:
+    build:
+      context: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATA_DIR: /data
+      DATABASE_URL: sqlite:////data/research.db
+      KALSHI_TRADE_KEY_PATH: /run/secrets/live/kalshi-trade.pem
+      OWLS_INSIGHT_API_KEY: ""
+      ODDS_API_KEY: ""
+      KALSHI_API_KEY_ID: ""
+      KALSHI_PRIVATE_KEY_PATH: ""
+      LIVE_CONTROL_TOKEN: ""
+      API_ACCESS_TOKEN: ""
+    volumes:
+      - ./data:/data
+      - ./secrets/live:/run/secrets/live:ro
+    command:
+      - /bin/sh
+      - -lc
+      - exec kalshi-research live-executor --interval 5

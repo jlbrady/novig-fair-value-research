@@ -598,6 +598,37 @@
         "title": "ClosingLineReportDTO",
         "type": "object"
       },
+      "ControlRequest": {
+        "properties": {
+          "actor": {
+            "default": "website",
+            "maxLength": 64,
+            "title": "Actor",
+            "type": "string"
+          },
+          "armed": {
+            "title": "Armed",
+            "type": "boolean"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "required": [
+          "armed"
+        ],
+        "title": "ControlRequest",
+        "type": "object"
+      },
       "EntryAuditPerformanceDTO": {
         "additionalProperties": false,
         "properties": {
@@ -4000,7 +4031,7 @@
     }
   },
   "info": {
-    "description": "Read-only, versioned access to persisted research results. Every value is computed by the backend; no endpoint writes, settles or triggers research.",
+    "description": "Versioned access to persisted research results, read-only, plus one write: POST /live/control (the real-money arm switch, token-protected). No endpoint places orders, settles or triggers research.",
     "title": "Kalshi fair-value research API",
     "version": "1.0.0"
   },
@@ -4181,6 +4212,158 @@
           }
         },
         "summary": "Health"
+      }
+    },
+    "/api/v1/live/control": {
+      "post": {
+        "operationId": "post_live_control_api_v1_live_control_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-live-control-token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Live-Control-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ControlRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Post Live Control Api V1 Live Control Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Live Control",
+        "tags": [
+          "live"
+        ]
+      }
+    },
+    "/api/v1/live/orders": {
+      "get": {
+        "operationId": "list_live_orders_api_v1_live_orders_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_skipped",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Include Skipped",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Live Orders Api V1 Live Orders Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Live Orders",
+        "tags": [
+          "live"
+        ]
+      }
+    },
+    "/api/v1/live/status": {
+      "get": {
+        "operationId": "get_live_status_api_v1_live_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Live Status Api V1 Live Status Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Live Status",
+        "tags": [
+          "live"
+        ]
       }
     },
     "/api/v1/markets/{market_id}": {

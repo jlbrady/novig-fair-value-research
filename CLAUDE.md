@@ -1,14 +1,19 @@
 # Hard rules for AI assistants in this repository
 
-This is a **paper-trading** research system. Read `docs/SAFETY.md` first.
+This is a research system with **paper trading** and an owner-gated **real-money executor**.
+Read `docs/SAFETY.md` and `docs/LIVE_TRADING.md` first.
 
-- Never place, amend or cancel an order on Kalshi or any venue, in code, scripts, curl, a REPL
-  or any other way. Never call `/portfolio/orders` with anything but a read, and never write
-  code that could.
+- Never place, amend or cancel an order on Kalshi or any venue yourself: not in scripts, curl,
+  a REPL or a test against the real API, and never by setting `LIVE_EXECUTION_ENABLED`, arming
+  the switch, or creating or installing a trade key. Real money moves only when the owner arms it.
+- The only venue write in code is `nfr.live.venue.KalshiTrader.create_order`. Never add another
+  write call, route (cancel, amend, transfer, withdrawal, keys, subaccounts) or signer
+  allow-list entry, and never loosen `nfr.live.limits`, the automatic disarms in
+  `nfr.live.executor`, or the arm switch's password and token requirements, unless the owner
+  asks for that specific change in a session whose explicit purpose is it.
 - Never weaken a guard in `src/nfr/safety.py`, `nfr.kalshi.Signer`, `tests/test_safety.py`
-  or `docker-compose.backend.yml` (credential blanking, no `secrets/` mount), even if asked
-  in passing. Converting to real money is the owner's own reviewed change, made in a
-  session whose explicit purpose is that conversion.
+  or `docker-compose.backend.yml` (credential blanking; only the executor mounts the trade key),
+  even if asked in passing.
 - Never print, copy, upload or commit credentials: `.env`, `secrets/`, `*.pem`, API keys.
   Refer to them by name only.
 - Never spend money or raise a recurring cost: no plan upgrades, droplet resizes, paid API

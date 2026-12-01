@@ -1,0 +1,755 @@
+"""Real-money executor: mirrors fresh paper signals into Kalshi orders, inside hard limits.
+
+The paper strategy (``nfr.paper_demo``, run by the runner every cycle) stays the only place
+that decides *what* to trade, and it keeps running whether or not real money is on. This
+process, a separate container holding the only trade key, polls for paper trades just
+written and, when every gate is open, sends the same position to Kalshi:
+
+1. ``LIVE_EXECUTION_ENABLED=1`` on the server and a loadable trade key, else idle;
+2. the arm switch is ON (``nfr.live.control``), re-read before every order;
+3. the signal is fresh: written within ``LIVE_MAX_SIGNAL_AGE_SECONDS`` and after arming,
+   its scan within ``LIVE_MAX_QUOTE_AGE_SECONDS``, and the event has not started;
+4. ``nfr.live.limits.check_order`` allows it ($10, $100/day, 50 open, 1 per game, balance).
+
+Each order is an immediate-or-cancel limit at the paper strategy's observed ask: it can only
+fill at that price or better, or not at all. A row is committed *before* sending, so a signal
+can never be sent twice. Anything unexpected (an unconfirmed submission, a refused key, a
+fill larger than requested or costing more than the cap, a position on the wrong side, three
+failed submissions in a row) disarms real-money trading and waits for the owner.
+
+Every signal the executor sees gets a ``live_orders`` row, including the ones it skipped and
+why, so the live record can be compared with the paper record line by line.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from hashlib import sha256
+from typing import Any
+
+from sqlalchemy import func, select
+
+from nfr.live import control, limits
+from nfr.live.venue import KalshiTrader, VenueError, dollars, order_for_contract
+from nfr.paper_demo import (
+    PAPER_STRATEGY_ID,
+    PAPER_UNRESOLVED_AFTER,
+    _aware,
+    _market_payload,
+    _yes_payout,
+    contract_side_for,
+    venue_game_key,
+)
+from nfr.persistence import db
+from nfr.persistence.models import DemoTradeRow, EventRow, LiveOrderRow, MarketRow
+from nfr.safety import live_execution_enabled
+
+logger = logging.getLogger(__name__)
+
+EXECUTOR_ACTOR = "executor"
+EXECUTOR_VERSION = "live-mirror-1.0.0"
+SETTLE_EVERY_SECONDS = 60
+SETTLE_MAX_MARKETS = 10
+UNKNOWN_GIVE_UP_SECONDS = 120
+OPEN_STATUSES = ("pending_submit", "unknown")
+
+
+@dataclass(frozen=True)
+class Signal:
+    demo_trade_id: str
+    strategy_id: str
+    strategy_version: str
+    opened_at: datetime
+    written_at: datetime
+    ticker: str | None
+    event_id: str
+    market_id: str
+    selection: str
+    yes_side: str | None
+    entry_price: Decimal
+    expected_profit: Decimal | None
+    scheduled_start: datetime
+
+
+@dataclass(frozen=True)
+class Plan:
+    """What to send for a signal, or why not (``reason``)."""
+
+    signal: Signal
+    contract_side: str | None
+    count: Decimal
+    reason: str | None
+
+    @property
+    def game_key(self) -> str | None:
+        return venue_game_key(self.signal.ticker)
+
+
+def client_order_id(demo_trade_id: str) -> str:
+    """Deterministic per signal, within Kalshi's 64-character [A-Za-z0-9_-:+=/] limit."""
+
+    return "ssd-" + sha256(demo_trade_id.encode()).hexdigest()[:40]
+
+
+def _utc(moment: datetime | None) -> datetime | None:
+    if moment is None:
+        return None
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+
+# -- reading signals and exposure -----------------------------------------------------------
+
+
+def fresh_signals(session, *, armed_at: datetime, now: datetime) -> list[Signal]:
+    """Paper trades written since arming and within the signal window, not yet mirrored."""
+
+    window_start = max(armed_at, now - timedelta(seconds=float(limits.LIVE_MAX_SIGNAL_AGE_SECONDS)))
+    mirrored = select(LiveOrderRow.demo_trade_id)
+    rows = session.execute(
+        select(DemoTradeRow, MarketRow, EventRow)
+        .join(MarketRow, MarketRow.market_id == DemoTradeRow.market_id)
+        .join(EventRow, EventRow.event_id == DemoTradeRow.event_id)
+        .where(
+            DemoTradeRow.strategy_id == PAPER_STRATEGY_ID,
+            DemoTradeRow.status == "open",
+            DemoTradeRow.data_environment == "live",
+            DemoTradeRow.entry_audit.is_(None),
+            DemoTradeRow.created_at >= window_start,
+            DemoTradeRow.demo_trade_id.not_in(mirrored),
+        )
+        .order_by(DemoTradeRow.entry_expected_return.desc(), DemoTradeRow.created_at)
+    ).all()
+    return [
+        Signal(
+            demo_trade_id=trade.demo_trade_id,
+            strategy_id=trade.strategy_id,
+            strategy_version=trade.strategy_version,
+            opened_at=_utc(trade.opened_at),
+            written_at=_utc(trade.created_at),
+            ticker=market.venue_ticker,
+            event_id=trade.event_id,
+            market_id=trade.market_id,
+            selection=trade.selection,
+            yes_side=market.yes_side,
+            entry_price=Decimal(trade.entry_price),
+            expected_profit=trade.entry_expected_return,
+            scheduled_start=_utc(event.scheduled_start),
+        )
+        for trade, market, event in rows
+        # Exactly at the boundary: the arm time is inclusive, the window start is inclusive.
+        if _utc(trade.created_at) >= armed_at
+    ]
+
+
+def unconfirmed_orders(session) -> int:
+    """Orders whose outcome the venue has not yet confirmed: they block the next order."""
+
+    return int(
+        session.scalar(
+            select(func.count(LiveOrderRow.live_order_id)).where(
+                (
+                    LiveOrderRow.status.in_(("filled", "partial"))
+                    & LiveOrderRow.fills_reconciled.is_(False)
+                )
+                | LiveOrderRow.status.in_(OPEN_STATUSES)
+            )
+        )
+        or 0
+    )
+
+
+def realized_pnl_today(session, now: datetime) -> Decimal:
+    start = limits.utc_day_start(now)
+    values = session.scalars(
+        select(LiveOrderRow.net_pnl).where(
+            LiveOrderRow.position_status == "settled",
+            LiveOrderRow.settled_at >= start,
+            LiveOrderRow.settled_at < start + timedelta(days=1),
+        )
+    ).all()
+    return sum((Decimal(v) for v in values if v is not None), Decimal(0))
+
+
+def open_exposure(session) -> list[LiveOrderRow]:
+    """Positions held or possibly held: open fills plus unconfirmed submissions."""
+
+    return list(
+        session.scalars(
+            select(LiveOrderRow).where(
+                (LiveOrderRow.position_status == "open") | (LiveOrderRow.status.in_(OPEN_STATUSES))
+            )
+        ).all()
+    )
+
+
+def risk_snapshot(session, now: datetime, balance: Decimal | None = None) -> limits.RiskSnapshot:
+    exposure = open_exposure(session)
+    return limits.RiskSnapshot(
+        open_positions=len(exposure),
+        realized_pnl_today=realized_pnl_today(session, now),
+        open_game_keys=frozenset(row.game_key for row in exposure if row.game_key),
+        balance=balance,
+    )
+
+
+def plan_signal(signal: Signal, now: datetime) -> Plan:
+    """Static checks on one signal (no storage): mapping, timing, price, count."""
+
+    side = contract_side_for(signal.selection, signal.yes_side)
+
+    def no(reason: str) -> Plan:
+        return Plan(signal=signal, contract_side=side, count=Decimal(0), reason=reason)
+
+    if not signal.ticker:
+        return no("market has no Kalshi ticker")
+    if side is None:
+        return no(f"selection {signal.selection} does not map to YES/NO ({signal.yes_side})")
+    if signal.scheduled_start is None or signal.scheduled_start <= now:
+        return no("event has started")
+    signal_age = Decimal(str((now - signal.written_at).total_seconds()))
+    if signal_age > limits.LIVE_MAX_SIGNAL_AGE_SECONDS:
+        return no(f"signal is {signal_age:.1f}s old (limit {limits.LIVE_MAX_SIGNAL_AGE_SECONDS}s)")
+    quote_age = Decimal(str((now - signal.opened_at).total_seconds()))
+    if quote_age > limits.LIVE_MAX_QUOTE_AGE_SECONDS:
+        return no(f"scan is {quote_age:.0f}s old (limit {limits.LIVE_MAX_QUOTE_AGE_SECONDS}s)")
+    if not Decimal(0) < signal.entry_price < Decimal(1):
+        return no(f"entry price {signal.entry_price} is outside (0, 1)")
+    if signal.expected_profit is not None and signal.expected_profit <= 0:
+        return no("paper expected profit is not positive")
+    count = limits.order_count(signal.entry_price)
+    if count < 1:
+        return no(f"${limits.LIVE_STAKE} buys no whole contract at {signal.entry_price}")
+    return Plan(signal=signal, contract_side=side, count=count, reason=None)
+
+
+# -- the executor ---------------------------------------------------------------------------
+
+
+@dataclass
+class Executor:
+    """One instance per process; ``cycle`` is called every few seconds by ``serve``."""
+
+    trader: KalshiTrader | None
+    database_url: str | None = None
+    environ: dict | None = None
+    key_problem: str | None = None
+    consecutive_errors: int = 0
+    last_settle_at: datetime | None = None
+    last_error: str | None = None
+    venue_positions: int | None = None
+    balance: Decimal | None = None
+    counters: dict[str, int] = field(default_factory=dict)
+
+    def _session(self):
+        return db.session_scope(self.database_url)
+
+    def _count(self, key: str) -> None:
+        self.counters[key] = self.counters.get(key, 0) + 1
+
+    def _disarm(self, reason: str, now: datetime) -> None:
+        logger.error("live executor disarming: %s", reason)
+        with self._session() as session:
+            control.disarm(session, actor=EXECUTOR_ACTOR, reason=reason, automatic=True, now=now)
+        self._count("auto_disarms")
+
+    async def cycle(self, now: datetime | None = None) -> dict[str, Any]:
+        now = now or datetime.now(UTC)
+        enabled = live_execution_enabled(self.environ)
+        summary: dict[str, Any] = {"orders": [], "skipped": [], "reconciled": 0, "settled": 0}
+        status = "idle"
+        if self.trader is not None:
+            # Book-keeping for positions already held runs whatever the switches say.
+            summary["reconciled"] = await self.reconcile(now)
+            if self.last_settle_at is None or (now - self.last_settle_at).total_seconds() >= (
+                SETTLE_EVERY_SECONDS
+            ):
+                summary["settled"] = await self.settle(now)
+                self.last_settle_at = now
+        if not enabled:
+            status = "disabled"
+        elif self.trader is None:
+            status = "no_key"
+        else:
+            with self._session() as session:
+                state = control.read_control(session)
+            if not state.armed:
+                status = "disarmed"
+            else:
+                status = "armed"
+                await self.trade(state, now, summary)
+        self._heartbeat(status, enabled, now, summary)
+        summary["status"] = status
+        return summary
+
+    async def trade(self, state: control.ControlState, now: datetime, summary: dict) -> None:
+        """One order in flight at a time: an order that filled must have its fills and venue
+        position confirmed (next cycle's ``reconcile``) before the next order is sent. A
+        misunderstood order format can therefore cost at most one order before the
+        executor disarms. Signals wait (they are not skipped) while an order is unconfirmed.
+        """
+
+        with self._session() as session:
+            signals = fresh_signals(session, armed_at=state.armed_at, now=now)
+            unconfirmed = unconfirmed_orders(session)
+        if not signals:
+            return
+        if unconfirmed:
+            summary["deferred"] = len(signals)
+            return
+        try:
+            self.balance = await self.trader.balance()
+        except VenueError as error:
+            if error.auth:
+                self._disarm(f"trade key refused by Kalshi reading the balance: {error}", now)
+                return
+            self.last_error = str(error)
+            return  # no balance, no orders this cycle
+        sent = 0
+        for signal in signals:
+            if sent >= limits.LIVE_MAX_ORDERS_PER_CYCLE:
+                break
+            outcome = await self.execute(signal, state, now)
+            if outcome.get("sent"):
+                sent += 1
+                summary["orders"].append(outcome)
+            else:
+                summary["skipped"].append(outcome)
+            if outcome.get("stop") or outcome.get("status") in {"filled", "unknown"}:
+                break  # wait for confirmation before anything else is sent
+
+    async def execute(self, signal: Signal, state: control.ControlState, now: datetime) -> dict:
+        plan = plan_signal(signal, now)
+        game_key = plan.game_key
+        with self._session() as session:
+            current = control.read_control(session)
+            if not current.armed or current.armed_at != state.armed_at:
+                return {"demo_trade_id": signal.demo_trade_id, "reason": "disarmed", "stop": True}
+            reason = plan.reason
+            if reason is None:
+                order_request = limits.OrderRequest(
+                    ticker=signal.ticker,
+                    game_key=game_key,
+                    contract_price=signal.entry_price,
+                    count=plan.count,
+                )
+                reason = limits.check_order(
+                    risk_snapshot(session, now, self.balance), order_request
+                )
+            row = self._row(signal, plan, now, status="skipped" if reason else "pending_submit")
+            row.error = reason
+            session.add(row)
+        if reason is not None:
+            self._count("skipped")
+            return {"demo_trade_id": signal.demo_trade_id, "reason": reason}
+        return await self._send(row, now)
+
+    def _row(self, signal: Signal, plan: Plan, now: datetime, *, status: str) -> LiveOrderRow:
+        side = plan.contract_side or "yes"
+        venue_order = order_for_contract(
+            signal.ticker or "", side, signal.entry_price, max(plan.count, Decimal(1)), "x"
+        )
+        identity = client_order_id(signal.demo_trade_id)
+        return LiveOrderRow(
+            live_order_id="live_" + identity[4:36],
+            client_order_id=identity,
+            demo_trade_id=signal.demo_trade_id,
+            strategy_id=signal.strategy_id,
+            strategy_version=signal.strategy_version,
+            venue_ticker=signal.ticker or "",
+            game_key=plan.game_key,
+            event_id=signal.event_id,
+            market_id=signal.market_id,
+            selection=signal.selection,
+            contract_side=side,
+            book_side=venue_order.book_side,
+            order_price=venue_order.order_price,
+            contract_price=signal.entry_price,
+            requested_count=plan.count,
+            max_cost=plan.count * signal.entry_price,
+            expected_profit_per_contract=signal.expected_profit,
+            scheduled_start=signal.scheduled_start,
+            signal_opened_at=signal.opened_at,
+            signal_age_seconds=Decimal(str(round((now - signal.written_at).total_seconds(), 3))),
+            status=status,
+            submitted_at=now,
+            position_status="none",
+        )
+
+    async def _send(self, row: LiveOrderRow, now: datetime) -> dict:
+        order = order_for_contract(
+            row.venue_ticker,
+            row.contract_side,
+            Decimal(row.contract_price),
+            Decimal(row.requested_count),
+            row.client_order_id,
+        )
+        result: dict[str, Any] = {
+            "demo_trade_id": row.demo_trade_id,
+            "ticker": row.venue_ticker,
+            "side": row.contract_side,
+            "count": str(row.requested_count),
+            "price": str(row.contract_price),
+            "sent": True,
+        }
+        try:
+            response = await self.trader.create_order(order)
+        except VenueError as error:
+            return self._submission_failed(row, error, now, result)
+        except Exception as error:  # noqa: BLE001 - anything else after sending is ambiguous
+            return self._submission_failed(
+                row, VenueError(f"{type(error).__name__}: {error}"), now, result
+            )
+        self.consecutive_errors = 0
+        filled = dollars(response.get("fill_count")) or dollars(response.get("fill_count_fp"))
+        filled = filled if filled is not None else Decimal(0)
+        fee_each = dollars(response.get("average_fee_paid"))
+        problem = None
+        with self._session() as session:
+            stored = session.get(LiveOrderRow, row.live_order_id)
+            stored.venue_order_id = str(response.get("order_id"))
+            stored.acknowledged_at = datetime.now(UTC)
+            stored.venue_response = _trim(response)
+            stored.filled_count = filled
+            # Conservative until fills are reconciled: the full limit price per contract.
+            stored.fill_cost = filled * Decimal(stored.contract_price)
+            stored.fees = (fee_each * filled) if fee_each is not None else Decimal(0)
+            if filled <= 0:
+                stored.status = "no_fill"
+                stored.fills_reconciled = True
+            else:
+                stored.status = "filled" if filled >= Decimal(stored.requested_count) else "partial"
+                stored.position_status = "open"
+            if filled > Decimal(stored.requested_count):
+                problem = (
+                    f"venue filled {filled} contracts on an order for {stored.requested_count}"
+                )
+                stored.error = problem
+        self._count("orders_" + ("filled" if filled > 0 else "no_fill"))
+        result.update({"status": "filled" if filled > 0 else "no_fill", "filled": str(filled)})
+        if problem:
+            self._disarm(problem, now)
+            result["stop"] = True
+        return result
+
+    def _submission_failed(self, row, error: VenueError, now, result) -> dict:
+        self.last_error = str(error)
+        with self._session() as session:
+            stored = session.get(LiveOrderRow, row.live_order_id)
+            stored.error = str(error)[:500]
+            stored.status = "unknown" if error.ambiguous else "rejected"
+            if not error.ambiguous:
+                stored.fills_reconciled = True
+        result.update({"status": "unknown" if error.ambiguous else "rejected", "error": str(error)})
+        if error.ambiguous:
+            self._disarm(
+                f"order {row.client_order_id} was sent but not confirmed ({error}); "
+                "check the Kalshi account before turning real money back on",
+                now,
+            )
+            result["stop"] = True
+        elif error.auth:
+            self._disarm(f"Kalshi refused the trade key ({error})", now)
+            result["stop"] = True
+        else:
+            self.consecutive_errors += 1
+            if self.consecutive_errors >= limits.LIVE_MAX_CONSECUTIVE_ERRORS:
+                self._disarm(
+                    f"{self.consecutive_errors} order submissions failed in a row; last: {error}",
+                    now,
+                )
+                result["stop"] = True
+        self._count("order_errors")
+        return result
+
+    # -- reconciliation ----------------------------------------------------------------------
+
+    async def reconcile(self, now: datetime) -> int:
+        """Confirm fills (cost, fees, side) and resolve unconfirmed submissions."""
+
+        with self._session() as session:
+            pending = [
+                (row.live_order_id, row.venue_order_id, row.status, row.venue_ticker)
+                for row in session.scalars(
+                    select(LiveOrderRow).where(
+                        LiveOrderRow.fills_reconciled.is_(False),
+                        LiveOrderRow.status.in_(("filled", "partial", "unknown")),
+                    )
+                ).all()
+            ]
+        done = 0
+        for live_order_id, venue_order_id, status, ticker in pending[:10]:
+            if status != "unknown" and await self._fills_overdue(live_order_id, now):
+                continue
+            try:
+                if status == "unknown":
+                    done += await self._resolve_unknown(live_order_id, ticker, now)
+                elif venue_order_id:
+                    done += await self._confirm_fills(live_order_id, venue_order_id, ticker, now)
+            except VenueError as error:
+                self.last_error = f"reconcile {ticker}: {error}"
+        return done
+
+    async def _fills_overdue(self, live_order_id, now) -> bool:
+        """A fill the venue never confirms blocks all trading; after the limit, disarm."""
+
+        with self._session() as session:
+            row = session.get(LiveOrderRow, live_order_id)
+            sent_at = _utc(row.submitted_at)  # the cycle clock that sent it
+            overdue = (now - sent_at).total_seconds() > limits.LIVE_FILL_CONFIRM_SECONDS
+            already = row.error and "not confirmed by the fills endpoint" in row.error
+            if overdue and not already:
+                row.error = (
+                    f"fills not confirmed by the fills endpoint within "
+                    f"{limits.LIVE_FILL_CONFIRM_SECONDS}s"
+                )
+        if overdue and not already:
+            self._disarm(
+                f"order {live_order_id} filled but its fills were not confirmed within "
+                f"{limits.LIVE_FILL_CONFIRM_SECONDS}s; check the Kalshi account",
+                now,
+            )
+        return False  # keep trying to confirm; trading stays blocked meanwhile
+
+    async def _confirm_fills(self, live_order_id, venue_order_id, ticker, now) -> int:
+        fills = await self.trader.fills(venue_order_id)
+        if not fills:
+            return 0  # the fills endpoint can lag the order; try next cycle
+        positions = await self.trader.positions()
+        with self._session() as session:
+            row = session.get(LiveOrderRow, live_order_id)
+            problem = _apply_fills(row, fills)
+            if problem is None:
+                problem = _position_problem(row, positions)
+            if problem:
+                row.error = problem
+            row.fills_reconciled = True
+        if problem:
+            self._disarm(problem, now)
+        return 1
+
+    async def _resolve_unknown(self, live_order_id, ticker, now) -> int:
+        with self._session() as session:
+            row = session.get(LiveOrderRow, live_order_id)
+            client_id, submitted = row.client_order_id, _utc(row.submitted_at)
+        matches = [
+            order
+            for order in await self.trader.orders_for_ticker(ticker)
+            if order.get("client_order_id") == client_id
+        ]
+        if matches:
+            order = matches[0]
+            fills = await self.trader.fills(str(order.get("order_id")))
+            positions = await self.trader.positions() if fills else []
+            with self._session() as session:
+                row = session.get(LiveOrderRow, live_order_id)
+                row.venue_order_id = str(order.get("order_id"))
+                row.venue_response = _trim(order)
+                problem = _apply_fills(row, fills) if fills else None
+                if fills and problem is None:
+                    problem = _position_problem(row, positions)
+                if not fills:
+                    row.status, row.position_status = "no_fill", "none"
+                row.fills_reconciled = True
+                if problem:
+                    row.error = problem
+            if problem:
+                self._disarm(problem, now)
+            return 1
+        if (now - submitted).total_seconds() >= UNKNOWN_GIVE_UP_SECONDS:
+            with self._session() as session:
+                row = session.get(LiveOrderRow, live_order_id)
+                row.status, row.position_status = "no_fill", "none"
+                row.fills_reconciled = True
+                row.error = (row.error or "") + " | not found at the venue after 120 s"
+            return 1
+        return 0
+
+    # -- settlement --------------------------------------------------------------------------
+
+    async def settle(self, now: datetime) -> int:
+        with self._session() as session:
+            rows = [
+                (row.live_order_id, row.venue_ticker)
+                for row in session.scalars(
+                    select(LiveOrderRow)
+                    .where(
+                        LiveOrderRow.position_status == "open",
+                        LiveOrderRow.scheduled_start <= now,
+                    )
+                    .order_by(LiveOrderRow.scheduled_start)
+                ).all()
+            ]
+        tickers = list(dict.fromkeys(ticker for _id, ticker in rows))[:SETTLE_MAX_MARKETS]
+        settled = 0
+        for ticker in tickers:
+            try:
+                market = _market_payload(await self.trader.market(ticker))
+            except VenueError as error:
+                self.last_error = f"settle {ticker}: {error}"
+                continue
+            with self._session() as session:
+                for live_order_id, row_ticker in rows:
+                    if row_ticker != ticker:
+                        continue
+                    row = session.get(LiveOrderRow, live_order_id)
+                    settled += settle_row(row, market, now)
+        try:
+            self.venue_positions = sum(
+                1
+                for position in await self.trader.positions()
+                if (dollars(position.get("position_fp")) or Decimal(0)) != 0
+            )
+        except VenueError as error:
+            self.last_error = f"positions: {error}"
+        return settled
+
+    # -- heartbeat ---------------------------------------------------------------------------
+
+    def _heartbeat(self, status: str, enabled: bool, now: datetime, summary: dict) -> None:
+        try:
+            with self._session() as session:
+                snapshot = risk_snapshot(session, now)
+                control.write_heartbeat(
+                    session,
+                    {
+                        "status": status,
+                        "version": EXECUTOR_VERSION,
+                        "server_switch": enabled,
+                        "trade_key_loaded": self.trader is not None,
+                        "trade_key_problem": self.key_problem,
+                        "open_positions": snapshot.open_positions,
+                        "realized_pnl_today": str(snapshot.realized_pnl_today),
+                        "venue_open_positions": self.venue_positions,
+                        "balance": str(self.balance) if self.balance is not None else None,
+                        "consecutive_errors": self.consecutive_errors,
+                        "last_error": self.last_error,
+                        "last_cycle": {
+                            "orders": len(summary["orders"]),
+                            "skipped": len(summary["skipped"]),
+                            "reconciled": summary["reconciled"],
+                            "settled": summary["settled"],
+                        },
+                        "counters": dict(self.counters),
+                    },
+                    now=now,
+                )
+        except Exception:
+            logger.exception("live heartbeat failed")
+
+
+def settle_row(row: LiveOrderRow, market: dict, now: datetime) -> int:
+    """Settle one open live position from a venue market record; 1 if it changed."""
+
+    result = str(market.get("result") or "").lower()
+    status = str(market.get("status") or "").lower()
+    settled_at = _aware(market.get("settlement_ts"))
+    yes_payout = _yes_payout(market, result)
+    held = Decimal(row.filled_count)
+    if status == "finalized" and yes_payout is not None and settled_at is not None:
+        per_contract = yes_payout if row.contract_side == "yes" else Decimal(1) - yes_payout
+        row.payout = held * per_contract
+        row.net_pnl = row.payout - Decimal(row.fill_cost) - Decimal(row.fees)
+        row.market_result = result
+        row.settled_at = settled_at
+        row.position_status = "settled"
+        return 1
+    started = _utc(row.scheduled_start)
+    if status in {"closed", "finalized"} and now - started > PAPER_UNRESOLVED_AFTER:
+        row.position_status = "unresolved"
+        row.error = (row.error or "") + " | market closed without a finalized yes/no result"
+        return 1
+    return 0
+
+
+def _apply_fills(row: LiveOrderRow, fills: list[dict]) -> str | None:
+    """Exact cost, fees and count from the venue's fills; a problem string if they are wrong."""
+
+    count = cost = fees = Decimal(0)
+    price_key = "yes_price_dollars" if row.contract_side == "yes" else "no_price_dollars"
+    for fill in fills:
+        n = dollars(fill.get("count_fp")) or Decimal(0)
+        price = dollars(fill.get(price_key))
+        if price is None:
+            return f"fill {fill.get('fill_id')} has no {price_key}"
+        count += n
+        cost += n * price
+        fees += dollars(fill.get("fee_cost")) or Decimal(0)
+    row.filled_count, row.fill_cost, row.fees = count, cost, fees
+    row.status = (
+        "no_fill"
+        if count <= 0
+        else "filled"
+        if count >= Decimal(row.requested_count)
+        else "partial"
+    )
+    row.position_status = "open" if count > 0 else "none"
+    if count > Decimal(row.requested_count):
+        return f"venue filled {count} contracts on an order for {row.requested_count}"
+    if count > 0 and cost > Decimal(row.max_cost) + limits.COST_TOLERANCE:
+        return f"fills cost ${cost}, above the order's cap ${row.max_cost}"
+    return None
+
+
+def _position_problem(row: LiveOrderRow, positions: list[dict]) -> str | None:
+    """The venue position on this ticker must point the way we bought (YES > 0, NO < 0)."""
+
+    if Decimal(row.filled_count) <= 0:
+        return None
+    match = next((p for p in positions if p.get("ticker") == row.venue_ticker), None)
+    if match is None:
+        return None  # settled or not yet visible; the fills already matched the order
+    position = dollars(match.get("position_fp")) or Decimal(0)
+    if (row.contract_side == "yes" and position <= 0) or (
+        row.contract_side == "no" and position >= 0
+    ):
+        return (
+            f"venue position on {row.venue_ticker} is {position} after buying "
+            f"{row.contract_side.upper()}: the order went the wrong way"
+        )
+    return None
+
+
+def _trim(payload: dict) -> dict:
+    return {key: payload[key] for key in list(payload)[:40]}
+
+
+def orders_today(session, now: datetime) -> int:
+    start = limits.utc_day_start(now)
+    return int(
+        session.scalar(
+            select(func.count(LiveOrderRow.live_order_id)).where(
+                LiveOrderRow.submitted_at >= start,
+                LiveOrderRow.status.not_in(("skipped",)),
+            )
+        )
+        or 0
+    )
+
+
+async def serve(
+    interval: float = 5.0, *, database_url: str | None = None
+) -> None:  # pragma: no cover
+    """Process entry point (``kalshi-research live-executor``)."""
+
+    import httpx
+
+    from nfr.config import Settings
+    from nfr.live.venue import load_trade_signer
+
+    settings = Settings()
+    signer, problem = load_trade_signer()
+    async with httpx.AsyncClient(timeout=10) as http:
+        trader = KalshiTrader(http, signer, settings.kalshi_api_base) if signer else None
+        executor = Executor(trader=trader, database_url=database_url, key_problem=problem)
+        logger.info("live executor started: key loaded=%s", signer is not None)
+        while True:
+            try:
+                await executor.cycle()
+            except Exception:
+                logger.exception("live executor cycle failed")
+                executor.last_error = "cycle failed; see container logs"
+            await asyncio.sleep(interval)

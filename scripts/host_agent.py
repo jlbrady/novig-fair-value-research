@@ -205,7 +205,12 @@ def collect_services() -> dict:
     return result
 
 
-CREDENTIAL_VARIABLES = ("KALSHI_API_KEY_ID", "KALSHI_PRIVATE_KEY_PATH", "ODDS_API_KEY")
+CREDENTIAL_VARIABLES = (
+    "KALSHI_API_KEY_ID",
+    "KALSHI_PRIVATE_KEY_PATH",
+    "KALSHI_TRADE_KEY_ID",
+    "ODDS_API_KEY",
+)
 
 
 def credential_presence(env: list[str]) -> dict[str, bool]:
@@ -243,7 +248,7 @@ def collect_containers() -> list:
                 # Spend-capable credentials this container can use: presence only, never values.
                 "credentials": credential_presence((item.get("Config") or {}).get("Env") or []),
                 "secrets_mounted": any(
-                    str(mount.get("Source", "")).rstrip("/").endswith("/secrets")
+                    "/secrets" in str(mount.get("Source", "")).rstrip("/")
                     for mount in item.get("Mounts") or []
                 ),
             }

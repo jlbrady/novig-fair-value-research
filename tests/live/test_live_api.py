@@ -1,0 +1,174 @@
+"""API tests: live status, orders, and the token-protected arm switch."""
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+
+from nfr.live import control
+from nfr.persistence import db
+
+TOKEN = "t" * 40
+
+
+@pytest.fixture
+def api(tmp_path, monkeypatch):
+    url = f"sqlite:///{tmp_path / 'api.db'}"
+    monkeypatch.setenv("DATABASE_URL", url)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.delenv("API_ACCESS_TOKEN", raising=False)
+    monkeypatch.setenv("LIVE_CONTROL_TOKEN", TOKEN)
+    db.init_db(url)
+    from nfr.api.app import create_app
+
+    with TestClient(create_app()) as client:
+        client.url = url
+        yield client
+
+
+def ready_executor(url, *, switch=True, key=True, age_seconds=2):
+    with db.session_scope(url) as session:
+        control.write_heartbeat(
+            session,
+            {"status": "disarmed", "server_switch": switch, "trade_key_loaded": key},
+            now=datetime.now(UTC) - timedelta(seconds=age_seconds),
+        )
+
+
+def post(api, armed, token=TOKEN, **body):
+    headers = {"x-live-control-token": token} if token is not None else {}
+    return api.post("/api/v1/live/control", json={"armed": armed, **body}, headers=headers)
+
+
+def test_status_defaults_to_paper_with_real_money_off(api):
+    body = api.get("/api/v1/live/status").json()
+    assert body["mode"] == "paper"
+    assert body["control"]["armed"] is False
+    assert body["execution_mode"] == "gated-live"
+    assert body["trading_active"] is False
+    assert body["can_arm"] is False and "never reported" in body["can_arm_reason"]
+    assert body["limits"]["stake_per_order"] == "10.00"
+    assert body["limits"]["max_daily_loss"] == "100.00"
+    assert body["limits"]["max_open_positions"] == 50
+    assert body["today"]["loss_remaining"] == "100.00"
+    assert body["exposure"]["open_positions"] == 0
+    gates = {gate["id"]: gate["ok"] for gate in body["gates"]}
+    assert gates == {
+        "build": True,
+        "control_token": True,
+        "executor": False,
+        "server_switch": False,
+        "trade_key": False,
+        "armed": False,
+    }
+
+
+def test_control_needs_the_configured_token(api, monkeypatch):
+    ready_executor(api.url)
+    assert post(api, True, token=None).status_code == 401
+    assert post(api, True, token="wrong").status_code == 401
+    assert post(api, True, token=TOKEN[:-1]).status_code == 401
+    monkeypatch.setenv("LIVE_CONTROL_TOKEN", "short")
+    assert post(api, True, token="short").status_code == 503
+    monkeypatch.delenv("LIVE_CONTROL_TOKEN")
+    response = post(api, False, token="")
+    assert response.status_code == 503 and "not configured" in response.json()["detail"]
+    with db.session_scope(api.url) as session:
+        assert control.read_control(session).armed is False
+        assert control.recent_events(session) == []
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "reason"),
+    [
+        ({"switch": False}, "LIVE_EXECUTION_ENABLED"),
+        ({"key": False}, "trade key"),
+        ({"age_seconds": 300}, "last reported"),
+    ],
+)
+def test_arming_needs_a_ready_executor(api, kwargs, reason):
+    ready_executor(api.url, **kwargs)
+    response = post(api, True)
+    assert response.status_code == 409 and reason in response.json()["detail"]
+    with db.session_scope(api.url) as session:
+        assert control.read_control(session).armed is False
+
+
+def test_arm_and_disarm_round_trip(api):
+    ready_executor(api.url)
+    armed = post(api, True, actor="website", note="first live trial")
+    assert armed.status_code == 200
+    body = armed.json()
+    assert body["mode"] == "live" and body["control"]["armed"] is True
+    assert body["control"]["armed_by"] == "website"
+    assert body["trading_active"] is True
+    assert body["events"][0]["action"] == "arm"
+    assert api.get("/api/v1/live/status").json()["mode"] == "live"
+
+    off = post(api, False)
+    assert off.status_code == 200 and off.json()["mode"] == "paper"
+    assert [e["action"] for e in off.json()["events"]] == ["disarm", "arm"]
+
+
+def test_disarm_works_with_no_executor_at_all(api):
+    response = post(api, False, note="panic")
+    assert response.status_code == 200
+    assert response.json()["control"]["reason"] == "panic"
+
+
+def test_the_control_route_is_post_only(api):
+    assert api.get("/api/v1/live/control").status_code == 405
+    assert api.put("/api/v1/live/control", json={"armed": True}).status_code == 405
+
+
+def test_bad_bodies_are_refused(api):
+    headers = {"x-live-control-token": TOKEN}
+    assert api.post("/api/v1/live/control", json={}, headers=headers).status_code == 422
+    assert (
+        api.post("/api/v1/live/control", json={"armed": "yes"}, headers=headers).status_code == 422
+    )
+    long_actor = {"armed": False, "actor": "x" * 65}
+    assert api.post("/api/v1/live/control", json=long_actor, headers=headers).status_code == 422
+
+
+def test_the_research_token_gate_also_covers_live_routes(api, monkeypatch):
+    monkeypatch.setenv("API_ACCESS_TOKEN", "research-token")
+    from nfr.api.app import create_app
+
+    with TestClient(create_app()) as gated:
+        assert gated.get("/api/v1/live/status").status_code == 401
+        assert (
+            gated.post(
+                "/api/v1/live/control",
+                json={"armed": False},
+                headers={"x-live-control-token": TOKEN},
+            ).status_code
+            == 401
+        )
+        ok = gated.post(
+            "/api/v1/live/control",
+            json={"armed": False},
+            headers={"x-live-control-token": TOKEN, "x-research-token": "research-token"},
+        )
+        assert ok.status_code == 200
+
+
+def test_orders_listing(api):
+    body = api.get("/api/v1/live/orders").json()
+    assert body == {"items": [], "limit": 100, "offset": 0}
+    assert api.get("/api/v1/live/orders?limit=0").status_code == 422
+
+
+def test_system_health_reports_real_money_state(api):
+    def execution():
+        checks = api.get("/api/v1/system/health").json()["checks"]
+        return next(c for c in checks if c["id"] == "execution_mode")
+
+    off = execution()
+    assert off["status"] == "ok" and "Real money OFF" in off["summary"]
+    ready_executor(api.url)
+    post(api, True)
+    on = execution()
+    assert on["status"] == "ok" and "Real money ON" in on["summary"]
+    checks = api.get("/api/v1/system/health").json()["checks"]
+    assert any(c["id"] == "live_executor" for c in checks)

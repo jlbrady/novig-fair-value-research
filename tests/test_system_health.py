@@ -44,6 +44,15 @@ def host_snapshot(**overrides) -> dict:
         "containers": [
             {"service": "api", "name": "api-1", "running": True, "restart_count": 0},
             {"service": "runner", "name": "runner-1", "running": True, "restart_count": 0},
+            {
+                "service": "executor",
+                "name": "executor-1",
+                "running": True,
+                "restart_count": 0,
+                # Expected: the executor is the trade key's only holder (docs/LIVE_TRADING.md).
+                "credentials": {"KALSHI_TRADE_KEY_ID": True, "KALSHI_API_KEY_ID": False},
+                "secrets_mounted": True,
+            },
         ],
         "logs": {"lines": 150, "error_lines": 0},
         "tls": [{"domain": "example", "expires_at": iso(NOW + timedelta(days=60))}],
@@ -395,3 +404,33 @@ def test_kalshi_quiet_while_waiting_on_owls_is_not_a_warning(tmp_path):
     census.write_text(json.dumps({"adaptive_series": [{"series": ["KXNBAGAME"]}]}))
     checks = by_id(build(tmp_path))
     assert checks["provider_kalshi_rest"].status == "warn"
+
+
+@pytest.mark.parametrize(
+    ("service", "credentials", "mounted", "expected"),
+    [
+        ("executor", {"KALSHI_TRADE_KEY_ID": True}, True, None),
+        ("executor", {"KALSHI_API_KEY_ID": True}, True, "executor:KALSHI_API_KEY_ID"),
+        ("executor", {"ODDS_API_KEY": True}, False, "executor:ODDS_API_KEY"),
+        ("runner", {"KALSHI_TRADE_KEY_ID": True}, False, "runner:KALSHI_TRADE_KEY_ID"),
+        ("api", {"KALSHI_TRADE_KEY_ID": True}, False, "api:KALSHI_TRADE_KEY_ID"),
+        ("api", {}, True, "api:secrets mounted"),
+        ("runner", {}, True, "runner:secrets mounted"),
+    ],
+)
+def test_the_trade_key_is_allowed_only_in_the_executor(
+    tmp_path, service, credentials, mounted, expected
+):
+    host = host_snapshot()
+    host["containers"] = [
+        {"service": name, "name": f"{name}-1", "running": True, "restart_count": 0}
+        for name in ("api", "runner", "executor")
+    ]
+    row = next(r for r in host["containers"] if r["service"] == service)
+    row["credentials"], row["secrets_mounted"] = credentials, mounted
+    write_host(tmp_path, host)
+    check = by_id(build(tmp_path))["venue_credentials"]
+    if expected is None:
+        assert check.status == "ok", check
+    else:
+        assert check.status == "critical" and expected in check.summary, check

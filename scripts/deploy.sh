@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Deploy a committed ref (default origin/main) to the production server.
 #
-#   scripts/deploy.sh                 # api + runner from origin/main
+#   scripts/deploy.sh                 # api + runner + executor from origin/main
 #   SERVICES=api scripts/deploy.sh    # API only; the runner keeps cycling
 #   scripts/deploy.sh <git-ref>       # a specific commit (e.g. for rollback)
 #   VERIFY_ONLY=1 scripts/deploy.sh   # only run the post-deploy health checks
@@ -19,7 +19,7 @@ REF="${1:-origin/main}"
 HOST="${DEPLOY_HOST:-root@162.243.122.231}"
 KEY="${DEPLOY_KEY:-$HOME/.ssh/sillysportsdash_server}"
 ROOT="${DEPLOY_ROOT:-/opt/sillysportsdash}"
-SERVICES="${SERVICES:-api runner}"
+SERVICES="${SERVICES:-api runner executor}"
 KEEP_BACKUPS="${KEEP_BACKUPS:-3}"
 # Free space that must remain after the plain database copy is written (deploys abort first).
 MIN_FREE_BYTES="${MIN_FREE_BYTES:-2000000000}"
