@@ -126,8 +126,9 @@ def test_alternatives_for_another_outcome_are_never_options():
 
 
 class FakeNovig:
-    def __init__(self):
+    def __init__(self, auto_position=True):
         self.created, self.books, self.answers, self.states = [], {}, [], []
+        self.held, self.markets, self.auto_position = {}, {}, auto_position
 
     async def orderbook(self, market_id):
         return self.books.get(
@@ -146,9 +147,20 @@ class FakeNovig:
         if isinstance(state, Exception):
             raise state
         qty = self.created[-1]["qty"]
-        return nv.parse_order(
+        parsed = nv.parse_order(
             {"orderId": order_id, "qty": qty, "price": self.created[-1]["price"], **state}
         )
+        if parsed.terminal and self.auto_position:
+            self.held[OUTCOME] = self.held.get(OUTCOME, 0) + parsed.qty - parsed.remaining
+        return parsed
+
+    async def positions(self):
+        return [{"outcomeId": k, "qty": v, "cost": "0"} for k, v in self.held.items()]
+
+    async def settled_market(self, market_id):
+        if market_id not in self.markets:
+            raise VenueError("not found", status=404)
+        return self.markets[market_id]
 
 
 class FakeProphetX:
@@ -422,3 +434,191 @@ async def test_the_kalshi_executor_never_touches_other_venues_rows(live_store):
     await base.reconcile(NOW)
     await base.settle(NOW + timedelta(hours=4))
     assert not [r for r in kalshi.reads if r[0] in {"fills", "orders", "market"}]
+
+
+# -- fill confirmation and settlement ---------------------------------------------------------
+
+
+async def test_a_novig_fill_missing_from_the_position_disarms(live_store):
+    arm(live_store)
+    seed_best(live_store)
+    novig = FakeNovig(auto_position=False)
+    await run(engine(live_store, novig=novig), live_store)
+    [row] = live_rows(live_store)
+    assert row["status"] == "filled" and "Novig position holds 0" in row["error"]
+    assert not armed(live_store)
+
+
+def market(grade, status="SETTLED"):
+    return {
+        "status": status,
+        "outcomes": [
+            {"outcomeId": OUTCOME, "status": grade},
+            {"outcomeId": OTHER, "status": "LOSS"},
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    ("record", "state", "result", "payout"),
+    [
+        (market("WIN"), "settled", "win", D(2)),
+        (market("LOSS"), "settled", "loss", D(0)),
+        (market("PUSH"), "settled", "push", D("0.97")),
+        (market("0.430"), "settled", "fmv:0.430", D("0.860")),
+        (market("TBD", "CLOSED"), "pending", None, None),
+        (market("WIN", "CLOSED"), "pending", None, None),
+        (market("HALF"), "unresolved", None, None),
+        ({"status": "SETTLED", "outcomes": []}, "unresolved", None, None),
+    ],
+)
+def test_novig_grades(record, state, result, payout):
+    got = multi_venue.novig_settlement(record, OUTCOME, D(2), D("0.97"))
+    assert (got.state, got.result, got.payout) == (state, result, payout)
+
+
+def px_state(status, winning=None, fee=None):
+    data = {"order_id": "o", "status": status, "filled_quantity": 1, "open_quantity": 0}
+    if winning:
+        data["winning_status"] = winning
+    if fee is not None:
+        data["fee"] = fee
+    return px.parse_order({"data": data})
+
+
+@pytest.mark.parametrize(
+    ("state", "result", "payout", "fees"),
+    [
+        (px_state("closed", "profit", fee=0.02), "win", D("2.05"), D("0.02")),
+        (px_state("settled", "profit"), "win", D("2.05"), D("0.02")),  # schedule: 2% x 1.05
+        (px_state("manually_settled", "manually_lost"), "loss", D(0), D(0)),
+        (px_state("closed", "loss"), "loss", D(0), D(0)),
+        (px_state("closed", "push"), "push", D("1.00"), D(0)),
+        (px_state("closed", "no_result"), "no_result", D("1.00"), D(0)),
+        (px_state("void"), "void", D("1.00"), D(0)),
+    ],
+)
+def test_prophetx_results(state, result, payout, fees):
+    got = multi_venue.prophetx_settlement(state, D("2.05"), D("1.00"), FEES["prophetx"])
+    assert (got.state, got.result, got.payout, got.fees) == ("settled", result, payout, fees)
+
+
+@pytest.mark.parametrize(
+    "state", [px_state("open", "tbd"), px_state("closed", "tbd"), px_state("open")]
+)
+def test_prophetx_unsettled_is_pending(state):
+    assert multi_venue.prophetx_settlement(state, D(2), D(1), FEES["prophetx"]).state == "pending"
+
+
+async def test_settled_positions_realize_pnl_for_the_shared_daily_limit(live_store):
+    from nfr.live.executor import realized_pnl_today
+
+    arm(live_store)
+    seed_best(live_store)
+    novig = FakeNovig()
+    eng = engine(live_store, novig=novig)
+    await run(eng, live_store)
+    later = NOW + timedelta(hours=4)
+    assert await eng.settle(later) == 0  # no record yet (404): stays open
+    novig.markets["nv-market-1"] = market("LOSS")
+    assert await eng.settle(later) == 1
+    with db.session_scope(live_store) as session:
+        row = session.scalars(select(LiveOrderRow)).one()
+        assert row.position_status == "settled" and row.market_result == "loss"
+        assert row.fees > 0 and row.net_pnl == -(D("0.970") + row.fees)
+        assert realized_pnl_today(session, later) == row.net_pnl
+
+
+async def test_prophetx_win_settles_with_the_venue_commission(live_store):
+    arm(live_store)
+    seed_best(live_store, venue="prophetx", ask="0.48780488", ev="0.0322", fee="0.01")
+    prophetx = FakeProphetX()
+    eng = engine(live_store, prophetx=prophetx)
+    await run(eng, live_store)
+    prophetx.states = [
+        {
+            "status": "closed",
+            "winning_status": "profit",
+            "fee": 0.02,
+            "filled_quantity": 1,
+            "open_quantity": 0,
+        }
+    ]
+    assert await eng.settle(NOW + timedelta(hours=4)) == 1
+    with db.session_scope(live_store) as session:
+        row = session.scalars(select(LiveOrderRow)).one()
+        assert row.market_result == "win" and row.fees == D("0.02")
+        assert row.net_pnl == pytest.approx(D("1.03"), abs=D("0.0001"))
+
+
+async def test_a_position_the_venue_never_settles_stays_open_and_is_flagged_once(live_store):
+    arm(live_store)
+    seed_best(live_store)
+    novig = FakeNovig()
+    eng = engine(live_store, novig=novig)
+    await run(eng, live_store)
+    novig.markets["nv-market-1"] = market("TBD", "CLOSED")
+    late = NOW + timedelta(hours=60)
+    assert await eng.settle(late) == 1
+    assert await eng.settle(late) == 0
+    with db.session_scope(live_store) as session:
+        row = session.scalars(select(LiveOrderRow)).one()
+        assert row.position_status == "open" and "48 h" in row.error
+
+
+# -- wiring -------------------------------------------------------------------------------------
+
+
+def test_the_mirror_switch_is_kalshi_unless_exactly_the_best_strategy():
+    from nfr import safety
+
+    assert safety.live_mirror_strategy({}) == "ssd-paper-ev"
+    assert safety.live_mirror_strategy({"LIVE_MIRROR_STRATEGY": "ssd-paper-ev-best"}) == (
+        "ssd-paper-ev-best"
+    )
+    for value in ("best", "SSD-PAPER-EV-BEST", "ssd-paper-ev-best2", "1"):
+        assert safety.live_mirror_strategy({"LIVE_MIRROR_STRATEGY": value}) == "ssd-paper-ev"
+
+
+def test_the_novig_trading_key_loader_reports_why_it_is_absent(tmp_path):
+    signer, problem = nv.load_novig_trade_signer({})
+    assert signer is None and "not configured" in problem
+    signer, problem = nv.load_novig_trade_signer(
+        {"NOVIG_TRADE_KEY_ID": "k", "NOVIG_TRADE_KEY_PATH": str(tmp_path / "absent-key")}
+    )
+    assert signer is None and "not found" in problem
+
+
+async def test_a_wired_executor_cycle_trades_through_the_multi_venue_engine(live_store):
+    arm(live_store)
+    seed_best(live_store)
+    kalshi = FakeTrader()
+    base = Executor(trader=kalshi, database_url=live_store, environ=ALL)
+    novig = FakeNovig()
+    base.multi = multi_venue.MultiVenueExecutor(
+        kalshi=base,
+        fees_by_venue=FEES,
+        novig=novig,
+        environ=ALL,
+        sleep=no_sleep,
+        problems={"prophetx": "no key"},
+    )
+    summary = await base.cycle(NOW)
+    assert summary["status"] == "armed" and len(novig.created) == 1 and kalshi.created == []
+    with db.session_scope(live_store) as session:
+        beat = control.read_heartbeat(session)
+    assert beat["mirror_strategy"] == "ssd-paper-ev-best"
+    assert beat["multi_venue"]["venues_enabled"] == ["kalshi", "novig"]
+    assert beat["multi_venue"]["venue_problems"] == {"prophetx": "no key"}
+
+
+async def test_without_the_switch_the_executor_ignores_best_venue_signals(live_store):
+    arm(live_store)
+    seed_best(live_store)
+    kalshi = FakeTrader()
+    base = Executor(trader=kalshi, database_url=live_store, environ=ALL)
+    summary = await base.cycle(NOW)
+    assert summary["status"] == "armed" and kalshi.created == [] and live_rows(live_store) == []
+    with db.session_scope(live_store) as session:
+        beat = control.read_heartbeat(session)
+    assert beat["mirror_strategy"] == "ssd-paper-ev" and beat["multi_venue"] is None

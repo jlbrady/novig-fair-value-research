@@ -44,6 +44,11 @@ KNOWN_LIVE_VENUES = frozenset({"kalshi", "novig", "prophetx"})
 DEFAULT_LIVE_VENUES = frozenset({"kalshi"})
 NOVIG_ORDER_CREATE_PATH = "/v3/orders"
 PROPHETX_ORDER_CREATE_PATH = "/partner/v4/mm/submit_order"
+# Which paper strategy the executor mirrors. Anything but exactly the best-venue strategy id
+# means the Kalshi-only strategy (the behaviour before multi-venue trading).
+LIVE_MIRROR_VARIABLE = "LIVE_MIRROR_STRATEGY"
+KALSHI_MIRROR = "ssd-paper-ev"
+BEST_MIRROR = "ssd-paper-ev-best"
 VENUE_ORDER_WRITES = {
     "novig": ("POST", NOVIG_ORDER_CREATE_PATH),
     "prophetx": ("POST", PROPHETX_ORDER_CREATE_PATH),
@@ -128,3 +133,11 @@ def assert_venue_write(venue: str, method: str, path: str) -> None:
             f"refusing to send {str(method).upper()} {path} to {venue}: the only write allowed "
             f"there is {allowed[0] + ' ' + allowed[1] if allowed else 'none'}"
         )
+
+
+def live_mirror_strategy(environ=None) -> str:
+    """``ssd-paper-ev-best`` only if ``LIVE_MIRROR_STRATEGY`` is exactly that, else Kalshi's."""
+
+    env = os.environ if environ is None else environ
+    value = (env.get(LIVE_MIRROR_VARIABLE) or "").strip()
+    return BEST_MIRROR if value == BEST_MIRROR else KALSHI_MIRROR

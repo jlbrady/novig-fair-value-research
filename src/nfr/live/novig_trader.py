@@ -25,15 +25,17 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import uuid
 from dataclasses import dataclass
 from decimal import ROUND_FLOOR, Decimal, InvalidOperation
 from hashlib import sha256
+from pathlib import Path
 from time import time
 from typing import Any
 
 import httpx
-from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -105,6 +107,28 @@ def client_id_for(demo_trade_id: str) -> str:
     """Deterministic uuid per signal (a label only: Novig does not deduplicate on it)."""
 
     return str(uuid.uuid5(uuid.NAMESPACE_URL, f"ssd-live:{demo_trade_id}"))
+
+
+def load_novig_trade_signer(environ=None) -> tuple[NovigTradeSigner | None, str | None]:
+    """The executor-only Novig **trading** key (``NOVIG_TRADE_KEY_ID`` + ``_PATH``), or why not.
+
+    Separate from ``NOVIG_KEY_ID`` (the owner's management key, used for paper settlement
+    reads), which Novig does not allow to place orders.
+    """
+
+    env = os.environ if environ is None else environ
+    key_id = (env.get("NOVIG_TRADE_KEY_ID") or "").strip()
+    raw = (env.get("NOVIG_TRADE_KEY_PATH") or "").strip()
+    if not key_id or not raw:
+        return None, "Novig trading key not configured (NOVIG_TRADE_KEY_ID / NOVIG_TRADE_KEY_PATH)"
+    path = Path(raw)
+    if not path.is_file():
+        return None, "Novig trading key file not found at NOVIG_TRADE_KEY_PATH"
+    try:
+        key = serialization.load_pem_private_key(path.read_bytes(), password=None)
+        return NovigTradeSigner(key_id, key), None
+    except (TypeError, ValueError) as error:
+        return None, f"Novig trading key unreadable: {type(error).__name__}: {str(error)[:100]}"
 
 
 class NovigTradeSigner:
@@ -283,6 +307,11 @@ class NovigTrader:
 
     async def order(self, order_id: str) -> NovigOrderState:
         return parse_order(await self._read(f"{NOVIG_ORDER_CREATE_PATH}/{order_id}"))
+
+    async def settled_market(self, market_id: str) -> dict:
+        """The market's history record (any key, signed GET): status and per-outcome grade."""
+
+        return await self._read(f"/v3/history/markets/{market_id}")
 
     async def positions(self) -> list[dict]:
         payload = await self._read("/v3/portfolio/positions")

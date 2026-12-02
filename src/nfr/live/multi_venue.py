@@ -1,7 +1,8 @@
 """Multi-venue real-money mirror of ``ssd-paper-ev-best`` (docs/LIVE_MULTI_VENUE.md).
 
-NOT LIVE. Nothing in ``serve`` constructs this engine yet; the production executor still
-mirrors the Kalshi-only ``ssd-paper-ev`` strategy. Go-live prerequisites are in the doc.
+Switched off. ``serve`` builds this engine only when the owner's server ``.env`` sets
+``LIVE_MIRROR_STRATEGY=ssd-paper-ev-best``; otherwise the executor mirrors the Kalshi-only
+``ssd-paper-ev`` strategy as before. Remaining go-live items are in the doc.
 
 What it does, per paper signal of the best-venue strategy:
 
@@ -26,8 +27,9 @@ What it does, per paper signal of the best-venue strategy:
 6. **Confirm.** Novig/ProphetX answer "accepted", never "filled": the engine reads the order
    until it is final (and the venue position for a fill) before anything else is sent.
 
-Settlement of Novig/ProphetX live positions is not built yet (docs/LIVE_MULTI_VENUE.md):
-that is a go-live blocker, because the daily loss limit needs realized P&L.
+7. **Settle.** Novig/ProphetX positions settle from the venue's own record (Novig market
+   history; ProphetX ``get_order`` ``winning_status``), so the shared daily loss limit sees
+   realized P&L on every venue.
 """
 
 from __future__ import annotations
@@ -354,12 +356,115 @@ def trade_options(trade, market) -> list[VenueOption]:
     return options
 
 
+# -- settlement (pure) ------------------------------------------------------------------------
+
+SETTLE_NOVIG_PER_PASS = 5
+SETTLE_PROPHETX_PER_PASS = 3  # get_order is paced 1.1 s apart
+STUCK_AFTER = timedelta(hours=48)
+PROPHETX_FINAL = frozenset({"settled", "closed", "manually_settled"})
+PROPHETX_REFUNDS = frozenset({"push", "draw", "no_result"})
+
+
+@dataclass(frozen=True)
+class Settlement:
+    state: str  # settled | pending | unresolved
+    result: str | None = None  # win | loss | push | fmv:<price> | draw | no_result | void
+    payout: Decimal | None = None  # dollars received for the position
+    fees: Decimal | None = None  # venue-reported total fee to record; None keeps the fill fee
+    note: str | None = None
+
+
+def novig_settlement(
+    market: dict, outcome_id: str, contracts: Decimal, cost: Decimal
+) -> Settlement:
+    """Novig market history -> settlement of one held outcome (docs.novig.com history API).
+
+    ``WIN`` pays $1 per contract, ``LOSS`` nothing, ``PUSH`` "refunds every fill at its cost",
+    a decimal grade is fair-market value (that price x $1). ``TBD`` or an unsettled market is
+    pending. Anything else is unresolved: never guessed.
+    """
+
+    status = str(market.get("status") or "").upper()
+    outcome = next(
+        (o for o in market.get("outcomes") or [] if o.get("outcomeId") == outcome_id), None
+    )
+    if outcome is None:
+        if status == "SETTLED":
+            return Settlement("unresolved", note="settled Novig market lacks our outcome")
+        return Settlement("pending")
+    grade = str(outcome.get("status") or "").upper()
+    if status != "SETTLED" or grade in {"", "TBD"}:
+        return Settlement("pending")
+    if grade == "WIN":
+        return Settlement("settled", "win", contracts)
+    if grade == "LOSS":
+        return Settlement("settled", "loss", ZERO)
+    if grade == "PUSH":
+        return Settlement("settled", "push", Decimal(cost))
+    price = _dec(grade)
+    if price is not None and ZERO <= price <= ONE:
+        return Settlement("settled", f"fmv:{price}", price * contracts)
+    return Settlement("unresolved", note=f"unrecognized Novig grade {grade!r}")
+
+
+def prophetx_settlement(
+    state: px.ProphetXOrderState, contracts: Decimal, stake: Decimal, fees: VenueFees | None
+) -> Settlement:
+    """ProphetX order (``get_order``) -> settlement (docs.prophetx.co meaning-of-enums).
+
+    ``profit``/``manually_won`` pay the stake plus winnings ($1 per contract); ``loss``/
+    ``manually_lost`` nothing; ``push``/``draw``/``no_result`` return the stake; a ``void``
+    order is refunded. The commission is the order's own ``fee`` when reported, else 2% of net
+    winnings rounded to the cent (the fee schedule).
+    """
+
+    if state.status == "void":
+        return Settlement("settled", "void", Decimal(stake), ZERO)
+    outcome = state.winning_status
+    if state.status not in PROPHETX_FINAL or outcome in {None, "tbd"}:
+        return Settlement("pending")
+    if outcome in {"profit", "manually_won"}:
+        fee = state.fee
+        if fee is None and fees is not None:
+            fee = settlement_fee(fees, stake=stake, payout=contracts, quoted_total=ZERO)
+        return Settlement("settled", "win", contracts, fee)
+    if outcome in {"loss", "manually_lost"}:
+        return Settlement("settled", "loss", ZERO, state.fee if state.fee is not None else ZERO)
+    if outcome in PROPHETX_REFUNDS:
+        return Settlement("settled", outcome, Decimal(stake), state.fee or ZERO)
+    return Settlement("unresolved", note=f"unrecognized ProphetX winning_status {outcome!r}")
+
+
+def apply_settlement(row: LiveOrderRow, result: Settlement, now: datetime) -> int:
+    """Write a settlement onto an open live position; 1 if it changed."""
+
+    started = _utc(row.scheduled_start)
+    if result.state == "settled":
+        if result.fees is not None:
+            row.fees = result.fees
+        row.payout = result.payout
+        row.net_pnl = Decimal(result.payout) - Decimal(row.fill_cost) - Decimal(row.fees)
+        row.market_result = result.result
+        row.settled_at = now
+        row.position_status = "settled"
+        return 1
+    note = result.note
+    if note is None and now - started > STUCK_AFTER:
+        note = "not settled by the venue 48 h after the start; check the venue account"
+    if note and note not in (row.error or ""):
+        # Stays open (and counted against the limits) until the venue settles it: real money
+        # may still be at stake, so its capacity is never released on a guess.
+        row.error = f"{row.error} | {note}" if row.error else note
+        return 1
+    return 0
+
+
 # -- the engine -------------------------------------------------------------------------------
 
 
 @dataclass
 class MultiVenueExecutor:
-    """Sends each best-venue signal to the best enabled venue. Not wired into ``serve``."""
+    """Sends each best-venue signal to the best enabled venue (``Executor.multi``)."""
 
     kalshi: Executor  # the Kalshi executor: its trader, its reconcile/settle, its disarm
     fees_by_venue: dict[str, VenueFees]
@@ -369,6 +474,8 @@ class MultiVenueExecutor:
     sleep: Any = asyncio.sleep
     counters: dict[str, int] = field(default_factory=dict)
     last_error: str | None = None
+    problems: dict[str, str] = field(default_factory=dict)  # why a venue client is absent
+    version: str = MULTI_EXECUTOR_VERSION
 
     @property
     def database_url(self):
@@ -634,7 +741,7 @@ class MultiVenueExecutor:
 
         with self._session() as session:
             row = session.get(LiveOrderRow, live_order_id)
-            venue, order_id = row.venue, row.venue_order_id
+            venue, order_id, outcome_id = row.venue, row.venue_order_id, row.venue_outcome_id
         state = None
         if venue == NOVIG:
             for _ in range(NOVIG_CONFIRM_POLLS):
@@ -650,7 +757,23 @@ class MultiVenueExecutor:
                     break
             if state is None or not state.terminal:
                 return {"status": "acknowledged"}
-            return self._record(live_order_id, state.filled_contracts, state, now)
+            problem = None
+            if state.filled_contracts > 0:
+                # Like Kalshi: a fill counts only once the venue position shows it.
+                try:
+                    positions = await self.novig.positions()
+                except VenueError as error:
+                    self.last_error = f"novig positions: {error}"
+                    return {"status": "acknowledged"}  # read again next cycle
+                held = sum(
+                    int(p.get("qty") or 0) for p in positions if p.get("outcomeId") == outcome_id
+                )
+                if held < state.qty - state.remaining:
+                    problem = (
+                        f"Novig position holds {held} of the {state.qty - state.remaining} "
+                        "contracts (1-cent units) the order filled"
+                    )
+            return self._record(live_order_id, state.filled_contracts, state, now, problem)
         for _ in range(PROPHETX_CONFIRM_POLLS):
             try:
                 state = await self.prophetx.order(order_id)
@@ -668,8 +791,9 @@ class MultiVenueExecutor:
         filled_stake = state.filled_quantity
         return self._record(live_order_id, filled_stake / ask if filled_stake else ZERO, state, now)
 
-    def _record(self, live_order_id: str, contracts: Decimal, state, now: datetime) -> dict:
-        problem = None
+    def _record(
+        self, live_order_id: str, contracts: Decimal, state, now: datetime, problem=None
+    ) -> dict:
         with self._session() as session:
             row = session.get(LiveOrderRow, live_order_id)
             final = {k: (None if v is None else str(v)) for k, v in vars(state).items()}
@@ -691,12 +815,70 @@ class MultiVenueExecutor:
                 row.fills_reconciled = True  # the venue's own order record is the fill
             if contracts > Decimal(row.requested_count) * Decimal("1.0001"):
                 problem = f"venue filled {contracts} on an order for {row.requested_count}"
+            if problem:
                 row.error = problem
         self._count("orders_" + ("filled" if contracts > 0 else "no_fill"))
         if problem:
             self.kalshi._disarm(problem, now)
             return {"status": "filled", "filled": str(contracts), "stop": True}
         return {"status": "no_fill" if contracts <= 0 else "filled", "filled": str(contracts)}
+
+    async def settle(self, now: datetime) -> int:
+        """Settle open Novig/ProphetX positions from each venue's own record (GET only)."""
+
+        with self._session() as session:
+            rows = [
+                (r.live_order_id, r.venue, r.venue_ticker, r.venue_outcome_id, r.venue_order_id)
+                for r in session.scalars(
+                    select(LiveOrderRow)
+                    .where(
+                        LiveOrderRow.venue.in_((NOVIG, PROPHETX)),
+                        LiveOrderRow.position_status == "open",
+                        LiveOrderRow.scheduled_start <= now,
+                    )
+                    .order_by(LiveOrderRow.scheduled_start)
+                ).all()
+            ]
+        changed = 0
+        novig_rows = [r for r in rows if r[1] == NOVIG][:SETTLE_NOVIG_PER_PASS]
+        prophetx_rows = [r for r in rows if r[1] == PROPHETX][:SETTLE_PROPHETX_PER_PASS]
+        markets: dict[str, dict] = {}
+        for live_order_id, _venue, market_id, outcome_id, _order_id in novig_rows:
+            if self.novig is None:
+                break
+            try:
+                if market_id not in markets:
+                    markets[market_id] = await self.novig.settled_market(market_id)
+            except VenueError as error:
+                self.last_error = f"settle novig {market_id}: {error}"
+                continue
+            with self._session() as session:
+                row = session.get(LiveOrderRow, live_order_id)
+                result = novig_settlement(
+                    markets[market_id],
+                    str(outcome_id),
+                    Decimal(row.filled_count),
+                    Decimal(row.fill_cost),
+                )
+                changed += apply_settlement(row, result, now)
+        for live_order_id, _venue, _ticker, _outcome, order_id in prophetx_rows:
+            if self.prophetx is None or not order_id:
+                break
+            try:
+                state = await self.prophetx.order(order_id)
+            except VenueError as error:
+                self.last_error = f"settle prophetx {order_id}: {error}"
+                continue
+            with self._session() as session:
+                row = session.get(LiveOrderRow, live_order_id)
+                result = prophetx_settlement(
+                    state,
+                    Decimal(row.filled_count),
+                    Decimal(row.fill_cost),
+                    self.fees_by_venue.get(PROPHETX),
+                )
+                changed += apply_settlement(row, result, now)
+        return changed
 
     async def reconcile(self, now: datetime) -> int:
         """Finish orders left ``acknowledged`` by a previous cycle (bounded per cycle)."""

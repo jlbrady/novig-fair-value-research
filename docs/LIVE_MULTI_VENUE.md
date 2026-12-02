@@ -4,9 +4,24 @@ Owner request (2026-12-02): "begin the work to implement live real money trading
 prediction market platforms with the logic of selecting the market with the best +EV if
 multiple platforms show positive ev signals. Do not go live to production with this yet."
 
-**Status: code and tests only.** Nothing in `nfr.live.executor.serve` constructs the
-multi-venue engine. Production still mirrors only the Kalshi strategy `ssd-paper-ev`, at $1,
-behind the same gates as before. `LIVE_VENUES` is unset in production, which means Kalshi only.
+**Status: built and wired, switched off.** The executor runs the multi-venue engine only when
+the owner's server `.env` sets `LIVE_MIRROR_STRATEGY=ssd-paper-ev-best`. Without that setting,
+it mirrors only the Kalshi strategy `ssd-paper-ev` at $1, exactly as before. Even with it set,
+`LIVE_VENUES` unset means Kalshi only, and nothing trades until the existing server switch
+and the website arm switch are both on.
+
+## Switches (all on the server, owner only)
+
+| Setting | Off (default) | On |
+|---|---|---|
+| `LIVE_EXECUTION_ENABLED` | no real orders at all | `1` |
+| website arm switch | disarmed | owner arms with the site password |
+| `LIVE_MIRROR_STRATEGY` | mirror `ssd-paper-ev` (Kalshi) | `ssd-paper-ev-best` |
+| `LIVE_VENUES` | `kalshi` only | e.g. `kalshi,novig,prophetx` |
+| Novig trading key | Novig has no client | `NOVIG_TRADE_KEY_ID` in `.env`, file at `secrets/live/novig-trade.pem` |
+
+The api and runner containers get all of these blanked (`docker-compose.backend.yml`,
+`tests/test_safety.py`).
 
 ## What it does
 
@@ -77,35 +92,57 @@ paper trade:
 - The ProphetX trader reuses the paper reader's session (`ProphetXReader.bearer`), so the
   account still has one login call site.
 
-## Before it can go live (blockers)
+## Settlement
 
-1. **Settlement of Novig and ProphetX live positions** is not built. Without it, positions
-   never close, so the 50-position cap fills and the daily-loss limit never sees a realized
-   loss. Planned approach:
-   - Novig: signed market history read.
-   - ProphetX: `winning_status` on the order, plus commission from `get_order`'s `fee`.
-   - Both checked against the Kalshi equivalent.
-2. **Wiring.** `serve` would need to construct `MultiVenueExecutor` (behind a new switch,
-   e.g. `LIVE_MIRROR_STRATEGY=ssd-paper-ev-best`), run its `reconcile` each cycle, and report
-   it in the heartbeat, `live-status` and the website.
-3. **Resolving `unknown` Novig/ProphetX orders.** There is no automatic lookup yet. Novig has
-   no lookup by `clientId`, and ProphetX history has no `external_id` filter. Today an unknown
-   order stays blocking until the owner checks the venue account.
-4. **Credentials (owner actions only, never the assistant):**
-   - Novig: the installed key is a **management** key, which cannot place orders. A Novig
-     **trading** key bound to a funded subaccount is needed, mounted for the executor only,
-     with compose credential blanking extended for it.
-   - ProphetX: the existing executor-only key.
-   - Funding is the owner's: the code never moves money ("strictly prohibit adding funds").
-5. **Unverified against the live venues.** The order formats come from the public docs (read
-   2026-12-02), not from a real order. Points to confirm on the first small order of each
-   venue:
-   - Novig: the IOC answer timing, the fee as charged, and how fills appear in positions.
-   - ProphetX:
-     - the ladder: the American price must be on it;
-     - `quantity` as stake;
+Open Novig/ProphetX positions settle from the venue's own record. This runs every 60 s, and
+only after the scheduled start:
+
+- **Novig:** `GET /v3/history/markets/{id}`, signed with the trading key; any key may read it.
+  - `WIN` pays $1 per contract, `LOSS` pays $0.
+  - `PUSH` refunds the fill cost: the docs say it "refunds every fill at its cost".
+  - A decimal grade is fair-market value: that price × $1.
+  - `TBD` or an unsettled market is pending.
+  - Anything else is flagged, never guessed.
+- **ProphetX:** `get_order`'s `winning_status`, once `status` is `settled`, `closed` or
+  `manually_settled`.
+  - `profit`/`manually_won` returns the stake plus winnings. Commission is the order's own
+    `fee`, or 2% of net winnings rounded to the cent when the order reports none.
+  - `loss`/`manually_lost` returns nothing.
+  - `push`/`draw`/`no_result` returns the stake.
+  - A `void` order is refunded.
+
+Realized P&L (`payout − fill cost − fees`) is counted toward the shared $100 daily loss limit.
+If a venue still hasn't settled a position 48 h after the start, it is flagged once and stays
+**open**, still counted against the limits: real money may still be at stake.
+
+A Novig fill counts only once the subaccount's position shows it, just as Kalshi fills are
+checked. If the position doesn't show it, the engine disarms.
+
+## Before it can go live
+
+1. **Owner credentials:** a Novig **trading** key on a funded subaccount. The installed key is
+   a management key and cannot place orders. ProphetX uses the existing executor-only key.
+   Funding is the owner's: the code never moves money.
+2. **Resolving `unknown` orders** is manual. Novig has no lookup by `clientId`, and ProphetX
+   history has no `external_id` filter. An unknown order disarms and blocks trading until
+   the owner checks the venue account and resolves the row.
+3. **Website:** the heartbeat already reports `mirror_strategy` and `multi_venue` (enabled
+   venues, missing clients, counters, last error). The live-trading page doesn't show them
+   yet, and orders don't show their venue there.
+4. **Unverified against the live venues.** The order formats and settlement fields come from
+   the public docs (read 2026-12-02), not from a real order. On the first small order of each
+   venue, confirm:
+   - **Novig:** the IOC answer timing, the fee as charged, the position quantity unit, and
+     the history grade.
+   - **ProphetX:**
+     - the American price is on the ladder;
+     - `quantity` is the stake;
      - fill-or-kill partials: the docs disagree on whether they are kept;
-     - commission rounding;
-     - the token-lifetime conflict (10 vs 20 min);
-     - the minimum stake: undocumented; $1 per the owner's earlier account review.
-6. **Owner go-live:** set `LIVE_VENUES` on the server and arm from the website, as today.
+     - `fee` and commission at settlement: the docs disagree between per fill and per market
+       at settlement;
+     - `winning_status` finality: re-settlements are possible;
+     - token lifetime: 10 vs 20 min.
+5. **Re-settlement:** both venues can re-grade a settled market (Novig remediation, ProphetX
+   corrections). The engine settles once and doesn't re-read settled positions.
+6. **Owner go-live:** in `.env` set `LIVE_MIRROR_STRATEGY=ssd-paper-ev-best` and `LIVE_VENUES`,
+   install the Novig trading key, deploy, then arm from the website.

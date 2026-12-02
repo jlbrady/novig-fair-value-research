@@ -11,8 +11,10 @@ same version number when the two ship together.
   `nfr.live.novig_trader`, `nfr.live.prophetx_trader`): mirrors `ssd-paper-ev-best`, sends each
   signal to the enabled venue with the best expected profit at the live $1 size, falls back
   when the price moved, one risk book across venues. IOC / fill-or-kill only, one write per
-  venue, `LIVE_VENUES` defaults to Kalshi. Not wired into `serve`; settlement and wiring are
-  go-live blockers (docs/LIVE_MULTI_VENUE.md).
+  venue, `LIVE_VENUES` defaults to Kalshi. Novig/ProphetX positions settle from each venue's
+  own record into the shared daily loss limit. Wired into the executor behind
+  `LIVE_MIRROR_STRATEGY=ssd-paper-ev-best` (unset: Kalshi-only mirror, unchanged); remaining
+  go-live items in docs/LIVE_MULTI_VENUE.md.
 
 ### Changed
 - Live executor `live-mirror-1.1.0`: re-reads the order book just before each order and skips

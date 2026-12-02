@@ -115,6 +115,9 @@ class ProphetXOrderState:
     open_quantity: Decimal
     price: Decimal | None
     fee: Decimal | None
+    winning_status: str | None = None  # profit | loss | push | draw | no_result | tbd | manually_*
+    sport_event_id: str | None = None
+    settled_at: str | None = None
 
     @property
     def done(self) -> bool:
@@ -158,6 +161,11 @@ def parse_order(payload: Any) -> ProphetXOrderState:
         open_quantity=open_quantity,
         price=_dec(data.get("price")),
         fee=_dec(data.get("fee")),
+        winning_status=(
+            str(data["winning_status"]).lower() if data.get("winning_status") else None
+        ),
+        sport_event_id=(str(data["sport_event_id"]) if data.get("sport_event_id") else None),
+        settled_at=(str(data["settled_at"]) if data.get("settled_at") else None),
     )
 
 

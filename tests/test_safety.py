@@ -67,6 +67,8 @@ CREDENTIALS = (
     "KALSHI_TRADE_KEY_PATH",
     "NOVIG_KEY_ID",
     "NOVIG_KEY_PATH",
+    "NOVIG_TRADE_KEY_ID",
+    "NOVIG_TRADE_KEY_PATH",
     "PROPHETX_API_KEY",
     "ODDS_API_KEY",
 )
@@ -354,7 +356,12 @@ def test_api_and_runner_get_no_spend_capable_credential():
         service = services[name]
         assert not any("secrets" in str(v) for v in service.get("volumes", [])), name
         env = service.get("environment", {})
-        for variable in (*CREDENTIALS, "LIVE_EXECUTION_ENABLED"):
+        for variable in (
+            *CREDENTIALS,
+            "LIVE_EXECUTION_ENABLED",
+            "LIVE_VENUES",
+            "LIVE_MIRROR_STRATEGY",
+        ):
             assert env.get(variable) == "", (name, variable)
     assert services["api"]["environment"]["OWLS_INSIGHT_API_KEY"] == ""
     assert services["runner"]["environment"]["LIVE_CONTROL_TOKEN"] == ""
@@ -381,6 +388,10 @@ def test_only_the_executor_holds_the_trade_key_and_nothing_else():
     assert env.get("PROPHETX_API_KEY") == ""
     # The server switch comes only from the owner's .env on the server, never the repository.
     assert "LIVE_EXECUTION_ENABLED" not in env
+    # Multi-venue: the venue and mirror switches and the Novig trading key ID likewise.
+    assert "LIVE_VENUES" not in env and "LIVE_MIRROR_STRATEGY" not in env
+    assert "NOVIG_TRADE_KEY_ID" not in env
+    assert env["NOVIG_TRADE_KEY_PATH"] == "/run/secrets/live/novig-trade.pem"
     assert executor["volumes"] == ["./data:/data", "./secrets/live:/run/secrets/live:ro"]
     assert "ports" not in executor
     assert "live-executor" in " ".join(executor["command"])
