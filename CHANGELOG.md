@@ -22,6 +22,8 @@ same version number when the two ship together.
   Kalshi equivalent is used 2 h after Kalshi finalizes.
 
 ### Fixed
+- Novig: reads spaced 0.5 s apart and stopped for the cycle at the first HTTP 429 (production
+  burst of ~20 reads in 0.4 s was rate limited after ~8).
 - Live: orders are judged by the balance on the market's exchange shard; an unfunded shard is
   skipped with a reason instead of sent and rejected (`insufficient_shard_balance`, #53).
 

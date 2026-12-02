@@ -5,6 +5,8 @@ from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 
+import pytest
+
 from nfr.config import Risk
 from nfr.domain import Event, Market
 from nfr.venues.fees import load_venue_fees
@@ -207,3 +209,51 @@ def test_novig_nfl_moneyline_is_refused():
     fees = load_venue_fees()["novig"]
     assert "NFL tie" in venue_gap("Novig", canonical("MONEY", None), fees, ("t", "HOME"))
     assert venue_gap("Novig", canonical(), fees, ("t", "HOME")) is None
+
+
+async def test_novig_reads_are_spaced_and_a_429_stops_the_cycle(monkeypatch):
+    import httpx
+
+    from nfr.venues import novig as novig_module
+    from nfr.venues.novig import NovigClient, NovigRateLimited
+    from research.venue_census import collect_novig
+
+    slept = []
+
+    async def fake_sleep(seconds):
+        slept.append(seconds)
+
+    monkeypatch.setattr(novig_module.asyncio, "sleep", fake_sleep)
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        if request.url.path.endswith("/events"):
+            return httpx.Response(200, json={"items": [FIXTURE["event"]]})
+        if request.url.path.endswith("/markets"):
+            kind = request.url.params["marketType"]
+            items = [m for m in FIXTURE["markets"] if m["marketType"] == kind]
+            return httpx.Response(200, json={"items": items})
+        return httpx.Response(429, json={"code": "RATE_LIMIT_EXCEEDED"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = NovigClient(http)
+        market = canonical()
+        two = canonical("TOTAL", D("39.5"))
+        errors = []
+
+        class Budget:
+            def reserve(self, line):
+                pass
+
+        collected = await collect_novig(
+            client, Budget(), {**pairs_for(market), **pairs_for(two)}, errors
+        )
+    assert slept and all(0 < s <= novig_module.MIN_REQUEST_SPACING_SECONDS for s in slept)
+    books = [c for c in calls if c.endswith("/book")]
+    assert len(books) == 1  # the first 429 ends Novig reads for the cycle
+    assert errors[-1]["error"] == "Novig read HTTP 429"
+    assert collected and collected[0]["books"] == {}
+    with pytest.raises(NovigRateLimited):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            await NovigClient(http).book("x")
