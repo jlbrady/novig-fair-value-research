@@ -6,6 +6,11 @@ same version number when the two ship together.
 
 ## Unreleased
 
+### Changed
+- Best-venue paper strategy `ssd-paper-ev-best` 1.1.0: $10 stake (was $1 in 1.0.0) to match the
+  Kalshi paper size; census venue rows price fees at the $10 position. Open 1.0.0 positions
+  keep their $1 size.
+
 ### Added
 - ProphetX paper prices on (owner approval): executor-side reader (login + three GET read
   endpoints, 1.1 s apart) writes a market-data snapshot the census reads; funds-route tripwire

@@ -114,7 +114,7 @@ def test_novig_rows_price_both_sides_from_the_bids_only_book():
     assert home["fee_verified"] is True  # verified 2026-12-02
     # NFL terms confirmed 2026-12-02 (Ludlow NFL filings: full game inclusive of overtime).
     assert home["settlement_supported"] is True and home["settlement_gap"] is None
-    assert D(home["evaluated_quantity"]) == D(1) / D(home["ask"])
+    assert D(home["evaluated_quantity"]) == D(10) / D(home["ask"])  # the $10 position
     assert "kalshi_ticker" not in home
 
 

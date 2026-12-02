@@ -1,16 +1,17 @@
-"""Best-venue $1 paper strategy ``ssd-paper-ev-best`` 1.0.0 (paper only, never mirrored live).
+"""Best-venue $10 paper strategy ``ssd-paper-ev-best`` 1.1.0 (paper only, never mirrored live).
 
 The same entry rules as ``ssd-paper-ev`` 2.5.0 (``nfr.paper_demo.market_eligibility`` and
-``reference_eligibility``, unchanged) with a $1 stake, across Kalshi, Novig and ProphetX, all
+``reference_eligibility``, unchanged) with a $10 stake (the Kalshi paper size; 1.0.0 used $1,
+owner change 2026-12-02), across Kalshi, Novig and ProphetX, all
 priced against the same Pinnacle robust fair value. Per event it opens **only the single most
 lucrative** qualifying candidate, ranked by the expected profit of the whole position
 (``Q × EV per contract``), ties broken by displayed liquidity, then Kalshi > Novig > ProphetX.
 Every other venue's candidate on that event is recorded with the entry (``entry_alternatives``).
 
-* Kalshi: whole contracts, ``Q = floor(1 / ask)``, fee recomputed at that ``Q`` with the
-  series multiplier (the census keeps its $10 value unchanged).
-* Novig: ``Q = 1 / ask`` to the $0.01 payout unit, fee at that ``Q``.
-* ProphetX: ``Q = 1 / ask`` to $0.01, expected 2% commission on net winnings at the robust
+* Kalshi: whole contracts, ``Q = floor(10 / ask)``, fee recomputed at that ``Q`` with the
+  series multiplier.
+* Novig: ``Q = 10 / ask`` to the $0.01 payout unit, fee at that ``Q``.
+* ProphetX: ``Q = 10 / ask`` to $0.01, expected 2% commission on net winnings at the robust
   fair. Prices come from the executor's snapshot (``nfr.venues.prophetx``); ProphetX has no
   results feed, so a position settles from the Kalshi contract on the same game, type and
   exact line (``settle_prophetx_best``), and opens only when exactly one such contract exists.
@@ -49,8 +50,8 @@ from nfr.venues import KALSHI, NOVIG, PROPHETX, VENUE_ORDER
 from nfr.venues.fees import VenueFees, fee_for, load_venue_fees, settlement_fee
 
 BEST_STRATEGY_ID = "ssd-paper-ev-best"
-BEST_STRATEGY_VERSION = "1.0.0"
-BEST_STAKE = Decimal("1.00")
+BEST_STRATEGY_VERSION = "1.1.0"
+BEST_STAKE = Decimal("10.00")  # matches the Kalshi paper size (1.0.0: $1)
 BEST_MAX_OPEN = 50
 BEST_MAX_OPEN_PER_EVENT = 1
 NOVIG_CONTRACT_STEP = Decimal("0.01")  # one qty unit = $0.01 of payout

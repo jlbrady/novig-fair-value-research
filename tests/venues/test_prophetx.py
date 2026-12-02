@@ -286,15 +286,15 @@ class KalshiResult:
         return {"market": self.payload}
 
 
-Q = D("1.96")  # $1 / 0.51 to the cent
+Q = D("19.60")  # $10 / 0.51 to the cent of payout
 STAKE = Q * D("0.51")
 
 
 @pytest.mark.parametrize(
     ("client", "status", "pnl"),
     [
-        # 2% of 0.9604 net = 0.019208, charged as $0.02 (rounded to the cent).
-        (KalshiResult(result="yes"), "won", Q - STAKE - D("0.02")),
+        # 2% of 9.604 net = 0.19208, charged as $0.19 (rounded to the cent).
+        (KalshiResult(result="yes"), "won", Q - STAKE - D("0.19")),
         (KalshiResult(result="no"), "lost", -STAKE),
         (KalshiResult(status="active", result=""), "open", None),
     ],

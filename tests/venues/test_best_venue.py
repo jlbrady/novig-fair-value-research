@@ -111,31 +111,34 @@ def test_the_single_most_lucrative_venue_opens_and_the_others_are_alternatives(s
     assert result["opened"] == 1
     [trade] = best_trades(store)
     assert trade.venue == "prophetx"
-    assert trade.quantity == D("1.96") and trade.stake == D("1.96") * D("0.51")
+    # $10 stake: Q = 10 / 0.51 = 19.60 (to the cent of payout), stake 9.996.
+    assert trade.quantity == D("19.60") and trade.stake == D("19.60") * D("0.51")
     assert trade.fee_basis == "expected_commission_at_robust_fair"
     assert trade.entry_expected_return == D("0.044512")
     assert trade.execution_assumption == "assumed_taker_fill_at_observed_ask"
     assert trade.is_simulated is True and trade.entry_observation_id
     profits = {a["venue"]: D(a["expected_profit"]) for a in trade.entry_alternatives}
-    assert profits == {"kalshi": D("0.08"), "novig": D("0.0768")}
-    assert D(trade.venue_ref["expected_profit"]) == D("1.96") * D("0.044512")
+    # Kalshi: 20 contracts × (0.56 − 0.50 − 0.0175 fee at Q=20); Novig: 19.23 × 0.04.
+    assert profits == {"kalshi": D("0.8500"), "novig": D("0.7692")}
+    assert D(trade.venue_ref["expected_profit"]) == D("19.60") * D("0.044512")
     by_venue = {d["venue"]: d for d in result["decisions"]}
     assert by_venue["prophetx"]["outcome"] == "opened"
     assert by_venue["kalshi"]["outcome"] == by_venue["novig"]["outcome"] == "rejected"
 
 
 def test_position_profit_not_ev_per_contract_decides(store):
-    # Kalshi and Novig both earn 0.04 per contract; Kalshi's lower ask buys 2 contracts vs 1.92.
+    # Kalshi and Novig both earn 0.04 per contract; Kalshi's lower ask buys 20 contracts vs 19.23.
     run_scan([venue("novig", "0.5200"), kalshi("0.5000")], store)
     [trade] = best_trades(store)
     assert trade.venue is not None and trade.venue == "kalshi"
 
 
-def test_kalshi_uses_whole_contracts_and_the_real_one_dollar_fee(store):
+def test_kalshi_uses_whole_contracts_and_the_real_ten_dollar_fee(store):
     run_scan([kalshi("0.5000")], store)
     [trade] = best_trades(store)
-    assert trade.quantity == 2 and trade.stake == D("1.0000")
-    assert trade.entry_fee_per_contract == D("0.02") and trade.entry_fees_total == D("0.04")
+    assert trade.quantity == 20 and trade.stake == D("10.0000")
+    # Kalshi's fee at 20 contracts: ceil(0.07 × 20 × 0.25 to the cent) = $0.35.
+    assert trade.entry_fee_per_contract == D("0.0175") and trade.entry_fees_total == D("0.35")
 
 
 def test_ties_break_by_liquidity_then_venue_order():
@@ -271,8 +274,8 @@ AFTER = datetime(2026, 10, 2, 6, tzinfo=UTC)
 @pytest.mark.parametrize(
     ("status", "outcome", "trade_status", "pnl"),
     [
-        ("SETTLED", "WIN", "won", D("1.92") - D("1.92") * D("0.52")),
-        ("SETTLED", "LOSS", "lost", -(D("1.92") * D("0.52"))),
+        ("SETTLED", "WIN", "won", D("19.23") - D("19.23") * D("0.52")),
+        ("SETTLED", "LOSS", "lost", -(D("19.23") * D("0.52"))),
         ("SETTLED", "PUSH", "open", None),
         ("CLOSED", "TBD", "open", None),
     ],
@@ -314,13 +317,13 @@ async def test_kalshi_settlement_never_reads_a_venue_market(store):
     assert client.read == [] and best_trades(store)[0].status == "open"
 
 
-async def test_kalshi_positions_of_the_best_strategy_settle_with_the_one_dollar_fee(store):
+async def test_kalshi_positions_of_the_best_strategy_settle_with_the_ten_dollar_fee(store):
     run_scan([kalshi("0.5000")], store)
     await settle_open_paper_trades(
         KalshiOnly(), database_url=store, now=AFTER, strategy_ids=(BEST_STRATEGY_ID,)
     )
     [trade] = best_trades(store)
-    assert trade.status == "won" and trade.net_pnl == D(2) - D(1) - D("0.04")
+    assert trade.status == "won" and trade.net_pnl == D(20) - D(10) - D("0.35")
 
 
 # -- budget: venue reads never touch the Owls line ---------------------------------------------
