@@ -63,6 +63,36 @@ def test_resumed_metrics_match_a_full_read(store):
     assert resumed[opportunity_id]["observation_count"] == 3
 
 
+def test_best_edge_ignores_placeholder_fairs(store):
+    """An invalid fair (0.5 placeholder) attached to an existing opportunity is not its best."""
+
+    record.record_scan([poll(0, "0.0100")])
+    moment = "2026-09-18T12:01:00+00:00"
+    invalid = scan_row(
+        0, received_at=moment, latest_quote_received_at=moment, net_edge="0.4000", raw_edge="0.4100"
+    )
+    invalid.update(
+        fair_valid=False,
+        fair_reason="missing provider timestamp",
+        fair_probability="0.5",
+        ask="0.0900",
+    )
+    record.record_scan([invalid])
+    with db.session_scope(read_only=True) as session:
+        [opportunity_id] = [
+            o.opportunity_id
+            for o, _ in OpportunityRepository(session).list(
+                routes.OpportunityFilters(environment="live"), 10, 0
+            )[0]
+        ]
+        metrics = OpportunityRepository(session).metrics([opportunity_id])[opportunity_id]
+
+    assert metrics["observation_count"] == 2
+    assert metrics["best_expected_return"] < 0.4
+    assert metrics["best_probability_edge"] < 0.4
+    assert metrics["best_observed_at"].minute == 0
+
+
 def test_health_serves_cached_counts_but_live_ingest_freshness(store):
     record.record_scan([poll(0, "0.0100")])
     with TestClient(create_app()) as client:
