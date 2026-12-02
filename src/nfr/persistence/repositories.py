@@ -311,13 +311,19 @@ class OpportunityRepository:
                 ObservationRow.observed_at,
                 ObservationRow.probability_edge,
                 ObservationRow.expected_return,
+                ObservationRow.allowances,
             ).where(ObservationRow.opportunity_id == opportunity_id)
             if scanned is not None:
                 statement = statement.where(
                     ObservationRow.observed_at >= scanned - METRICS_RESCAN_OVERLAP
                 )
-            for observed_at, edge, expected in self.session.execute(statement):
+            for observed_at, edge, expected, allowances in self.session.execute(statement):
                 scanned = observed_at if scanned is None else max(scanned, observed_at)
+                # An invalid reference (e.g. a Pinnacle pair without a provider timestamp) is
+                # priced at estimate()'s placeholder 0.5, so its "edge" is 0.5 - ask: up to
+                # +40c on a longshot. It still counts as an observation, never as the best.
+                if (allowances or {}).get("fair_valid") is False:
+                    continue
                 if edge is not None and (best_edge is None or edge > best_edge):
                     best_edge = edge
                 if expected is not None and (
