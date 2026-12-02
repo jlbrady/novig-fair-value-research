@@ -61,7 +61,8 @@ NOVIG_LEAGUES = {
 NOVIG_ALIASES: dict[str, dict[str, str]] = venue_aliases()
 # Per-cycle reads: an events page per league and three market-type pages per matched event
 # (prices come from the listing's outcome bids: no book reads), paced by NovigClient
-# (MIN_REQUEST_SPACING_SECONDS); the runner's --novig-limit (20) caps the total, about 10 s.
+# (MIN_REQUEST_SPACING_SECONDS). The runner's --novig-limit (20) caps the total reads (about
+# 10 s); an event cut short by that cap keeps the pages already read.
 NOVIG_MAX_EVENTS_PER_CYCLE = 6
 
 
@@ -153,12 +154,13 @@ async def collect_novig(client, budget, pairs: dict[str, list], errors: list) ->
     collected = []
     for event_id, venue_event in list(matched.items())[:NOVIG_MAX_EVENTS_PER_CYCLE]:
         venue_markets: list[dict] = []
+        exhausted = False
         try:
             for kind in SUPPORTED_MARKET_TYPES:
                 budget.reserve("novig_rest")
                 venue_markets += await client.markets(venue_event["eventId"], kind)
         except BudgetExceeded:
-            break
+            exhausted = True  # keep the market pages already read for this event
         except NovigRateLimited as error:
             errors.append(
                 {"venue": NOVIG, "event": venue_event["eventId"], "error": str(error)[:80]}
@@ -182,6 +184,8 @@ async def collect_novig(client, budget, pairs: dict[str, list], errors: list) ->
         collected.append(
             {"event_id": event_id, "event": venue_event, "markets": venue_markets, "books": books}
         )
+        if exhausted:
+            break
     return collected
 
 
@@ -191,8 +195,16 @@ def listing_book(venue_market: dict) -> dict:
     orders = {}
     for outcome in venue_market.get("outcomes") or []:
         bid = outcome.get("bid") or {}
-        if bid.get("price") is not None and bid.get("qty") is not None:
-            orders[outcome["outcomeId"]] = [{"price": bid["price"], "qty": bid["qty"]}]
+        outcome_id = outcome.get("outcomeId")
+        try:
+            qty = Decimal(str(bid.get("qty")))
+        except (ArithmeticError, ValueError):
+            continue
+        if outcome_id is None or bid.get("price") is None or not qty.is_finite() or qty <= 0:
+            continue
+        if qty != qty.to_integral_value():
+            continue  # qty is whole $0.01 payout units; anything else is not a usable level
+        orders[outcome_id] = [{"price": bid["price"], "qty": int(qty)}]
     return {"marketId": venue_market.get("marketId"), "orders": orders}
 
 

@@ -289,3 +289,21 @@ async def test_prices_come_from_the_listing_with_no_book_reads():
     home = next(r for r in rows if r["side"] == "HOME")
     assert D(home["ask"]) == D(1) - D("0.055")  # 1 - the other side's listed best bid
     assert D(home["ask_size_contracts"]) == D(34600) / 100
+
+
+def test_listing_book_skips_unusable_bids():
+    from research.venue_census import listing_book
+
+    book = listing_book(
+        {
+            "marketId": "m",
+            "outcomes": [
+                {"outcomeId": "a", "bid": {"price": "0.4", "qty": 500}},
+                {"outcomeId": "b", "bid": {"price": "0.5", "qty": "346.5"}},
+                {"bid": {"price": "0.5", "qty": 10}},
+                {"outcomeId": "c", "bid": {"price": "0.5", "qty": "x"}},
+                {"outcomeId": "d"},
+            ],
+        }
+    )
+    assert book["orders"] == {"a": [{"price": "0.4", "qty": 500}]}

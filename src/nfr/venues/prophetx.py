@@ -51,7 +51,7 @@ SNAPSHOT_MAX_AGE_SECONDS = 90  # the census ignores an older snapshot
 TOKEN_MARGIN_SECONDS = 120  # log in again this long before the session expires
 TOURNAMENT_REFRESH_SECONDS = 1800
 EVENTS_PER_MARKETS_CALL = 50  # documented cap of get_multiple_markets
-HORIZON_SECONDS = 36 * 3600  # pregame events starting within this window
+HORIZON_SECONDS = 7 * 24 * 3600  # pregame events within a week (the census prices days ahead)
 # Our league code -> ProphetX tournament name (GET /mm/get_tournaments, 2026-12-02). Only
 # leagues whose game-line settlement terms were read from ProphetX's CFTC filings.
 PROPHETX_TOURNAMENTS = {
@@ -67,6 +67,28 @@ WOMENS_MARKERS = ("women", "(w)", " wbb", "lady ")
 
 class ProphetXReadError(RuntimeError):
     pass
+
+
+class ProphetXLoginError(ProphetXReadError):
+    """The session login failed: the whole snapshot stops (no burst of retried logins)."""
+
+
+def session_expiry(value: Any, now: float) -> float:
+    """Epoch seconds of the session's expiry from ``access_expire_time``.
+
+    Measured 2026-12-02: epoch seconds (expiry - now = 1200). Milliseconds and a plain
+    duration are accepted too; anything else is a login error, never a crash.
+    """
+
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as error:
+        raise ProphetXLoginError("login expiry is not a number") from error
+    if number > 1e12:  # epoch milliseconds
+        return number / 1000
+    if number < 1e9:  # a duration in seconds
+        return now + number
+    return number
 
 
 def key_path() -> Path:
@@ -297,15 +319,22 @@ class ProphetXReader:
         self.last_error: str | None = None
 
     async def _login(self) -> None:
-        response = await self._http.post(self._base + LOGIN_PATH, json=self._credentials)
-        self.requests += 1
-        if response.status_code != 200:
-            raise ProphetXReadError(f"login HTTP {response.status_code}")
-        data = (response.json() or {}).get("data") or {}
-        token, expires = data.get("access_token"), data.get("access_expire_time")
-        if not token or not expires:
-            raise ProphetXReadError("login response carried no session")
-        self._token, self._token_expires = str(token), float(expires)
+        try:
+            response = await self._http.post(self._base + LOGIN_PATH, json=self._credentials)
+            self.requests += 1
+            if response.status_code != 200:
+                raise ProphetXLoginError(f"login HTTP {response.status_code}")
+            try:
+                data = (response.json() or {}).get("data") or {}
+            except ValueError as error:
+                raise ProphetXLoginError("login response was not JSON") from error
+            token, expires = data.get("access_token"), data.get("access_expire_time")
+            if not token or not expires:
+                raise ProphetXLoginError("login response carried no session")
+            self._token_expires = session_expiry(expires, self._clock())
+            self._token = str(token)
+        finally:
+            await self._sleep(REQUEST_SPACING_SECONDS)  # paced, success or not
 
     async def _get(self, path: str, params: dict) -> Any:
         assert_read_only("GET")
@@ -313,7 +342,6 @@ class ProphetXReader:
             raise ProphetXReadError(f"not a ProphetX read endpoint: {path}")
         if self._token is None or self._clock() > self._token_expires - TOKEN_MARGIN_SECONDS:
             await self._login()
-            await self._sleep(REQUEST_SPACING_SECONDS)
         response = await self._http.get(
             self._base + path, params=params, headers={"Authorization": f"Bearer {self._token}"}
         )
@@ -323,7 +351,10 @@ class ProphetXReader:
             self._token = None
         if response.status_code != 200:
             raise ProphetXReadError(f"{path} HTTP {response.status_code}")
-        return (response.json() or {}).get("data")
+        try:
+            return (response.json() or {}).get("data")
+        except ValueError as error:
+            raise ProphetXReadError(f"{path} returned a non-JSON body") from error
 
     async def tournaments(self) -> dict[str, int]:
         if self._tournaments and self._clock() - self._tournaments_at < TOURNAMENT_REFRESH_SECONDS:
@@ -342,10 +373,13 @@ class ProphetXReader:
         """Every listed league's pregame events (within the horizon) and their main lines."""
 
         now = now or datetime.now(UTC)
+        started_at = datetime.now(UTC)
         out: dict[str, Any] = {"leagues": {}, "errors": []}
         for league, tournament_id in (await self.tournaments()).items():
             try:
                 data = await self._get("/mm/get_sport_events", {"tournament_id": tournament_id})
+            except ProphetXLoginError:
+                raise  # no per-league retry of a failed login
             except ProphetXReadError as error:
                 out["errors"].append({"league": league, "error": str(error)[:80]})
                 continue
@@ -355,8 +389,10 @@ class ProphetXReader:
                     continue
                 try:
                     start = datetime.fromisoformat(str(event["scheduled"]))
-                except (KeyError, ValueError):
+                except (KeyError, ValueError, TypeError):
                     continue
+                if start.tzinfo is None:
+                    continue  # an unzoned time cannot be compared; skip, never guess
                 if 0 <= (start - now).total_seconds() <= HORIZON_SECONDS:
                     events.append(event)
             normalized = []
@@ -367,6 +403,8 @@ class ProphetXReader:
                         "/v4/mm/get_multiple_markets",
                         {"event_ids": ",".join(str(e["event_id"]) for e in chunk)},
                     )
+                except ProphetXLoginError:
+                    raise
                 except ProphetXReadError as error:
                     out["errors"].append({"league": league, "error": str(error)[:80]})
                     continue
@@ -375,7 +413,8 @@ class ProphetXReader:
                     if item is not None:
                         normalized.append(item)
             out["leagues"][league] = normalized
-        out["fetched_at"] = datetime.now(UTC).isoformat()
+        # Stamped with the start: the census judges the oldest price in the snapshot.
+        out["fetched_at"] = started_at.isoformat()
         out["requests"] = self.requests
         return out
 

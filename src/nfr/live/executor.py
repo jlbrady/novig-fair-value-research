@@ -870,13 +870,18 @@ async def serve(
             asyncio.create_task(snapshot_loop(prophetx)) if prophetx is not None else None
         )
         logger.info("prophetx paper prices: %s", prophetx_problem or "reader started")
-        while True:
-            if prophetx_task is not None and prophetx_task.done():
-                logger.error("prophetx snapshot task stopped; restarting")
-                prophetx_task = asyncio.create_task(snapshot_loop(prophetx))
-            try:
-                await executor.cycle()
-            except Exception:
-                logger.exception("live executor cycle failed")
-                executor.last_error = "cycle failed; see container logs"
-            await asyncio.sleep(interval)
+        try:
+            while True:
+                if prophetx_task is not None and prophetx_task.done():
+                    failure = None if prophetx_task.cancelled() else prophetx_task.exception()
+                    logger.error("prophetx snapshot task stopped (%r); restarting", failure)
+                    prophetx_task = asyncio.create_task(snapshot_loop(prophetx))
+                try:
+                    await executor.cycle()
+                except Exception:
+                    logger.exception("live executor cycle failed")
+                    executor.last_error = "cycle failed; see container logs"
+                await asyncio.sleep(interval)
+        finally:
+            if prophetx_task is not None:
+                prophetx_task.cancel()

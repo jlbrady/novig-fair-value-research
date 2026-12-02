@@ -49,7 +49,8 @@ services:
       KALSHI_TRADE_KEY_PATH: ""
       LIVE_EXECUTION_ENABLED: ""
       LIVE_CONTROL_TOKEN: ""
-      # Paper-only venues: Novig reads are public (no key); ProphetX is fixtures only.
+      # Paper-only venues: Novig reads are public (no key); ProphetX prices come from the
+      # executor's snapshot file (the runner holds no ProphetX key).
       NOVIG_KEY_ID: ""
       NOVIG_KEY_PATH: ""
       PROPHETX_API_KEY: ""

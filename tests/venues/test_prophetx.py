@@ -535,7 +535,7 @@ class FakeProphetX:
     async def post(self, url, json):
         self.calls.append(("POST", url.rsplit("/partner", 1)[1]))
         return FakeResponse(
-            200, {"access_token": "tok", "access_expire_time": 1_000_000 + self.expire_in}
+            200, {"access_token": "tok", "access_expire_time": 1_796_000_000 + self.expire_in}
         )
 
     async def get(self, url, params, headers):
@@ -562,7 +562,7 @@ def reader_for(http):
         slept.append(seconds)
 
     reader = ProphetXReader(
-        http, {"access_key": "a", "secret_key": "s"}, sleep=sleep, clock=lambda: 1_000_000
+        http, {"access_key": "a", "secret_key": "s"}, sleep=sleep, clock=lambda: 1_796_000_000
     )
     return reader, slept
 
@@ -623,3 +623,67 @@ def test_the_reader_is_on_with_a_key_file_and_off_only_by_the_owner_switch(tmp_p
     assert reader is None and "off" in reason
     key.write_text("{not json")
     assert prophetx.load_reader(object(), {})[1] == "ProphetX key file unreadable"
+
+
+class FailingLogin(FakeProphetX):
+    async def post(self, url, json):
+        self.calls.append(("POST", "/auth/login"))
+        return FakeResponse(429, None)
+
+
+async def test_a_failed_login_stops_the_snapshot_paced_with_no_burst_of_retries():
+    from nfr.venues.prophetx import ProphetXLoginError
+
+    http = FailingLogin()
+    reader, slept = reader_for(http)
+    reader._tournaments = {"NBA": 132, "NHL": 234, "NFL": 31}  # cached from a prior snapshot
+    reader._tournaments_at = 1_796_000_000
+    with pytest.raises(ProphetXLoginError):
+        await reader.snapshot(now=NOW)
+    assert http.calls == [("POST", "/auth/login")] and slept == [1.1]
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (1_796_000_000 + 1200, 1_796_000_000 + 1200),
+        (1200, 1_796_000_000 + 1200),
+        (1_796_000_123_000, 1_796_000_123),
+    ],
+)
+def test_session_expiry_units(value, expected):
+    from nfr.venues.prophetx import session_expiry
+
+    assert session_expiry(value, 1_796_000_000) == pytest.approx(expected)
+
+
+def test_a_non_numeric_expiry_is_a_login_error():
+    from nfr.venues.prophetx import ProphetXLoginError, session_expiry
+
+    with pytest.raises(ProphetXLoginError):
+        session_expiry("2026-12-03T01:00:00Z", 1_796_000_000)
+
+
+async def test_an_unzoned_event_time_is_skipped_not_fatal():
+    http = FakeProphetX()
+    original = http.get
+
+    async def get(url, params, headers):
+        response = await original(url, params, headers)
+        if url.endswith("/mm/get_sport_events"):
+            events = [dict(e) for e in response._data["sport_events"]]
+            events[0]["scheduled"] = "2026-12-03T01:00:00"
+            response._data = {"sport_events": events}
+        return response
+
+    http.get = get
+    reader, _ = reader_for(http)
+    data = await reader.snapshot(now=NOW)
+    assert len(data["leagues"]["NBA"]) == len(FIXTURE["events"]) - 1
+
+
+async def test_the_snapshot_is_stamped_when_it_started():
+    reader, _ = reader_for(FakeProphetX())
+    before = datetime.now(UTC)
+    data = await reader.snapshot(now=NOW)
+    assert before <= datetime.fromisoformat(data["fetched_at"]) <= datetime.now(UTC)

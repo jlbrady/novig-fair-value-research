@@ -90,7 +90,7 @@ have. Values are never printed; to see which names are set:
 | `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY_PATH` | nobody (blanked everywhere) | legacy research key; should be unset/revoked |
 | `NOVIG_KEY_ID` | **executor only** | Novig **read-only** key (`management::read`, minted from the owner's management key, which never goes to the server); GET reads of Novig results for paper settlement. Key file `secrets/live/novig.pem` (`NOVIG_KEY_PATH` set by compose) |
 | `PROPHETX_PAPER_PRICES` | executor (optional) | `0` turns the ProphetX paper price reader off; unset = on when `secrets/live/prophetx.json` exists |
-| `PROPHETX_API_KEY` | nobody (blanked everywhere) | ProphetX is fixtures only |
+| `PROPHETX_API_KEY` | nobody (blanked everywhere) | unused: the ProphetX key is the file `secrets/live/prophetx.json`, read only by the executor's paper price reader |
 
 `KALSHI_TRADE_KEY_PATH` is set by compose to `/run/secrets/live/kalshi-trade.pem` (the
 `secrets/live/` mount, read-only, executor only).
@@ -301,9 +301,10 @@ Off by default. To enable after deploying a release that contains them:
    `derived/prophetx_snapshot.json` from `secrets/live/prophetx.json`; without a fresh snapshot
    the census records `snapshot missing or stale` and opens nothing on ProphetX.
 
-Load: up to 20 Novig public reads per cycle (7,200 per 6 h budget line); raw capture of
-matched events and books only, roughly 15 MB/hour before hourly gzip rotation (~1 MB/hour
-after), plus `derived/venue_census_rows.jsonl` (rotated).
+Load: up to 20 Novig public reads per cycle, 0.5 s apart (7,200 per 6 h budget line; events
+and market listings only, no book reads); ProphetX: the executor's ~12 GETs every 30 s at
+1.1 s spacing (none from the runner). Raw Novig captures rotate hourly, plus
+`derived/venue_census_rows.jsonl` and `derived/prophetx_snapshot.json` (replaced in place).
 
 ## 9. nginx
 
