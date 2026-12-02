@@ -3556,6 +3556,21 @@
             "title": "Demo Trade Id",
             "type": "string"
           },
+          "entry_alternatives": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Alternatives"
+          },
           "entry_audit": {
             "anyOf": [
               {
@@ -3716,6 +3731,17 @@
               }
             ],
             "title": "Execution Assumption"
+          },
+          "fee_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fee Basis"
           },
           "gross_pnl": {
             "anyOf": [
@@ -3906,6 +3932,29 @@
           "strategy_version": {
             "title": "Strategy Version",
             "type": "string"
+          },
+          "venue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Venue"
+          },
+          "venue_ref": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Venue Ref"
           }
         },
         "required": [

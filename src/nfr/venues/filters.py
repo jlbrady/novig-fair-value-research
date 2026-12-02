@@ -36,12 +36,13 @@ def market_venue_clause(session, venue: str | None):
 
 
 def trade_strategy_clause(strategy_id: str | None, venue: str | None = None):
-    """Default views hide the opt-in strategies, except when the caller asks for a venue that
-    only an opt-in strategy trades (Novig, ProphetX): hiding it there would always be empty."""
+    """Default views hide the opt-in strategies. An explicit non-Kalshi venue includes them:
+    Novig and ProphetX are traded only by the best-venue strategy, and ``all`` asks for
+    everything (the website's "All books")."""
 
     if strategy_id:
         return DemoTradeRow.strategy_id == strategy_id
-    if venue and venue.lower() not in {DEFAULT_VENUE, "all"}:
+    if venue and venue.lower() != DEFAULT_VENUE:
         return true()
     return DemoTradeRow.strategy_id.not_in(OPT_IN_STRATEGIES)
 

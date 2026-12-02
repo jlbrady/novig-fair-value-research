@@ -71,6 +71,14 @@ def test_default_responses_ignore_venue_rows_and_the_best_strategy(api):
 
     best = api.get(f"/api/v1/trades?environment=all&strategy_id={BEST_STRATEGY_ID}").json()
     assert best["total"] == 4
+    # Each best-venue trade names its book and carries the other books' candidates at entry.
+    assert {item["venue"] for item in best["items"]} == {"kalshi", "novig"}
+    novig_trade = next(item for item in best["items"] if item["venue"] == "novig")
+    assert novig_trade["fee_basis"] == "charged_at_fill"
+    assert novig_trade["venue_ref"]["ticker"].startswith("novig-")
+    assert isinstance(novig_trade["entry_alternatives"], list)
+    kalshi_only = api.get("/api/v1/trades?environment=all&limit=200").json()["items"]
+    assert all(item["venue"] is None for item in kalshi_only)  # 2.5.0 trades: no venue fields
     novig_opps = api.get("/api/v1/opportunities?environment=all&venue=novig").json()
     assert novig_opps["total"] == 4
     assert (
@@ -102,3 +110,18 @@ def test_default_responses_ignore_venue_rows_and_the_best_strategy(api):
 def test_venue_parameters_are_validated(api):
     assert api.get("/api/v1/trades?venue=bogus").status_code == 422
     assert api.get("/api/v1/opportunities?venue=all").status_code == 200
+
+
+def test_venue_all_includes_the_best_venue_strategy(api):
+    rows = [kalshi("0.5000", index=i, ingested_at="2026-09-18T12:00:01+00:00") for i in range(2)]
+    process_scan_rows([dict(r) for r in rows], now=NOW, database_url=api.url)
+    run_scan(
+        [dict(r) for r in rows] + [venue("novig", "0.5200", index=5, event="e5", market="m5")],
+        api.url,
+    )
+    default = api.get("/api/v1/trades?environment=all&limit=200").json()["total"]
+    best = api.get(f"/api/v1/trades?environment=all&strategy_id={BEST_STRATEGY_ID}").json()["total"]
+    everything = api.get("/api/v1/trades?environment=all&venue=all&limit=200").json()["total"]
+    assert best > 0 and everything == default + best
+    summary = api.get("/api/v1/performance/summary?environment=all&venue=all").json()
+    assert summary["total_trades"] == everything

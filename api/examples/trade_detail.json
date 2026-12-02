@@ -2,6 +2,7 @@
   "closed_at": "2026-09-18T12:36:00Z",
   "data_environment": "synthetic",
   "demo_trade_id": "trd_028603f12ae7a2d55861249021d46e2f",
+  "entry_alternatives": null,
   "entry_audit": null,
   "entry_available_liquidity": 500.0,
   "entry_expected_return": -0.035,
@@ -28,6 +29,7 @@
   },
   "event_id": "evt_79dca7ea74586709b0de6b13d6379cec",
   "execution_assumption": null,
+  "fee_basis": null,
   "gross_pnl": 0.0,
   "is_simulated": true,
   "market": {
@@ -58,5 +60,7 @@
   "stake": 100.0,
   "status": "void",
   "strategy_id": "demo-baseline",
-  "strategy_version": "v1"
+  "strategy_version": "v1",
+  "venue": null,
+  "venue_ref": null
 }
