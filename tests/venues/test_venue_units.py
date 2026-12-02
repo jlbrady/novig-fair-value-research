@@ -326,7 +326,7 @@ def test_the_committed_fee_config_gates_novig_and_prophetx():
     loaded = load_venue_fees()
     assert loaded["kalshi"].fee_verified and loaded["kalshi"].league_confirmed("NBA")
     assert loaded["kalshi"].whole_contracts
-    assert not loaded["novig"].fee_verified and loaded["novig"].coefficient == D("0.03")
+    assert loaded["novig"].fee_verified and loaded["novig"].coefficient == D("0.03")
     assert not loaded["novig"].league_confirmed("NBA")
     assert not loaded["prophetx"].fee_verified
 

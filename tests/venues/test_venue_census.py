@@ -95,7 +95,7 @@ def test_novig_rows_price_both_sides_from_the_bids_only_book():
     assert D(home["ask"]) == D(1) - D("0.055")  # 1 - best DAL bid
     assert home["scoring_version"] == "v3-robust-devig"
     assert home["mapping_ok"] is True and D(home["mapping_midpoint_gap"]) < MIDPOINT_REJECT
-    assert home["fee_verified"] is False  # committed config: Novig not yet confirmed
+    assert home["fee_verified"] is True  # verified 2026-12-02; settlement rules still open
     assert home["settlement_supported"] is False and "not confirmed" in home["settlement_gap"]
     assert D(home["evaluated_quantity"]) == D(1) / D(home["ask"])
     assert "kalshi_ticker" not in home

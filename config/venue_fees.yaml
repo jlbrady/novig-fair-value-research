@@ -18,8 +18,13 @@ novig:
   model: quadratic_taker           # c × P × (1 − P) × N per fill, rounded up to $0.00001
   coefficient: "0.03"              # single-game pregame, effective 2026-12-01 (was 0)
   rounding: "0.00001"
-  fee_verified: false              # pending owner review: new Dec 1 schedule, rounding conflict
-  fee_reviewed_on: 2026-12-01
+  # Verified 2026-12-02 (owner approved): docs.novig.com/fees, /api/concepts/fees, the market
+  # schema and the Dec 1 changelog agree on 0.03 pregame / 0.06 live, taker only; live API
+  # markets report fee.preGame.coefficient "0.03" (107/107 sampled). The deprecated
+  # `charged: WHEN_LIVE` flag is documented as not meaning pregame is free. Rounding: docs
+  # differ (half-up vs up) by at most $0.00001 per fill; we round up (conservative).
+  fee_verified: true
+  fee_reviewed_on: 2026-12-02
   source: https://docs.novig.com/fees
   schedule_version: novig-2026-12-01
   whole_contracts: false           # one qty unit = $0.01 of payout
