@@ -31,10 +31,14 @@ novig:
   settlement_confirmed_leagues: [] # OT/soccer/tennis/void rules not published (Ludlow Rulebook)
 
 prophetx:
-  model: commission_on_net_winnings  # task assumption; NOT on any official page
+  model: commission_on_net_winnings  # 2% of net winnings per market, charged at settlement
   rate: "0.02"
-  fee_verified: false              # no rate published; "no endpoint to query your current rate"
-  fee_reviewed_on: 2026-12-01
+  # Verified 2026-12-02 (owner): the bet page states net winnings are subject to a 2% fee; the
+  # docs' default commission is "2% of net proceeds per market ... no fee at all if the market
+  # nets to zero or a loss"; the owner's three $1 fills show fee 0 at fill (commission model,
+  # not maker/taker). Settlement commission amounts/rounding: checked when those bets settle.
+  fee_verified: true
+  fee_reviewed_on: 2026-12-02
   source: https://docs.prophetx.co/docs/fees.md
   schedule_version: prophetx-unpublished
   whole_contracts: false
