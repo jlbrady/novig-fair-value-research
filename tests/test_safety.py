@@ -32,11 +32,30 @@ FORBIDDEN_ROUTES = re.compile(
     r"portfolio/(transfers?|withdraw\w*|deposit\w*|subaccounts?|order_groups|batch_orders)"
     r"|api_keys|/decrease|/amend",
 )
+# Paper-only venues (docs/VENUE_VERIFICATION_NOVIG_PROPHETX.md): no order, key, account,
+# token or RFQ route may appear anywhere in the code, read or not.
+NOVIG_TRADING_ROUTES = re.compile(
+    r"/v3/orders|/v3/keys|/v3/account/subaccounts|/v3/echo|emm/(orders|kill|strike-requests)"
+    r"|emm-token|/rfq/"
+)
+PROPHETX_TRADING_ROUTES = re.compile(
+    r"mm/(submit_order|submit_multiple_orders|cancel_\w+|close_position|quote_close\w*)"
+    r"|auth/login|auth/refresh|mm/websocket|mm/pusher"
+)
+# Order verbs of both venues' WebSockets (Novig place/cancel/cancel_all; ProphetX's private
+# order channel).
+VENUE_WS_ORDER_VERBS = re.compile(
+    r"[\"'](type|op|action|cmd|verb|method)[\"']\s*:\s*[\"'](place|cancel|cancel_all)[\"']"
+    r"|private-service="
+)
 CREDENTIALS = (
     "KALSHI_API_KEY_ID",
     "KALSHI_PRIVATE_KEY_PATH",
     "KALSHI_TRADE_KEY_ID",
     "KALSHI_TRADE_KEY_PATH",
+    "NOVIG_KEY_ID",
+    "NOVIG_KEY_PATH",
+    "PROPHETX_API_KEY",
     "ODDS_API_KEY",
 )
 
@@ -142,6 +161,61 @@ def test_websocket_commands_are_subscriptions_only():
     assert commands <= {"subscribe", "unsubscribe"}
 
 
+def test_no_code_references_a_novig_or_prophetx_trading_route():
+    offenders = [
+        f"{path.relative_to(ROOT)}: {line.strip()}"
+        for path in CODE
+        for line in path.read_text().splitlines()
+        if (NOVIG_TRADING_ROUTES.search(line) or PROPHETX_TRADING_ROUTES.search(line))
+    ]
+    assert offenders == []
+
+
+def test_no_code_sends_a_venue_websocket_order_verb():
+    offenders = [
+        f"{path.relative_to(ROOT)}: {line.strip()}"
+        for path in CODE
+        for line in path.read_text().splitlines()
+        if VENUE_WS_ORDER_VERBS.search(line)
+    ]
+    assert offenders == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'await http.post("https://api.novig.com/v3/orders", json=order)',
+        'client.request("DELETE", "/v3/orders/batch")',
+        '"/nbx/v2/emm/orders/place"',
+        'await self.get("/v3/keys")',
+        'http.post(base + "/v4/mm/submit_order", json=body)',
+        '"/v4/mm/cancel_all_orders"',
+        'ws.send(json.dumps({"type": "place", "orders": []}))',
+        'ws.send(json.dumps({"op": "cancel_all"}))',
+        '"private-service=6-device_type=5-user=42"',
+    ],
+)
+def test_the_venue_tripwires_catch_order_calls(line):
+    assert (
+        NOVIG_TRADING_ROUTES.search(line)
+        or PROPHETX_TRADING_ROUTES.search(line)
+        or VENUE_WS_ORDER_VERBS.search(line)
+        or WRITE_CALL.search(line)
+    )
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE", "post"])
+def test_the_novig_signer_refuses_anything_but_get(method):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from nfr.venues.novig import NovigSigner
+
+    signer = NovigSigner("key-id", Ed25519PrivateKey.generate())
+    assert "Novig-Signature" in signer.headers("GET", "/v3/history/markets/abc")
+    with pytest.raises(safety.LiveTradingDisabled):
+        signer.headers(method, "/v3/history/markets/abc")
+
+
 def test_the_server_switch_is_off_unless_exactly_one():
     assert safety.live_execution_enabled({"LIVE_EXECUTION_ENABLED": "1"})
     assert safety.live_execution_enabled({"LIVE_EXECUTION_ENABLED": " 1 "})
@@ -180,6 +254,10 @@ def test_only_the_executor_holds_the_trade_key_and_nothing_else():
     ):
         assert env.get(variable) == "", variable
     assert env["KALSHI_TRADE_KEY_PATH"].startswith("/run/secrets/live/")
+    # Novig key: executor only (owner decision 2026-12-01), GET reads of results only.
+    assert env["NOVIG_KEY_PATH"].startswith("/run/secrets/live/")
+    assert "NOVIG_KEY_ID" not in env  # comes from the owner's .env, like the Kalshi key ID
+    assert env.get("PROPHETX_API_KEY") == ""
     # The server switch comes only from the owner's .env on the server, never the repository.
     assert "LIVE_EXECUTION_ENABLED" not in env
     assert executor["volumes"] == ["./data:/data", "./secrets/live:/run/secrets/live:ro"]
@@ -197,25 +275,43 @@ def test_nginx_allows_a_write_only_on_the_arm_switch():
 
 def test_credential_reports_never_carry_values():
     present = credential_presence(
-        ["KALSHI_API_KEY_ID=abc123", "KALSHI_TRADE_KEY_ID=new", "ODDS_API_KEY=", "PATH=/usr/bin"]
+        [
+            "KALSHI_API_KEY_ID=abc123",
+            "KALSHI_TRADE_KEY_ID=new",
+            "NOVIG_KEY_ID=nv",
+            "ODDS_API_KEY=",
+            "PATH=/usr/bin",
+        ]
     )
     assert present == {
         "KALSHI_API_KEY_ID": True,
         "KALSHI_PRIVATE_KEY_PATH": False,
         "KALSHI_TRADE_KEY_ID": True,
+        "NOVIG_KEY_ID": True,
+        "PROPHETX_API_KEY": False,
         "ODDS_API_KEY": False,
     }
     exposure = safety.credential_exposure(
-        {"KALSHI_API_KEY_ID": "abc", "KALSHI_TRADE_KEY_ID": "zzz", "ODDS_API_KEY": ""}
+        {
+            "KALSHI_API_KEY_ID": "abc",
+            "KALSHI_TRADE_KEY_ID": "zzz",
+            "NOVIG_KEY_ID": "nnn",
+            "PROPHETX_API_KEY": "ppp",
+            "ODDS_API_KEY": "",
+        }
     )
     assert exposure == {
         "kalshi_key_id": True,
         "kalshi_private_key": False,
         "kalshi_trade_key_id": True,
         "kalshi_trade_key": False,
+        "novig_key_id": True,
+        "novig_key": False,
+        "prophetx_api_key": True,
         "odds_api_key": False,
     }
-    assert "abc" not in repr(exposure) and "zzz" not in repr(exposure)
+    for value in ("abc", "zzz", "nnn", "ppp"):
+        assert value not in repr(exposure)
 
 
 # -- the API --------------------------------------------------------------------------------

@@ -259,3 +259,10 @@
   `opportunity_observations.json`, and SillySportsDash loads `/opportunities/{id}/observations`
   through a server-side proxy when a row expands. `research/contract_conformance.py` reports 127
   matched fields, 0 drift and 0 nullability risks.
+
+- 2026-12-01 (owner): add Novig and ProphetX as **paper-only** venues and a $1 best-venue
+  paper strategy `ssd-paper-ev-best` 1.0.0 beside the unchanged Kalshi-only `ssd-paper-ev`
+  2.5.0. Decisions: Novig key follows the Kalshi pattern (executor only, GET reads of results);
+  ProphetX fixtures only until a key, a published fee rate and a results source exist; Kalshi at
+  $1 uses whole contracts; `EXECUTION_MODE` stays `gated-live` (only tripwires added). Verified
+  facts and open gaps: `docs/VENUE_VERIFICATION_NOVIG_PROPHETX.md`. Everything is off by default.

@@ -404,6 +404,7 @@ def list_opportunities(
     detected_after: AwareDatetime | None = None,
     detected_before: AwareDatetime | None = None,
     environment: str | None = None,
+    venue: Annotated[str | None, Query(pattern="^(kalshi|novig|prophetx|all)$")] = None,
     limit: Limit = 50,
     offset: Offset = 0,
 ) -> OpportunityPage:
@@ -417,6 +418,7 @@ def list_opportunities(
         detected_after=detected_after,
         detected_before=detected_before,
         environment=_environment(environment or default_environment()),
+        venue=venue or "kalshi",
     )
     repository = OpportunityRepository(session)
     pairs, total = repository.list(filters, limit, offset)
@@ -539,6 +541,7 @@ def list_all_observations(
     observed_after: AwareDatetime | None = None,
     observed_before: AwareDatetime | None = None,
     environment: str | None = None,
+    venue: Annotated[str | None, Query(pattern="^(kalshi|novig|prophetx|all)$")] = None,
     limit: Limit = 50,
     offset: Offset = 0,
 ) -> ObservationListPage:
@@ -559,6 +562,7 @@ def list_all_observations(
         environment=_environment(environment or default_environment()),
         observed_after=observed_after,
         observed_before=observed_before,
+        venue=venue or "kalshi",
         limit=limit,
         offset=offset,
     )
@@ -583,6 +587,7 @@ def list_trades(
     opened_before: AwareDatetime | None = None,
     strategy_id: str | None = None,
     environment: str | None = None,
+    venue: Annotated[str | None, Query(pattern="^(kalshi|novig|prophetx|all)$")] = None,
     limit: Limit = 50,
     offset: Offset = 0,
 ) -> TradePage:
@@ -594,6 +599,7 @@ def list_trades(
         opened_before=opened_before,
         strategy_id=strategy_id,
         environment=_environment(environment or default_environment()),
+        venue=venue,
     )
     rows, total = TradeRepository(session).list(filters, limit, offset)
     items = []
@@ -649,11 +655,13 @@ def performance_summary(
     session: SessionDep,
     strategy_id: str | None = None,
     environment: str | None = None,
+    venue: Annotated[str | None, Query(pattern="^(kalshi|novig|prophetx|all)$")] = None,
 ) -> PerformanceSummaryDTO:
     return PerformanceSummaryDTO.model_validate(
         performance.summary(
             strategy_id=strategy_id,
             environment=_environment(environment or default_environment()),
+            venue=venue,
             session=session,
         )
     )
@@ -666,6 +674,7 @@ def performance_series(
     environment: str | None = None,
     since: AwareDatetime | None = None,
     bucket: str = "day",
+    venue: Annotated[str | None, Query(pattern="^(kalshi|novig|prophetx|all)$")] = None,
 ) -> list[PerformancePointDTO]:
     if bucket not in {"day", "hour"}:
         raise HTTPException(status_code=422, detail="bucket must be day or hour")
@@ -676,9 +685,68 @@ def performance_series(
             environment=_environment(environment or default_environment()),
             since=since,
             bucket=bucket,
+            venue=venue,
             session=session,
         )
     ]
+
+
+@router.get("/paper/best/summary")
+def best_venue_summary(session: SessionDep, environment: str | None = None) -> dict:
+    """The $1 best-venue paper strategy (``ssd-paper-ev-best``), by venue.
+
+    Per venue: entries won, open/settled counts, net P&L, and the average margin by which the
+    chosen candidate's expected profit beat the best qualified alternative on another venue.
+    Closing-line value by venue: ``/evaluation/closing-line/trades?strategy_id=ssd-paper-ev-best
+    &venue=...``. Paper only; nothing here was ever sent to a venue.
+    """
+
+    from nfr.paper_best import BEST_STRATEGY_ID, BEST_STRATEGY_VERSION
+
+    resolved = _environment(environment or default_environment())
+    statement = select(DemoTradeRow).where(DemoTradeRow.strategy_id == BEST_STRATEGY_ID)
+    if resolved != "all":
+        statement = statement.where(DemoTradeRow.data_environment == resolved)
+    by_venue: dict[str, dict] = {}
+    for trade in session.scalars(statement):
+        venue = trade.venue or "kalshi"
+        row = by_venue.setdefault(
+            venue,
+            {"entries": 0, "open": 0, "settled": 0, "net_pnl": Decimal(0), "margins": []},
+        )
+        row["entries"] += 1
+        row["open" if trade.status == "open" else "settled"] += 1
+        row["net_pnl"] += Decimal(trade.net_pnl or 0)
+        chosen = Decimal(str((trade.venue_ref or {}).get("expected_profit") or 0))
+        rivals = [
+            Decimal(str(alt["expected_profit"]))
+            for alt in trade.entry_alternatives or []
+            if alt.get("qualified") and alt.get("expected_profit") and alt.get("venue") != venue
+        ]
+        if rivals:
+            row["margins"].append(chosen - max(rivals))
+    venues = {
+        venue: {
+            "entries": row["entries"],
+            "open": row["open"],
+            "settled": row["settled"],
+            "net_pnl": str(row["net_pnl"]),
+            "contested_entries": len(row["margins"]),
+            "mean_margin_over_next_best": (
+                str(sum(row["margins"], Decimal(0)) / len(row["margins"]))
+                if row["margins"]
+                else None
+            ),
+        }
+        for venue, row in sorted(by_venue.items())
+    }
+    return {
+        "strategy_id": BEST_STRATEGY_ID,
+        "strategy_version": BEST_STRATEGY_VERSION,
+        "environment": resolved,
+        "entries": sum(v["entries"] for v in venues.values()),
+        "by_venue": venues,
+    }
 
 
 # The report reads candidates' observation histories: minutes on the 1-CPU, 2 GB server
@@ -870,6 +938,8 @@ def maker_orders(
 def trade_closing_line_report(
     environment: str | None = None,
     close_window_minutes: Annotated[int, Query(ge=1, le=180)] = 30,
+    strategy_id: str | None = None,
+    venue: Annotated[str | None, Query(pattern="^(kalshi|novig|prophetx|all)$")] = None,
 ) -> TradeClosingLineReportDTO:
     """Closing-line value of the paper trades themselves (``clv-trades-v2``).
 
@@ -878,13 +948,15 @@ def trade_closing_line_report(
     """
 
     resolved = _environment(environment or default_environment())
-    key = ("trades", resolved, close_window_minutes)
+    key = ("trades", resolved, close_window_minutes, strategy_id, venue)
     return _cached_report(
         key,
         lambda: TradeClosingLineReportDTO.model_validate(
             closing_line.trade_report(
                 environment=resolved,
                 close_window=timedelta(minutes=close_window_minutes),
+                strategy_id=strategy_id,
+                venue=venue,
             )
         ),
     )
@@ -897,6 +969,7 @@ def closing_line_report(
     close_window_minutes: Annotated[int, Query(ge=1, le=180)] = 30,
     limit: Limit = 100,
     entered_after: AwareDatetime | None = None,
+    venue: Annotated[str | None, Query(pattern="^(kalshi|novig|prophetx|all)$")] = None,
 ) -> ClosingLineReportDTO:
     """Closing-line value of fee-clearing candidates (``clv-v2``), from stored observations.
 
@@ -910,8 +983,8 @@ def closing_line_report(
     resolved = _environment(environment or default_environment())
     if entered_after is not None:
         entered_after = entered_after.astimezone(UTC)  # one cache key per instant
-    key = (resolved, lookback_days, close_window_minutes, limit, entered_after)
-    memo = _report_memo((resolved, close_window_minutes, entered_after))
+    key = (resolved, lookback_days, close_window_minutes, limit, entered_after, venue)
+    memo = _report_memo((resolved, close_window_minutes, entered_after, venue))
     return _cached_report(
         key,
         lambda: ClosingLineReportDTO.model_validate(
@@ -922,6 +995,7 @@ def closing_line_report(
                 limit=limit,
                 entered_after=entered_after,
                 memo=memo,
+                venue=venue,
             )
         ),
     )

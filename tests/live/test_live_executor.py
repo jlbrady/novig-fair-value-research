@@ -905,3 +905,39 @@ async def test_without_a_breakdown_the_total_balance_is_used(live_store, trader)
     await executor(live_store, trader).cycle(NOW)
     assert len(trader.created) == 1
     assert not any(read[0] == "shard" for read in trader.reads)
+
+
+async def test_the_best_venue_paper_strategy_is_never_mirrored(live_store, trader):
+    """ssd-paper-ev-best is paper only on every venue: the executor ignores its trades."""
+
+    arm(live_store)
+    seed_signal(live_store, strategy_id="ssd-paper-ev-best")
+    await executor(live_store, trader).cycle(NOW)
+    assert trader.created == [] and orders(live_store) == []
+
+
+async def test_a_hung_novig_settlement_never_holds_up_the_trading_cycle(
+    live_store, trader, monkeypatch
+):
+    import asyncio
+    import time
+
+    from nfr import paper_best
+    from nfr.live import executor as executor_module
+
+    async def hang(*args, **kwargs):
+        await asyncio.sleep(3600)
+
+    monkeypatch.setattr(paper_best, "settle_novig_best", hang)
+    monkeypatch.setattr(executor_module, "NOVIG_SETTLE_TIMEOUT_SECONDS", 0.05)
+    arm(live_store)
+    seed_signal(live_store)
+    started = time.monotonic()
+
+    class KeyedNovig:
+        signer = object()
+
+    summary = await executor(live_store, trader, novig=KeyedNovig()).cycle(NOW)
+    assert time.monotonic() - started < 5
+    assert summary["status"] == "armed" and len(trader.created) == 1  # it still traded
+    assert "novig paper settlement: TimeoutError" in heartbeat(live_store)["last_error"]

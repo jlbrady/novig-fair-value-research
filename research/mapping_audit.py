@@ -23,6 +23,13 @@ Per scored contract side (latest census row for each ``kalshi_ticker`` x ``side`
 
 Settled paper trades: a won/lost result must agree with the venue result recorded in the
 settlement note and whether the selection was the contract's YES side.
+
+Paper-only venues (``derived/venue_census_rows.jsonl``, Novig): each side is re-derived from
+the venue's own market record in ``raw/novig_rest*.jsonl`` without the census code (VSIDE: a
+TOTAL outcome named "Over"/"Under", a SPREAD outcome is home iff its signed number equals the
+home-anchored strike; VLINE: the market's line equals the row's strike; VMID: the Pinnacle fair
+is within ``VENUE_MID_REJECT`` of the venue midpoint). Reported under ``venues`` only when venue
+rows exist, so the Kalshi report is unchanged.
 """
 
 from __future__ import annotations
@@ -40,6 +47,8 @@ from pathlib import Path
 from nfr.sports import ALIASES
 
 PRICE_WARN = Decimal("0.20")
+VENUE_MID_REJECT = Decimal("0.10")  # same threshold as research.venue_census
+SIGNED = re.compile(r"([+-]?\d+(?:\.\d+)?)\s*$")
 THREE_WAY = {"EPL", "UCL"}
 OUTCOMES = {"HOME", "AWAY", "DRAW"}
 DATE = re.compile(r"originally scheduled for ([A-Z][a-z]{2}) (\d{1,2}), (\d{4})")
@@ -212,6 +221,89 @@ def kalshi_contracts(raw_dir: Path, segments: int) -> dict[str, dict]:
     return found
 
 
+def novig_markets(raw_dir: Path, segments: int) -> dict[str, dict]:
+    files = sorted(raw_dir.glob("novig_rest-*.jsonl.gz"))[-segments:]
+    live = raw_dir / "novig_rest.jsonl"
+    found: dict[str, dict] = {}
+    for path in [*files, *([live] if live.exists() else [])]:
+        opener = gzip.open if path.suffix == ".gz" else open
+        with opener(path, "rt") as handle:
+            for line in handle:
+                try:
+                    record = json.loads(line)
+                    if record["metadata"].get("route") != "/v3/public/catalog/markets":
+                        continue
+                    payload = json.loads(record["payload"])
+                except (ValueError, KeyError, TypeError):
+                    continue
+                for market in payload.get("items") or []:
+                    found[market["marketId"]] = market
+    return found
+
+
+def check_venue_row(row: dict, market: dict | None) -> list[tuple[str, str]]:
+    """Independent re-derivation of one Novig row's side, line and price sanity."""
+
+    problems: list[tuple[str, str]] = []
+    gap = dec(row.get("mapping_midpoint_gap"))
+    if gap is not None and gap > VENUE_MID_REJECT:
+        problems.append(("VMID", f"Pinnacle fair {gap} from the Novig midpoint"))
+    if market is None:
+        return problems
+    kind, side = str(market.get("marketType")), str(row.get("side") or "").upper()
+    strike = dec(market.get("strike"))
+    if kind in {"SPREAD", "TOTAL"} and strike != dec(row.get("strike")):
+        problems.append(("VLINE", f"market line {strike} vs row strike {row.get('strike')}"))
+    outcome = next(
+        (
+            o
+            for o in market.get("outcomes") or []
+            if o.get("outcomeId") == row.get("venue_outcome_id")
+        ),
+        None,
+    )
+    if outcome is None:
+        problems.append(("VSIDE", "outcome id not in the market"))
+        return problems
+    name = str(outcome.get("name") or "")
+    if kind == "TOTAL":
+        derived = (
+            "OVER"
+            if name.lower().startswith("over")
+            else "UNDER"
+            if name.lower().startswith("under")
+            else None
+        )
+    elif kind == "SPREAD":
+        number = SIGNED.search(name)
+        derived = None if number is None else "HOME" if dec(number.group(1)) == strike else "AWAY"
+    else:
+        derived = side  # MONEY: abbreviations only; covered by VMID
+    if derived != side:
+        problems.append(("VSIDE", f"outcome {name!r} re-derives as {derived}, row says {side}"))
+    return problems
+
+
+def audit_venue_rows(data_dir: Path, limit: int, segments: int) -> dict | None:
+    path = data_dir / "derived" / "venue_census_rows.jsonl"
+    if not path.exists():
+        return None
+    latest: dict[tuple[str, str], dict] = {}
+    for row in latest_rows(path, limit):
+        if row.get("venue_ticker") and row.get("side"):
+            latest[(row["venue_ticker"], str(row["side"]).upper())] = row
+    markets = novig_markets(data_dir / "raw", segments)
+    problems: dict[str, list] = defaultdict(list)
+    for (ticker, side), row in latest.items():
+        for check, problem in check_venue_row(row, markets.get(ticker)):
+            problems[check].append({"market": ticker, "side": side, "problem": problem})
+    return {
+        "sides": len(latest),
+        "with_market_record": sum(1 for t, _ in latest if t in markets),
+        "problems": {k: {"count": len(v), "examples": v[:10]} for k, v in sorted(problems.items())},
+    }
+
+
 def audit_trades(db_path: Path) -> dict:
     connection = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     rows = connection.execute(
@@ -358,6 +450,9 @@ def main(argv=None) -> int:
             for check, items in sorted(problems.items())
         },
     }
+    venues = audit_venue_rows(args.data_dir, args.rows, args.segments)
+    if venues is not None:
+        report["venues"] = venues
     if args.db:
         report["settled_trades"] = audit_trades(args.db)
         if args.db_markets:
@@ -368,6 +463,7 @@ def main(argv=None) -> int:
     failed = any(c != "PRICE" for c in problems)
     failed |= bool((report.get("settled_trades") or {}).get("problems"))
     failed |= bool((report.get("stored_markets") or {}).get("problems"))
+    failed |= bool((report.get("venues") or {}).get("problems"))
     return 1 if failed else 0
 
 

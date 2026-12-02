@@ -15,6 +15,7 @@ from sqlalchemy import select
 
 from nfr.persistence import db
 from nfr.persistence.models import DemoTradeRow, EventRow
+from nfr.venues.filters import trade_strategy_clause, trade_venue_clause
 
 SETTLED = ("won", "lost", "push", "void", "closed")
 
@@ -33,10 +34,11 @@ def _environment_filter(statement, environment: str):
     return statement.where(DemoTradeRow.data_environment == environment)
 
 
-def _strategy_filter(statement, strategy_id: str | None):
-    if strategy_id:
-        return statement.where(DemoTradeRow.strategy_id == strategy_id)
-    return statement
+def _strategy_filter(statement, strategy_id: str | None, venue: str | None = None):
+    # Default views exclude opt-in strategies (nfr.venues.filters): unchanged results.
+    statement = statement.where(trade_strategy_clause(strategy_id, venue))
+    clause = trade_venue_clause(venue)
+    return statement if clause is None else statement.where(clause)
 
 
 def _expected_total(rows) -> str | None:
@@ -99,11 +101,19 @@ def _breakdown(rows, key_of, label: str) -> list[dict]:
     return result
 
 
-def summary(*, strategy_id: str | None = None, environment: str = "live", session=None) -> dict:
+def summary(
+    *,
+    strategy_id: str | None = None,
+    environment: str = "live",
+    venue: str | None = None,
+    session=None,
+) -> dict:
     """Counts and sums over the demo ledger, split by status."""
 
     def run(scoped) -> dict:
-        base = _strategy_filter(_environment_filter(select(DemoTradeRow), environment), strategy_id)
+        base = _strategy_filter(
+            _environment_filter(select(DemoTradeRow), environment), strategy_id, venue
+        )
         rows = scoped.scalars(base).all()
         settled = [row for row in rows if row.status in SETTLED]
         staked = sum((_zero(row.stake) for row in settled), Decimal(0))
@@ -226,6 +236,7 @@ def series(
     environment: str = "live",
     since: datetime | None = None,
     bucket: str = "day",
+    venue: str | None = None,
     session=None,
 ) -> list[dict]:
     """Cumulative realized P&L over settled trades, ordered by bucket start."""
@@ -234,7 +245,7 @@ def series(
         statement = _environment_filter(select(DemoTradeRow), environment).where(
             DemoTradeRow.status.in_(SETTLED), DemoTradeRow.closed_at.is_not(None)
         )
-        statement = _strategy_filter(statement, strategy_id)
+        statement = _strategy_filter(statement, strategy_id, venue)
         if since is not None:
             statement = statement.where(DemoTradeRow.closed_at >= since)
         buckets: dict[datetime, list] = {}

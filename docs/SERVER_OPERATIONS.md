@@ -88,6 +88,8 @@ have. Values are never printed; to see which names are set:
 | `LIVE_CONTROL_TOKEN` | **api only** | shared secret with Vercel; lets the website flip the arm switch (32+ chars) |
 | `LIVE_EXECUTION_ENABLED` | **executor only** | server switch: exactly `1` allows sending orders once armed |
 | `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY_PATH` | nobody (blanked everywhere) | legacy research key; should be unset/revoked |
+| `NOVIG_KEY_ID` | **executor only** | Novig key (Ed25519 or P-256); GET reads of Novig results for paper settlement. Key file `secrets/live/novig.pem` (`NOVIG_KEY_PATH` set by compose) |
+| `PROPHETX_API_KEY` | nobody (blanked everywhere) | ProphetX is fixtures only |
 
 `KALSHI_TRADE_KEY_PATH` is set by compose to `/run/secrets/live/kalshi-trade.pem` (the
 `secrets/live/` mount, read-only, executor only).
@@ -279,6 +281,29 @@ docker compose -f docker-compose.backend.yml up -d api runner executor
 `RESEARCH_API_TOKEN` (Vercel, Redeploy). The website shows "Offline" between the two steps.
 
 **Site password**: change `SITE_PASSWORD` on Vercel, Redeploy.
+
+## 8b. Paper-only venues (Novig) and the best-venue strategy
+
+Off by default. To enable after deploying a release that contains them:
+
+1. Novig key (optional; public reads cover pre-trade data): put the private key at
+   `secrets/live/novig.pem` (`chmod 600`), add `NOVIG_KEY_ID=<id>` to `.env`, then
+   `docker compose -f docker-compose.backend.yml up -d --force-recreate executor`.
+2. Runner flags: edit the runner `command` in `docker-compose.backend.yml` to
+   `runner-start --supervise --interval 60 --venues novig --worker "python -m
+   research.board_census --polls 1 --owls-limit 6 --rest-limit 40 --max-minutes 5 --paper
+   --venues novig --novig-limit 20 --best"`, then recreate the runner (Owls load unchanged).
+3. Novig opens paper positions only after `config/venue_fees.yaml` marks its fee schedule
+   verified and lists the leagues whose settlement rules are confirmed (both done 2026-12-02).
+4. ProphetX: add `prophetx` to the **worker's** `--venues` (`--venues novig,prophetx`; not to
+   `runner-start`, which has no ProphetX budget line because the runner makes no ProphetX
+   request). It reads `derived/prophetx_snapshot.json`; without that file the census records
+   `snapshot missing or stale` and opens nothing on ProphetX
+   (`docs/VENUE_VERIFICATION_NOVIG_PROPHETX.md` §9).
+
+Load: up to 20 Novig public reads per cycle (7,200 per 6 h budget line); raw capture of
+matched events and books only, roughly 15 MB/hour before hourly gzip rotation (~1 MB/hour
+after), plus `derived/venue_census_rows.jsonl` (rotated).
 
 ## 9. nginx
 

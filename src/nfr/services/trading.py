@@ -32,6 +32,7 @@ def _settle(
     settlement_source: str | None = None,
     settlement_observed_at: datetime | None = None,
     settlement_note: str | None = None,
+    fee_total: Decimal | None = None,
 ):
     if result not in SETTLEMENT_RESULTS:
         raise ValueError(f"unknown settlement result {result!r}")
@@ -51,7 +52,8 @@ def _settle(
     payout = quantity * settlement_price
     gross_pnl = payout - stake
     fee = Decimal(row.entry_fee_per_contract or 0)
-    net_pnl = gross_pnl - fee * quantity
+    # A commission venue charges on realized net winnings, known only at settlement.
+    net_pnl = gross_pnl - (Decimal(fee_total) if fee_total is not None else fee * quantity)
     return TradeSettlement(
         result=result,
         settlement_price=settlement_price,
@@ -83,9 +85,19 @@ def open_demo_trade(
     entry_available_liquidity: Decimal | None = None,
     entry_line_source: str | None = None,
     entry_expected_return: Decimal | None = None,
+    entry_fee_per_contract: Decimal | None = None,
+    venue: str | None = None,
+    fee_basis: str | None = None,
+    venue_ref: dict | None = None,
+    entry_alternatives: list | None = None,
     session=None,
 ) -> object:
-    """Open a simulated position at the opportunity's latest observed price."""
+    """Open a simulated position at the opportunity's latest observed price.
+
+    ``entry_fee_per_contract`` overrides the observation's fee when the strategy priced the
+    fee at a different position size (the $1 best-venue strategy); the other new keywords
+    are recorded only for that strategy. Omitted, behaviour is exactly as before.
+    """
     stake = Decimal(stake)
     if stake <= 0:
         raise ValueError("stake must be positive")
@@ -131,7 +143,11 @@ def open_demo_trade(
                     if entry_expected_return is not None
                     else observation.expected_return
                 ),
-                entry_fee_per_contract=observation.fee_per_contract,
+                entry_fee_per_contract=(
+                    entry_fee_per_contract
+                    if entry_fee_per_contract is not None
+                    else observation.fee_per_contract
+                ),
                 entry_source=entry_source or observation.source,
                 entry_observed_at=entry_observed_at or observation.observed_at,
                 entry_quote_age_seconds=(
@@ -145,12 +161,21 @@ def open_demo_trade(
                     else observation.available_liquidity
                 ),
                 entry_fees_total=(
-                    Decimal(observation.fee_per_contract or 0) * (stake / entry_price)
+                    Decimal(
+                        entry_fee_per_contract
+                        if entry_fee_per_contract is not None
+                        else observation.fee_per_contract or 0
+                    )
+                    * (stake / entry_price)
                 ),
                 execution_assumption=execution_assumption,
                 entry_line_source=entry_line_source
                 or (observation.allowances or {}).get("line_source"),
                 entry_observation_id=observation.observation_id,
+                venue=venue,
+                fee_basis=fee_basis,
+                venue_ref=venue_ref,
+                entry_alternatives=entry_alternatives,
                 settlement_status="pending",
                 data_environment=opportunity.data_environment,
             )
@@ -172,9 +197,14 @@ def settle_demo_trade(
     settlement_source: str | None = None,
     settlement_observed_at: datetime | None = None,
     settlement_note: str | None = None,
+    fee_total: Decimal | None = None,
     session=None,
 ) -> object:
-    """Settle a simulated position: ``won``/``lost``/``push``/``void``/``closed``."""
+    """Settle a simulated position: ``won``/``lost``/``push``/``void``/``closed``.
+
+    ``fee_total`` replaces ``entry fee × quantity`` for a venue that charges at settlement
+    (a commission on net winnings); omitted, the entry fee applies as before.
+    """
 
     def run(scoped):
         trades = TradeRepository(scoped)
@@ -193,6 +223,7 @@ def settle_demo_trade(
                 settlement_source=settlement_source,
                 settlement_observed_at=settlement_observed_at,
                 settlement_note=settlement_note,
+                fee_total=fee_total,
             ),
         )
 

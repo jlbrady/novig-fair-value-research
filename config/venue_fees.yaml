@@ -1,0 +1,63 @@
+# Per-venue fee schedules and settlement confirmations for the best-venue paper strategy
+# (ssd-paper-ev-best). Read 2026-12-01; see docs/VENUE_VERIFICATION_NOVIG_PROPHETX.md.
+#
+# An unverified fee schedule (fee_verified: false) or a league missing from
+# settlement_confirmed_leagues refuses paper entries on that venue: the venue still records
+# observations. Only the owner flips these after reviewing the sources.
+
+kalshi:
+  model: kalshi_quadratic          # nfr.kalshi.fee_per_contract with the series multiplier
+  fee_verified: true
+  fee_reviewed_on: 2026-12-01
+  source: https://docs.kalshi.com/getting_started/fee_rounding.md
+  schedule_version: kalshi-quadratic-0.07-cent-aligned
+  whole_contracts: true            # fractional trading is per-market and undocumented
+  settlement_confirmed_leagues: all  # nfr.sports.SETTLEMENT_POLICIES (reviewed)
+
+novig:
+  model: quadratic_taker           # c × P × (1 − P) × N per fill, rounded up to $0.00001
+  coefficient: "0.03"              # single-game pregame, effective 2026-12-01 (was 0)
+  rounding: "0.00001"
+  # Verified 2026-12-02 (owner approved): docs.novig.com/fees, /api/concepts/fees, the market
+  # schema and the Dec 1 changelog agree on 0.03 pregame / 0.06 live, taker only; live API
+  # markets report fee.preGame.coefficient "0.03" (107/107 sampled). The deprecated
+  # `charged: WHEN_LIVE` flag is documented as not meaning pregame is free. Rounding: docs
+  # differ (half-up vs up) by at most $0.00001 per fill; we round up (conservative).
+  fee_verified: true
+  fee_reviewed_on: 2026-12-02
+  source: https://docs.novig.com/fees
+  schedule_version: novig-2026-12-01
+  whole_contracts: false           # one qty unit = $0.01 of payout
+  # Settlement terms read 2026-12-02 from Novig's exchange (Ludlow Exchange) CFTC contract
+  # certifications, https://ludlow-filings.s3.us-east-1.amazonaws.com/<LEAGUE>-<type>-anchor-*.pdf
+  # (winner/spread/total for each league): NFL, NBA, NHL, NCAAF, NCAAB (NCAAM-*-3.0) "Full
+  # Game: inclusive of Overtime" (NHL shootout adds one goal to the winner, all contracts);
+  # MLB full game "inclusive of any extra innings"; ATP/WTA full match: after commencement a
+  # retirement or default goes to the player declared winner/advancing; EPL/UCL 90 minutes plus
+  # stoppage, extra time and penalties excluded. Same scope as nfr.sports.SETTLEMENT_POLICIES.
+  # Ties pay $0.50 each and voids settle at fair value: both are recorded as unresolved, never
+  # guessed (nfr.venues.novig.outcome_payout).
+  settlement_confirmed_leagues: [NFL, NBA, NHL, NCAAF, NCAAB, MLB, ATP, WTA, EPL, UCL]
+
+prophetx:
+  model: commission_on_net_winnings  # 2% of net winnings per market, charged at settlement
+  rate: "0.02"
+  # Verified 2026-12-02 (owner): the bet page states net winnings are subject to a 2% fee; the
+  # docs' default commission is "2% of net proceeds per market ... no fee at all if the market
+  # nets to zero or a loss"; the owner's three $1 fills show fee 0 at fill (commission model,
+  # not maker/taker). Settled 2026-12-02: COMMISSION $0.01 on a market netting $0.60 (both
+  # sides held) and $0.02 on $0.97 net: 2% of net per market, rounded to the cent.
+  fee_verified: true
+  fee_reviewed_on: 2026-12-02
+  source: https://docs.prophetx.co/docs/fees.md
+  schedule_version: prophetx-commission-2pct-net
+  whole_contracts: false
+  # Settlement terms read 2026-12-02 from ProphetX's CFTC product certifications
+  # (prophetx.co/lobby/t-c/filings): NFL, NBA and NHL Mainline, NCAA Football and NCAA D-I
+  # Men's Basketball Moneyline/Spread/Total contracts all settle "on the result including
+  # overtime" (NHL: regulation, overtime and any shootout; the shootout winner gets one goal;
+  # amended 2026-11-30 for team totals only). An NFL tie voids the moneyline, so NFL moneyline
+  # is refused (research.venue_census.prophetx_gap). MLB, tennis and soccer filings were not
+  # read: not confirmed. Results: ProphetX publishes none; positions settle from the Kalshi
+  # contract on the same game, type and exact half-point line (nfr.paper_best).
+  settlement_confirmed_leagues: [NFL, NBA, NHL, NCAAF, NCAAB]

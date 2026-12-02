@@ -240,6 +240,11 @@ class DemoTradeRow(TimestampMixin, Base):
     settlement_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
     data_environment: Mapped[str] = mapped_column(String(16), default="live", index=True)
+    # Best-venue paper strategy (ssd-paper-ev-best). NULL on every earlier trade (Kalshi).
+    venue: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    fee_basis: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    venue_ref: Mapped[dict[str, Any] | None] = mapped_column(JSONText, nullable=True)
+    entry_alternatives: Mapped[list | None] = mapped_column(JSONText, nullable=True)
 
 
 class PaperOrderRow(TimestampMixin, Base):

@@ -55,6 +55,8 @@ from nfr.three_way import is_three_way_league
 
 ARTIFACT_ROOT = Path(os.environ.get("PAPER_ARTIFACT_DIR", "data/derived"))
 ROWS = ARTIFACT_ROOT / "board_census_rows.jsonl"
+# Paper-only venue rows (research.venue_census), kept apart from the Kalshi provenance file.
+VENUE_ROWS = ARTIFACT_ROOT / "venue_census_rows.jsonl"
 OUT = ARTIFACT_ROOT / "board_census.json"
 MULTIPLIERS = ARTIFACT_ROOT / "fee_multiplier_table.json"
 SERIES_CURSOR = ARTIFACT_ROOT / "paper_series_cursor.json"
@@ -801,6 +803,77 @@ async def _read_market_page(client, budget, ticker, cursor, index, errors, retri
     return None
 
 
+async def _venue_and_best_step(
+    http,
+    store,
+    budget,
+    pairs,
+    rows,
+    stored_summary,
+    scored_at,
+    risk,
+    venues,
+    best,
+    database_url,
+    errors,
+    venue_runs,
+    best_runs,
+    step_errors,
+    index,
+):
+    """Paper-only venues and the best-venue strategy; failures never touch the Kalshi steps."""
+
+    from nfr.paper_best import process_best
+    from nfr.venues.fees import load_venue_fees
+    from nfr.venues.novig import NovigClient
+    from nfr.venues.prophetx import read_snapshot
+    from research.venue_census import collect_novig, novig_rows, prophetx_rows
+
+    vrows: list = []
+    venue_summary = {"outcomes": []}
+    try:
+        if "novig" in venues:
+            collected = await collect_novig(NovigClient(http, store), budget, pairs, errors)
+            vrows = novig_rows(
+                pairs, collected, scored_at, risk, load_venue_fees()["novig"], list(rows)
+            )
+        if "prophetx" in venues:
+            # Prices from the executor's snapshot (the key never leaves the executor): no
+            # request from the runner. A missing or stale snapshot is reported, not guessed.
+            snapshot = await asyncio.to_thread(read_snapshot, now=scored_at)
+            if snapshot is None:
+                errors.append({"venue": "prophetx", "error": "snapshot missing or stale"})
+            vrows = vrows + prophetx_rows(
+                pairs, snapshot, scored_at, risk, load_venue_fees()["prophetx"], list(rows)
+            )
+        if venues:
+            await asyncio.to_thread(append_rows, vrows, VENUE_ROWS)
+            venue_summary = await asyncio.to_thread(
+                persist_scan_rows, vrows, database_url=database_url
+            )
+        venue_runs.append({"rows": len(vrows), "persisted": venue_summary.get("observations")})
+    except Exception as error:  # noqa: BLE001 - a venue never fails the Kalshi steps silently
+        message = f"{type(error).__name__}: {str(error)[:160]}"
+        venue_runs.append({"error": message})
+        step_errors.append({"poll": index, "step": "venues", "error": message})
+        vrows, venue_summary = [], {"outcomes": []}
+    if best and stored_summary is not None:
+        try:
+            best_runs.append(
+                await asyncio.to_thread(
+                    process_best,
+                    list(rows) + list(vrows),
+                    list(stored_summary["outcomes"]) + list(venue_summary["outcomes"]),
+                    now=scored_at,
+                    database_url=database_url,
+                )
+            )
+        except Exception as error:  # noqa: BLE001
+            message = f"{type(error).__name__}: {str(error)[:160]}"
+            best_runs.append({"error": message})
+            step_errors.append({"poll": index, "step": "best", "error": message})
+
+
 async def run(
     polls=1,
     interval=60.0,
@@ -811,8 +884,15 @@ async def run(
     persist=True,
     paper=False,
     database_url=None,
+    venues=(),
+    novig_limit=0,
+    best=False,
 ):
     """Poll the board ``polls`` times; every request is reserved before it is made.
+
+    ``venues`` (e.g. ``("novig",)``) adds paper-only venue rows priced against the same
+    Pinnacle quotes, capped by ``novig_limit`` reads; ``best`` runs the $1 best-venue paper
+    strategy (``nfr.paper_best``). Both default off, leaving the Kalshi cycle as it was.
 
     Finished rows are appended to the JSONL provenance artifact *and* handed to the durable
     store through the service layer (``nfr.pipeline.persist_scan_rows``); the quant functions
@@ -829,7 +909,12 @@ async def run(
     configured_leagues = list(dict.fromkeys(leagues))
     supported_series = census_series(configured_leagues)
     seconds = max_minutes * 60 if max_minutes else polls * interval + 120
-    budget = RequestBudget({"owls": owls_limit, "kalshi_rest": rest_limit}, seconds)
+    limits = {"owls": owls_limit, "kalshi_rest": rest_limit}
+    if "novig" in venues:
+        limits["novig_rest"] = novig_limit
+    budget = RequestBudget(limits, seconds)
+    venue_runs: list = []
+    best_runs: list = []
     all_rows, all_quotes, errors, retries, stored = [], [], [], [], []
     provider_events = {}
     provider_failures = {}
@@ -1014,6 +1099,31 @@ async def run(
                             message = f"{type(error).__name__}: {str(error)[:160]}"
                             maker_cycles.append({"error": message})
                             step_errors.append({"poll": index, "step": "maker", "error": message})
+                if venues or best:
+                    await _venue_and_best_step(
+                        http,
+                        store,
+                        budget,
+                        pairs,
+                        rows,
+                        stored_summary,
+                        scored_at,
+                        risk,
+                        venues,
+                        best,
+                        database_url,
+                        errors,
+                        venue_runs,
+                        best_runs,
+                        step_errors,
+                        index,
+                    )
+                if paper:
+                    from nfr.paper_best import BEST_STRATEGY_ID
+
+                    strategy_ids = (PAPER_STRATEGY_ID, MAKER_STRATEGY_ID) + (
+                        (BEST_STRATEGY_ID,) if best else ()
+                    )
                     try:
                         settlements.append(
                             await settle_open_paper_trades(
@@ -1022,13 +1132,35 @@ async def run(
                                 database_url=database_url,
                                 now=scored_at,
                                 cursor_path=SETTLEMENT_CURSOR,
-                                strategy_ids=(PAPER_STRATEGY_ID, MAKER_STRATEGY_ID),
+                                strategy_ids=strategy_ids,
                             )
                         )
                     except Exception as error:  # noqa: BLE001
                         message = f"{type(error).__name__}: {str(error)[:160]}"
                         settlements.append({"error": message})
                         step_errors.append({"poll": index, "step": "settlement", "error": message})
+                    if best:
+                        from nfr.paper_best import settle_from_kalshi_equivalent
+
+                        try:
+                            settlements.append(
+                                {
+                                    "strategy_id": BEST_STRATEGY_ID,
+                                    "venues": ["novig", "prophetx"],
+                                    **await settle_from_kalshi_equivalent(
+                                        client,
+                                        budget=budget,
+                                        database_url=database_url,
+                                        now=scored_at,
+                                    ),
+                                }
+                            )
+                        except Exception as error:  # noqa: BLE001
+                            message = f"{type(error).__name__}: {str(error)[:160]}"
+                            settlements.append({"venues": ["novig", "prophetx"], "error": message})
+                            step_errors.append(
+                                {"poll": index, "step": "venue_settlement", "error": message}
+                            )
             if index + 1 < polls:
                 await asyncio.sleep(interval)
     # Retain urgency hints for leagues deferred this cycle; replace hints for every
@@ -1070,6 +1202,8 @@ async def run(
         "persisted": stored,
         "paper": paper_entries,
         "maker": maker_cycles,
+        **({"venues": venue_runs} if venues else {}),
+        **({"best": best_runs} if best else {}),
         "opportunity_sweeps": sweeps,
         "settlements": settlements,
         # Any failed store/paper/settlement step fails the cycle for the runner (bug hunt H2).
@@ -1159,11 +1293,27 @@ def main(argv=None):
         help="after persistence, apply ssd-paper-ev and poll open paper settlements",
     )
     parser.add_argument(
+        "--venues",
+        default="",
+        help="paper-only venues priced against the same Pinnacle quotes: novig, prophetx",
+    )
+    parser.add_argument("--novig-limit", type=int, default=0, help="Novig reads per cycle")
+    parser.add_argument(
+        "--best",
+        action="store_true",
+        help="run the $1 best-venue paper strategy ssd-paper-ev-best (needs --paper)",
+    )
+    parser.add_argument(
         "--database-url",
         default=None,
         help="override DATABASE_URL for this run (scratch store during verification)",
     )
     args = parser.parse_args(argv)
+    unknown = {v for v in args.venues.split(",") if v} - {"novig", "prophetx"}
+    if unknown:
+        parser.error(f"unknown venue(s) {sorted(unknown)}; paper venues are novig, prophetx")
+    if args.best and not args.paper:
+        parser.error("--best runs inside the paper step; add --paper")
     if args.paper and args.no_persist:
         parser.error("--paper requires durable persistence; do not combine it with --no-persist")
     leagues = tuple(args.league) or DEFAULT_LEAGUES
@@ -1178,6 +1328,9 @@ def main(argv=None):
             persist=not args.no_persist,
             paper=args.paper,
             database_url=args.database_url,
+            venues=tuple(v for v in args.venues.split(",") if v),
+            novig_limit=args.novig_limit,
+            best=args.best,
         )
     )
     print(

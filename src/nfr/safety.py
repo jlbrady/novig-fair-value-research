@@ -76,10 +76,15 @@ def credential_exposure(environ=None) -> dict[str, bool]:
     env = os.environ if environ is None else environ
     key_path = (env.get("KALSHI_PRIVATE_KEY_PATH") or "").strip()
     trade_path = (env.get("KALSHI_TRADE_KEY_PATH") or "").strip()
+    novig_path = (env.get("NOVIG_KEY_PATH") or "").strip()
     return {
         "kalshi_key_id": bool((env.get("KALSHI_API_KEY_ID") or "").strip()),
         "kalshi_private_key": bool(key_path) and Path(key_path).is_file(),
         "kalshi_trade_key_id": bool((env.get("KALSHI_TRADE_KEY_ID") or "").strip()),
         "kalshi_trade_key": bool(trade_path) and Path(trade_path).is_file(),
+        # Paper-only venues (nfr.venues): GET-only use, but the keys can trade.
+        "novig_key_id": bool((env.get("NOVIG_KEY_ID") or "").strip()),
+        "novig_key": bool(novig_path) and Path(novig_path).is_file(),
+        "prophetx_api_key": bool((env.get("PROPHETX_API_KEY") or "").strip()),
         "odds_api_key": bool((env.get("ODDS_API_KEY") or "").strip()),
     }

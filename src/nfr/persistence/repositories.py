@@ -27,6 +27,7 @@ from nfr.persistence.records import (
     TradeFilters,
     TradeSettlement,
 )
+from nfr.venues.filters import market_venue_clause, trade_strategy_clause
 
 
 def _get_by_identity(session: Session, row_class, identity_key: str):
@@ -256,6 +257,9 @@ class OpportunityRepository:
             statement = statement.where(OpportunityRow.first_detected_at >= filters.detected_after)
         if filters.detected_before:
             statement = statement.where(OpportunityRow.first_detected_at <= filters.detected_before)
+        venue_clause = market_venue_clause(self.session, filters.venue)
+        if venue_clause is not None:
+            statement = statement.where(venue_clause)
         total = self.session.scalar(select(func.count()).select_from(statement.subquery()))
         rows = self.session.execute(
             # Immutable sort key with a unique tiebreaker (bug hunt H9): last_detected_at
@@ -330,7 +334,11 @@ class OpportunityRepository:
             result[opportunity_id]["best_observed_at"] = best_at
         for opportunity_id, trades in self.session.execute(
             select(DemoTradeRow.opportunity_id, func.count())
-            .where(DemoTradeRow.opportunity_id.in_(opportunity_ids))
+            .where(
+                DemoTradeRow.opportunity_id.in_(opportunity_ids),
+                # Default views exclude opt-in strategies (nfr.venues.filters).
+                trade_strategy_clause(None),
+            )
             .group_by(DemoTradeRow.opportunity_id)
         ):
             result[opportunity_id]["trade_count"] = int(trades)
@@ -444,6 +452,7 @@ class ObservationRepository:
         environment: str = "live",
         observed_after: datetime | None = None,
         observed_before: datetime | None = None,
+        venue: str | None = None,
         limit: int,
         offset: int,
     ):
@@ -473,6 +482,7 @@ class ObservationRepository:
             event_filters.append(EventRow.sport == sport)
         if league:
             event_filters.append(EventRow.league == league)
+        venue_clause = market_venue_clause(self.session, venue)
 
         statement = (
             select(ObservationRow, MarketRow, EventRow)
@@ -480,16 +490,25 @@ class ObservationRepository:
             .join(EventRow, EventRow.event_id == MarketRow.event_id)
             .where(*filters, *event_filters)
         )
+        if venue_clause is not None:
+            statement = statement.where(venue_clause)
         if event_filters:
             total = self.session.scalar(select(func.count()).select_from(statement.subquery()))
         else:
             # Market and event rows always exist (foreign keys), so without a sport/league
-            # filter the joins cannot drop rows: count the observations alone.
-            total = self.session.scalar(
-                select(func.count()).select_from(
-                    select(ObservationRow.observation_id).where(*filters).subquery()
+            # filter the joins cannot drop rows: count the observations alone (the 2026-11-18
+            # latency fix). A venue filter keeps that cost: it narrows by the few market ids
+            # of the venue (or excludes the few non-Kalshi ones) through the market_id index.
+            count = select(ObservationRow.observation_id).where(*filters)
+            if venue_clause is not None:
+                count = count.where(
+                    ObservationRow.market_id.in_(select(MarketRow.market_id).where(venue_clause))
+                    if (venue or "kalshi").lower() != "kalshi"
+                    else ObservationRow.market_id.not_in(
+                        select(MarketRow.market_id).where(MarketRow.venue != "kalshi")
+                    )
                 )
-            )
+            total = self.session.scalar(select(func.count()).select_from(count.subquery()))
         rows = self.session.execute(
             statement.order_by(
                 ObservationRow.observed_at.desc(), ObservationRow.observation_id.desc()
@@ -546,6 +565,10 @@ class TradeRepository:
                 entry_observation_id=record.entry_observation_id,
                 entry_audit=record.entry_audit,
                 settlement_status=record.settlement_status,
+                venue=record.venue,
+                fee_basis=record.fee_basis,
+                venue_ref=record.venue_ref,
+                entry_alternatives=record.entry_alternatives,
                 is_simulated=True,
                 data_environment=record.data_environment,
             )
@@ -584,8 +607,9 @@ class TradeRepository:
             statement = statement.where(EventRow.sport == filters.sport)
         if filters.event_id:
             statement = statement.where(DemoTradeRow.event_id == filters.event_id)
-        if filters.strategy_id:
-            statement = statement.where(DemoTradeRow.strategy_id == filters.strategy_id)
+        statement = statement.where(trade_strategy_clause(filters.strategy_id, filters.venue))
+        if filters.venue and filters.venue != "all":
+            statement = statement.where(MarketRow.venue == filters.venue.lower())
         if filters.opened_after:
             statement = statement.where(DemoTradeRow.opened_at >= filters.opened_after)
         if filters.opened_before:

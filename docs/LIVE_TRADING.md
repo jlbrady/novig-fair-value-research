@@ -124,6 +124,12 @@ To stop: click **Paper** in the header (no password), or on the server
 make sending impossible regardless of the switch, remove `LIVE_EXECUTION_ENABLED` and recreate
 the executor, or revoke the key in Kalshi (`SERVER_OPERATIONS.md` §5).
 
+## Paper-only Novig settlement in the executor (2026-12-01)
+
+The executor also settles open **Novig paper positions** of `ssd-paper-ev-best` once a minute
+with GET reads (signed with the executor-only Novig key when present, else public). It never
+places a Novig order, and it never mirrors `ssd-paper-ev-best` to Kalshi.
+
 ## Known limitations (v1.0.0)
 
 * **RSA keys only.** Kalshi supports Ed25519 (its default) and RSA; the signer implements RSA-PSS
