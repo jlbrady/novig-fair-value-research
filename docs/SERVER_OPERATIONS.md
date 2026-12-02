@@ -88,7 +88,8 @@ have. Values are never printed; to see which names are set:
 | `LIVE_CONTROL_TOKEN` | **api only** | shared secret with Vercel; lets the website flip the arm switch (32+ chars) |
 | `LIVE_EXECUTION_ENABLED` | **executor only** | server switch: exactly `1` allows sending orders once armed |
 | `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY_PATH` | nobody (blanked everywhere) | legacy research key; should be unset/revoked |
-| `NOVIG_KEY_ID` | **executor only** | Novig key (Ed25519 or P-256); GET reads of Novig results for paper settlement. Key file `secrets/live/novig.pem` (`NOVIG_KEY_PATH` set by compose) |
+| `NOVIG_KEY_ID` | **executor only** | Novig **read-only** key (`management::read`, minted from the owner's management key, which never goes to the server); GET reads of Novig results for paper settlement. Key file `secrets/live/novig.pem` (`NOVIG_KEY_PATH` set by compose) |
+| `PROPHETX_PAPER_PRICES` | executor (optional) | `0` turns the ProphetX paper price reader off; unset = on when `secrets/live/prophetx.json` exists |
 | `PROPHETX_API_KEY` | nobody (blanked everywhere) | ProphetX is fixtures only |
 
 `KALSHI_TRADE_KEY_PATH` is set by compose to `/run/secrets/live/kalshi-trade.pem` (the
@@ -295,11 +296,10 @@ Off by default. To enable after deploying a release that contains them:
    --venues novig --novig-limit 20 --best"`, then recreate the runner (Owls load unchanged).
 3. Novig opens paper positions only after `config/venue_fees.yaml` marks its fee schedule
    verified and lists the leagues whose settlement rules are confirmed (both done 2026-12-02).
-4. ProphetX: add `prophetx` to the **worker's** `--venues` (`--venues novig,prophetx`; not to
-   `runner-start`, which has no ProphetX budget line because the runner makes no ProphetX
-   request). It reads `derived/prophetx_snapshot.json`; without that file the census records
-   `snapshot missing or stale` and opens nothing on ProphetX
-   (`docs/VENUE_VERIFICATION_NOVIG_PROPHETX.md` §9).
+4. ProphetX (on since 2026-12-02): the worker has `--venues novig,prophetx` (not
+   `runner-start`: the runner makes no ProphetX request). The executor writes
+   `derived/prophetx_snapshot.json` from `secrets/live/prophetx.json`; without a fresh snapshot
+   the census records `snapshot missing or stale` and opens nothing on ProphetX.
 
 Load: up to 20 Novig public reads per cycle (7,200 per 6 h budget line); raw capture of
 matched events and books only, roughly 15 MB/hour before hourly gzip rotation (~1 MB/hour

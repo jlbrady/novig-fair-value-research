@@ -7,6 +7,11 @@ same version number when the two ship together.
 ## Unreleased
 
 ### Added
+- ProphetX paper prices on (owner approval): executor-side reader (login + three GET read
+  endpoints, 1.1 s apart) writes a market-data snapshot the census reads; funds-route tripwire
+  for every venue ("strictly prohibit adding funds").
+- Reviewed college team-name table for Novig and ProphetX (`nfr.venues.team_names`).
+- Novig prices from the market listing's best bids: no per-market book reads.
 - Paper-only venues Novig and ProphetX and the $1 best-venue paper strategy
   `ssd-paper-ev-best` 1.0.0, all off by default (`--venues novig --novig-limit 20 --best`).
   Default API responses are unchanged (new data behind `venue` / `strategy_id`);

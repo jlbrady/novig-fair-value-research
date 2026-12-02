@@ -860,7 +860,20 @@ async def serve(
             trader=trader, database_url=database_url, key_problem=problem, novig=novig
         )
         logger.info("live executor started: key loaded=%s", signer is not None)
+        # Paper-only ProphetX prices (nfr.venues.prophetx): login + GET reads with the
+        # executor-only key, written as a market-data snapshot for the runner's census. A
+        # separate task, so its paced reads never delay a trading cycle.
+        from nfr.venues.prophetx import load_reader, snapshot_loop
+
+        prophetx, prophetx_problem = load_reader(http)
+        prophetx_task = (
+            asyncio.create_task(snapshot_loop(prophetx)) if prophetx is not None else None
+        )
+        logger.info("prophetx paper prices: %s", prophetx_problem or "reader started")
         while True:
+            if prophetx_task is not None and prophetx_task.done():
+                logger.error("prophetx snapshot task stopped; restarting")
+                prophetx_task = asyncio.create_task(snapshot_loop(prophetx))
             try:
                 await executor.cycle()
             except Exception:

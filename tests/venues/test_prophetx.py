@@ -513,3 +513,113 @@ def test_both_sides_of_a_market_share_one_mapping_verdict(monkeypatch):
     assert [r["side"] for r in rows] == ["OVER", "UNDER"]
     assert rows[0]["mapping_ok"] is rows[1]["mapping_ok"] is True
     assert rows[0]["mapping_midpoint_gap"] == rows[1]["mapping_midpoint_gap"]
+
+
+# -- the executor-side reader (fake HTTP; no network) -------------------------------------------
+
+
+class FakeResponse:
+    def __init__(self, status, data):
+        self.status_code, self._data = status, data
+
+    def json(self):
+        return {"data": self._data}
+
+
+class FakeProphetX:
+    """Serves the real fixture; records every call."""
+
+    def __init__(self, *, expire_in=1200, statuses=None):
+        self.calls, self.expire_in, self.statuses = [], expire_in, statuses or {}
+
+    async def post(self, url, json):
+        self.calls.append(("POST", url.rsplit("/partner", 1)[1]))
+        return FakeResponse(
+            200, {"access_token": "tok", "access_expire_time": 1_000_000 + self.expire_in}
+        )
+
+    async def get(self, url, params, headers):
+        path = url.rsplit("/partner", 1)[1]
+        self.calls.append(("GET", path))
+        assert headers == {"Authorization": "Bearer tok"}
+        if path in self.statuses:
+            return FakeResponse(self.statuses[path], None)
+        if path == "/mm/get_tournaments":
+            return FakeResponse(200, {"tournaments": [{"name": "NBA", "id": 132}]})
+        if path == "/mm/get_sport_events":
+            return FakeResponse(200, {"sport_events": [e["event"] for e in FIXTURE["events"]]})
+        return FakeResponse(
+            200, {str(e["event"]["event_id"]): e["markets"] for e in FIXTURE["events"]}
+        )
+
+
+def reader_for(http):
+    from nfr.venues.prophetx import ProphetXReader
+
+    slept = []
+
+    async def sleep(seconds):
+        slept.append(seconds)
+
+    reader = ProphetXReader(
+        http, {"access_key": "a", "secret_key": "s"}, sleep=sleep, clock=lambda: 1_000_000
+    )
+    return reader, slept
+
+
+async def test_the_reader_logs_in_once_and_reads_three_endpoints_paced():
+    http = FakeProphetX()
+    reader, slept = reader_for(http)
+    data = await reader.snapshot(now=NOW)
+    assert http.calls == [
+        ("POST", "/auth/login"),
+        ("GET", "/mm/get_tournaments"),
+        ("GET", "/mm/get_sport_events"),
+        ("GET", "/v4/mm/get_multiple_markets"),
+    ]
+    assert slept and all(s >= 1.1 for s in slept)  # one request per second per endpoint
+    events = data["leagues"]["NBA"]
+    assert [e["home_team"] for e in events][:1] == ["Boston Celtics"]
+    text = json.dumps(data)
+    assert "tok" not in text and '"s"' not in text and "secret" not in text
+
+
+async def test_an_expiring_session_logs_in_again_and_a_401_drops_it():
+    http = FakeProphetX(expire_in=60)  # inside the refresh margin: every read re-logs in
+    reader, _ = reader_for(http)
+    await reader.snapshot(now=NOW)
+    assert sum(1 for c in http.calls if c[0] == "POST") >= 2
+    http = FakeProphetX(statuses={"/mm/get_sport_events": 401})
+    reader, _ = reader_for(http)
+    data = await reader.snapshot(now=NOW)
+    assert data["errors"] and reader._token is None
+
+
+async def test_the_reader_refuses_any_path_outside_the_read_list():
+    from nfr.venues.prophetx import ProphetXReadError
+
+    reader, _ = reader_for(FakeProphetX())
+    for path in ("/v4/mm/submit_order", "/v4/mm/cancel_all_orders", "/partner/wallet/deposit"):
+        with pytest.raises(ProphetXReadError):
+            await reader._get(path, {})
+
+
+async def test_a_429_is_reported_per_league_not_raised():
+    http = FakeProphetX(statuses={"/v4/mm/get_multiple_markets": 429})
+    reader, _ = reader_for(http)
+    data = await reader.snapshot(now=NOW)
+    assert data["leagues"]["NBA"] == [] and "429" in data["errors"][0]["error"]
+
+
+def test_the_reader_is_on_with_a_key_file_and_off_only_by_the_owner_switch(tmp_path, monkeypatch):
+    from nfr.venues import prophetx
+
+    key = tmp_path / "prophetx.json"
+    monkeypatch.setenv("PROPHETX_KEY_PATH", str(key))
+    assert prophetx.load_reader(object(), {})[1] == "no ProphetX key file"
+    key.write_text(json.dumps({"access_key": "a", "secret_key": "s"}))
+    assert prophetx.load_reader(object(), {})[0] is not None
+    reader, reason = prophetx.load_reader(object(), {"PROPHETX_PAPER_PRICES": "0"})
+    assert reader is None and "off" in reason
+    key.write_text("{not json")
+    assert prophetx.load_reader(object(), {})[1] == "ProphetX key file unreadable"
