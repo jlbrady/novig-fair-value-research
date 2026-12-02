@@ -278,3 +278,43 @@ league per cycle + markets for matched events only (≈ 5–20 calls/cycle, ≤ 
 capture of matched books only ≈ 5–15 KB per book → roughly 20–60 MB/hour before gzip
 (~1–3 MB/hour after rotation). ProphetX: none until a key exists. Owls: unchanged (asserted by
 test).
+
+## 8. ProphetX feasibility check with a trading key (2026-12-02)
+
+Owner's self-serve Trading API key, stored at `secrets/live/prophetx.json` (executor-only
+mount). Checks were one login (`POST /partner/auth/login`, a session, not an order) and GET reads,
+run from inside the executor container at <= 1 request/second. No order route was called.
+
+**Measured**
+- Rate limit: the key answers `429 ... please send only 1 requests/second`. Docs: the default
+  tier for self-serve keys is "1 request/second on almost every endpoint", batch order endpoints
+  disabled; the next tier is 10 RPS on order/history endpoints, granted after "at least 500 placed
+  orders spread across 24+ hours" in the sandbox and a review (marketmaking@prophetexchange.com).
+- Data cost: 13 GETs read the full pregame slates of NFL (14 events, 2,514 markets), NBA (4),
+  NHL (3), College Football (19) and Premier League (19) via `get_multiple_markets` (<= 50 events
+  per call). A paper cycle needs ~2 reads per league, ~10-12 s at 1 RPS: feasible. WebSocket
+  event channels (`v2.market_selections`, cap ~400 channels per socket) would remove polling.
+- Depth at the best price (USD stake available): median $397 NFL, $83 NBA, $185 NHL, $252 CFB,
+  $201 EPL; a $1 position is negligible. Minimum order $1 (docs).
+- Price ladder: 555 integer American prices, every 1 between -101..-130 and +100..+130, up to
+  +/-25000.
+- Active tournaments: 45 (NFL, NBA, NHL, College Football, College Basketball, Premier League and
+  22 other soccer leagues, tennis, UFC...). MLB/UCL/ATP/WTA not active today.
+- Fee-adjusted prices: **absent** from the trading API (`adjusted_price` null); the affiliate
+  market-data API that carries them returned 401 to the trading key.
+- Account history: 0 trades, 0 COMMISSION/FEE wallet transactions.
+
+**Documented (docs.prophetx.co)**
+- Fees: `commission` or `maker_taker`, per account, no rate endpoint. The reconciliation page
+  gives the **default**: commission "charged at settlement as a percentage (default 2%) of net
+  proceeds per market", "no fee at all if the market nets to zero or a loss", "platform
+  defaults; a specific account can differ". This matches the config's
+  `commission_on_net_winnings` 0.02 if the account is on the default.
+- Results: **no public result feed**. Winners appear only on one's own orders
+  (`winning_status`); market and sport-event payloads carry no winner; ended events are unlisted.
+- House rules (overtime, soccer regulation, tennis retirements): not documented. Announced but
+  delayed: ties at $0.50 and voids at fair value on non-pushable markets.
+- Terms of Use v1.0 (2026-06-10) 3.5: programmatic trading "via the ProphetX API ... is
+  available to all Users"; 2.5.8 bars users to "scrape, build databases or otherwise create
+  permanent copies of any content derived from the Service", which bears on storing ProphetX
+  prices in the research store.
