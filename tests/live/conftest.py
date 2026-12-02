@@ -128,6 +128,9 @@ def armed(url: str) -> bool:
         return control.read_control(session).armed
 
 
+DEEP_BOOK = {"yes_dollars": [["0.9900", "100000.00"]], "no_dollars": [["0.9900", "100000.00"]]}
+
+
 class FakeTrader:
     """Records every call. ``responses`` is consumed per create_order call: a dict is a 201
     body, a ``VenueError`` is raised."""
@@ -149,6 +152,9 @@ class FakeTrader:
         self.position_list: list[dict] = []
         self.markets: dict[str, dict] = {}
         self.reads: list[tuple] = []
+        # Order books by ticker. By default a deep book on both sides (every contract on offer
+        # at 0.01), so tests that do not care about the pre-send book check behave as before.
+        self.books: dict[str, dict | Exception] = {}
 
     async def create_order(self, order):
         self.created.append(order)
@@ -191,6 +197,13 @@ class FakeTrader:
         return self.balance_value, (
             {0: self.balance_value} if self.balance_value is not None else {}
         )
+
+    async def orderbook(self, ticker):
+        self.reads.append(("orderbook", ticker))
+        book = self.books.get(ticker, DEEP_BOOK)
+        if isinstance(book, Exception):
+            raise book
+        return book
 
     async def market_exchange_index(self, ticker):
         self.reads.append(("shard", ticker))

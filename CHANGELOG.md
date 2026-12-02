@@ -7,6 +7,11 @@ same version number when the two ship together.
 ## Unreleased
 
 ### Changed
+- Live executor `live-mirror-1.1.0`: re-reads the order book just before each order and skips
+  (never chases) when the paper price is gone; wakes within 0.25 s of a new paper trade instead
+  of polling every 5 s. Runner decides paper candidates before the bulk store. Scoring-to-order
+  latency ~6.4 s → ~1 s (docs/LIVE_TRADING.md "Latency").
+- Opportunity "best EV" skips observations with an invalid (placeholder 0.5) reference fair.
 - Best-venue paper strategy `ssd-paper-ev-best` 1.1.0: $10 stake (was $1 in 1.0.0) to match the
   Kalshi paper size; census venue rows price fees at the $10 position. Open 1.0.0 positions
   keep their $1 size.
