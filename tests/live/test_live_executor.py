@@ -130,7 +130,7 @@ async def test_an_armed_executor_mirrors_a_fresh_yes_signal(live_store, trader):
     assert row.fill_cost == D("0.86")  # conservative until reconciled
     assert row.max_cost <= limits.LIVE_STAKE
     assert row.fills_reconciled is False
-    assert ("balance",) in trader.reads
+    assert ("balances",) in trader.reads
 
 
 async def test_a_no_selection_sells_yes_at_the_complement(live_store, trader):
@@ -351,7 +351,7 @@ async def test_insufficient_balance_blocks(live_store):
     arm(live_store)
     seed_signal(live_store)
     await executor(live_store, trader).cycle(NOW)
-    assert trader.created == [] and "balance" in orders(live_store)[0].error
+    assert trader.created == [] and "holds $0.40" in orders(live_store)[0].error
 
 
 async def test_no_balance_read_means_no_orders(live_store, trader):
@@ -826,3 +826,82 @@ async def test_signals_without_profit_or_fee_evidence_are_skipped(
     seed_signal(live_store, expected=expected, fee=fee)
     await executor(live_store, trader).cycle(NOW)
     assert trader.created == [] and orders(live_store)[0].status == "skipped"
+
+
+# -- exchange shards (2026-12-01 incident: $25 on shard 0, NBA market on shard 3) -----------
+
+
+async def test_an_unfunded_market_shard_is_skipped_not_sent(live_store, trader):
+    """Replays the first live order: enough money in total, none on the market's shard."""
+
+    arm(live_store)
+    ticker = "KXNBATOTAL-26DEC01INDCLE-240"
+    seed_signal(live_store, ticker=ticker, price="0.4700")
+    trader.shard_balances = {0: D("25.0000"), 1: D(0), 2: D(0), 3: D(0)}
+    trader.market_shards[ticker] = 3
+    run = executor(live_store, trader)
+    await run.cycle(NOW)
+    assert trader.created == []  # never sent, so Kalshi never rejects it
+    [row] = orders(live_store)
+    assert row.status == "skipped"
+    assert "shard 3 holds $0" in row.error and "exchange-indexes" in row.error
+    assert run.consecutive_errors == 0 and armed(live_store)
+    assert heartbeat(live_store)["balances_by_shard"] == {
+        "0": "25.0000",
+        "1": "0",
+        "2": "0",
+        "3": "0",
+    }
+
+
+async def test_shard_skips_never_trip_the_automatic_stop(live_store, trader):
+    arm(live_store)
+    trader.shard_balances = {0: D("25"), 3: D(0)}
+    run = executor(live_store, trader)
+    for step in range(5):
+        ticker = f"KXNBAGAME-26DEC05S{step}-HOM"
+        trader.market_shards[ticker] = 3
+        seed_signal(live_store, ticker=ticker, created_at=NOW + timedelta(seconds=step * 5 - 1))
+        await run.cycle(NOW + timedelta(seconds=step * 5))
+    assert trader.created == [] and armed(live_store)
+    assert all(r.status == "skipped" for r in orders(live_store))
+
+
+async def test_a_funded_market_shard_is_sent(live_store, trader):
+    arm(live_store)
+    ticker = "KXNBATOTAL-26DEC01INDCLE-240"
+    seed_signal(live_store, ticker=ticker, price="0.4700")
+    trader.shard_balances = {0: D("10"), 3: D("15")}
+    trader.market_shards[ticker] = 3
+    await executor(live_store, trader).cycle(NOW)
+    assert len(trader.created) == 1 and ("shard", ticker) in trader.reads
+
+
+async def test_the_shard_must_also_cover_the_fee(live_store, trader):
+    arm(live_store)
+    seed_signal(live_store, price="0.5000")  # 2 contracts, $1.00
+    trader.shard_balances = {0: D("1.00")}
+    await executor(live_store, trader).cycle(NOW)
+    assert trader.created == [] and "plus fee" in orders(live_store)[0].error
+    seed_signal(live_store, price="0.5000", created_at=NOW + timedelta(seconds=2))
+    trader.shard_balances = {0: D("1.02")}
+    await executor(live_store, trader).cycle(NOW + timedelta(seconds=5))
+    assert len(trader.created) == 1
+
+
+async def test_a_market_without_a_known_shard_is_skipped(live_store, trader):
+    arm(live_store)
+    ticker = "KXNBAGAME-26DEC05X-HOM"
+    seed_signal(live_store, ticker=ticker)
+    trader.market_shards[ticker] = None
+    await executor(live_store, trader).cycle(NOW)
+    assert trader.created == [] and "no exchange shard" in orders(live_store)[0].error
+
+
+async def test_without_a_breakdown_the_total_balance_is_used(live_store, trader):
+    arm(live_store)
+    seed_signal(live_store)
+    trader.shard_balances = {}
+    await executor(live_store, trader).cycle(NOW)
+    assert len(trader.created) == 1
+    assert not any(read[0] == "shard" for read in trader.reads)

@@ -140,6 +140,10 @@ class FakeTrader:
         self.responses: list = []
         self.balance_value = None if balance is None else Decimal(balance)
         self.balance_error: VenueError | None = None
+        # Per-shard balances (exchange_index -> dollars) and each market's shard. By default
+        # everything is on shard 0, so tests that do not care about shards behave as before.
+        self.shard_balances: dict[int, Decimal] | None = None
+        self.market_shards: dict[str, int | None] = {}
         self.fills_by_order: dict[str, list[dict]] = {}
         self.orders_by_ticker: dict[str, list[dict]] = {}
         self.position_list: list[dict] = []
@@ -177,6 +181,20 @@ class FakeTrader:
         if self.balance_error:
             raise self.balance_error
         return self.balance_value
+
+    async def balances(self):
+        self.reads.append(("balances",))
+        if self.balance_error:
+            raise self.balance_error
+        if self.shard_balances is not None:
+            return self.balance_value, dict(self.shard_balances)
+        return self.balance_value, (
+            {0: self.balance_value} if self.balance_value is not None else {}
+        )
+
+    async def market_exchange_index(self, ticker):
+        self.reads.append(("shard", ticker))
+        return self.market_shards.get(ticker, 0)
 
     async def fills(self, order_id):
         self.reads.append(("fills", order_id))
