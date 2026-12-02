@@ -8,7 +8,7 @@ Fees are always computed at the **actual** position quantity. A schedule whose
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from decimal import ROUND_CEILING, Decimal
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 import yaml
@@ -18,6 +18,7 @@ from nfr.kalshi import fee_per_contract as kalshi_fee_per_contract
 
 CONFIG = Path("config/venue_fees.yaml")
 ONE = Decimal(1)
+CENT = Decimal("0.01")
 
 
 @dataclass(frozen=True)
@@ -114,5 +115,8 @@ def settlement_fee(
     commission venue (nothing on a loss, void or push), otherwise the fill fee as quoted."""
 
     if fees.model == "commission_on_net_winnings" and fees.rate is not None:
-        return fees.rate * max(Decimal(0), Decimal(payout) - Decimal(stake))
+        # Rounded to the cent: the owner's three ProphetX fills (2026-12-02) were charged
+        # $0.01 on $0.60 net and $0.02 on $0.97 net (2% = 0.012 and 0.0194).
+        commission = fees.rate * max(Decimal(0), Decimal(payout) - Decimal(stake))
+        return commission.quantize(CENT, rounding=ROUND_HALF_UP)
     return Decimal(quoted_total)

@@ -483,8 +483,6 @@ class ObservationRepository:
         if league:
             event_filters.append(EventRow.league == league)
         venue_clause = market_venue_clause(self.session, venue)
-        if venue_clause is not None:
-            event_filters.append(venue_clause)  # needs the market join, like sport/league
 
         statement = (
             select(ObservationRow, MarketRow, EventRow)
@@ -492,16 +490,25 @@ class ObservationRepository:
             .join(EventRow, EventRow.event_id == MarketRow.event_id)
             .where(*filters, *event_filters)
         )
+        if venue_clause is not None:
+            statement = statement.where(venue_clause)
         if event_filters:
             total = self.session.scalar(select(func.count()).select_from(statement.subquery()))
         else:
             # Market and event rows always exist (foreign keys), so without a sport/league
-            # filter the joins cannot drop rows: count the observations alone.
-            total = self.session.scalar(
-                select(func.count()).select_from(
-                    select(ObservationRow.observation_id).where(*filters).subquery()
+            # filter the joins cannot drop rows: count the observations alone (the 2026-11-18
+            # latency fix). A venue filter keeps that cost: it narrows by the few market ids
+            # of the venue (or excludes the few non-Kalshi ones) through the market_id index.
+            count = select(ObservationRow.observation_id).where(*filters)
+            if venue_clause is not None:
+                count = count.where(
+                    ObservationRow.market_id.in_(select(MarketRow.market_id).where(venue_clause))
+                    if (venue or "kalshi").lower() != "kalshi"
+                    else ObservationRow.market_id.not_in(
+                        select(MarketRow.market_id).where(MarketRow.venue != "kalshi")
+                    )
                 )
-            )
+            total = self.session.scalar(select(func.count()).select_from(count.subquery()))
         rows = self.session.execute(
             statement.order_by(
                 ObservationRow.observed_at.desc(), ObservationRow.observation_id.desc()
@@ -600,7 +607,7 @@ class TradeRepository:
             statement = statement.where(EventRow.sport == filters.sport)
         if filters.event_id:
             statement = statement.where(DemoTradeRow.event_id == filters.event_id)
-        statement = statement.where(trade_strategy_clause(filters.strategy_id))
+        statement = statement.where(trade_strategy_clause(filters.strategy_id, filters.venue))
         if filters.venue and filters.venue != "all":
             statement = statement.where(MarketRow.venue == filters.venue.lower())
         if filters.opened_after:

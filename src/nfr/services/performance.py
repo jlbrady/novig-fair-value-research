@@ -36,7 +36,7 @@ def _environment_filter(statement, environment: str):
 
 def _strategy_filter(statement, strategy_id: str | None, venue: str | None = None):
     # Default views exclude opt-in strategies (nfr.venues.filters): unchanged results.
-    statement = statement.where(trade_strategy_clause(strategy_id))
+    statement = statement.where(trade_strategy_clause(strategy_id, venue))
     clause = trade_venue_clause(venue)
     return statement if clause is None else statement.where(clause)
 

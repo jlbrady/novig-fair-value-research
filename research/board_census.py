@@ -834,7 +834,9 @@ async def _venue_and_best_step(
     try:
         if "novig" in venues:
             collected = await collect_novig(NovigClient(http, store), budget, pairs, errors)
-            vrows = novig_rows(pairs, collected, scored_at, risk, load_venue_fees()["novig"])
+            vrows = novig_rows(
+                pairs, collected, scored_at, risk, load_venue_fees()["novig"], list(rows)
+            )
         if "prophetx" in venues:
             # Prices from the executor's snapshot (the key never leaves the executor): no
             # request from the runner. A missing or stale snapshot is reported, not guessed.
@@ -1138,14 +1140,14 @@ async def run(
                         settlements.append({"error": message})
                         step_errors.append({"poll": index, "step": "settlement", "error": message})
                     if best:
-                        from nfr.paper_best import settle_prophetx_best
+                        from nfr.paper_best import settle_from_kalshi_equivalent
 
                         try:
                             settlements.append(
                                 {
                                     "strategy_id": BEST_STRATEGY_ID,
-                                    "venue": "prophetx",
-                                    **await settle_prophetx_best(
+                                    "venues": ["novig", "prophetx"],
+                                    **await settle_from_kalshi_equivalent(
                                         client,
                                         budget=budget,
                                         database_url=database_url,
@@ -1155,9 +1157,9 @@ async def run(
                             )
                         except Exception as error:  # noqa: BLE001
                             message = f"{type(error).__name__}: {str(error)[:160]}"
-                            settlements.append({"venue": "prophetx", "error": message})
+                            settlements.append({"venues": ["novig", "prophetx"], "error": message})
                             step_errors.append(
-                                {"poll": index, "step": "prophetx_settlement", "error": message}
+                                {"poll": index, "step": "venue_settlement", "error": message}
                             )
             if index + 1 < polls:
                 await asyncio.sleep(interval)

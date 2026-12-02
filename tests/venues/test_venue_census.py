@@ -80,6 +80,19 @@ def test_market_match_needs_the_exact_type_and_line():
     assert match_market(canonical("MONEY", None), FIXTURE["markets"])["marketType"] == "MONEY"
 
 
+def kalshi_row(market, ticker="KXNFLSPREAD-26DEC06DALSEA-SEA7", yes_side="HOME"):
+    return {
+        "league": market.event.league,
+        "home_team": market.event.home_team,
+        "away_team": market.event.away_team,
+        "scheduled_start": market.event.scheduled_start.isoformat(),
+        "market_type": market.market_type,
+        "strike": str(market.strike) if market.strike is not None else None,
+        "kalshi_ticker": ticker,
+        "yes_side": yes_side,
+    }
+
+
 def test_novig_rows_price_both_sides_from_the_bids_only_book():
     market = canonical()
     rows = novig_rows(
@@ -88,6 +101,7 @@ def test_novig_rows_price_both_sides_from_the_bids_only_book():
         NOW,
         Risk(reference_max_age_seconds=120),
         load_venue_fees()["novig"],
+        [kalshi_row(market)],
     )
     assert [r["side"] for r in rows] == ["AWAY", "HOME"]
     home = next(r for r in rows if r["side"] == "HOME")
@@ -157,3 +171,39 @@ def test_the_mapping_audit_re_derives_novig_sides_independently():
     assert [c for c, _ in check_venue_row(wrong_line, market)] == ["VLINE"]
     far = {**rows[0], "mapping_midpoint_gap": "0.40"}
     assert [c for c, _ in check_venue_row(far, None)] == ["VMID"]
+
+
+def test_a_one_sided_novig_book_cannot_verify_the_mapping():
+    market = canonical()
+    one_sided = json.loads(json.dumps(collected(market)))
+    book = one_sided[0]["books"][FIXTURE["book"]["marketId"]]
+    first = next(iter(book["orders"]))
+    book["orders"] = {first: book["orders"][first]}
+    rows = novig_rows(
+        pairs_for(market),
+        one_sided,
+        NOW,
+        Risk(reference_max_age_seconds=120),
+        load_venue_fees()["novig"],
+    )
+    assert rows and all(r["mapping_ok"] is False for r in rows)
+    assert all(r["mapping_midpoint_gap"] is None for r in rows)
+
+
+def test_novig_rows_carry_the_kalshi_contract_or_refuse_to_settle():
+    market = canonical()
+    args = (pairs_for(market), collected(market), NOW, Risk(reference_max_age_seconds=120))
+    fees = load_venue_fees()["novig"]
+    rows = novig_rows(*args, fees, [kalshi_row(market)])
+    assert {r["settlement_ref_ticker"] for r in rows} == {"KXNFLSPREAD-26DEC06DALSEA-SEA7"}
+    bare = novig_rows(*args, fees)
+    assert all(r["settlement_supported"] is False for r in bare)
+    assert all("equivalent Kalshi contract" in r["settlement_gap"] for r in bare)
+
+
+def test_novig_nfl_moneyline_is_refused():
+    from research.venue_census import venue_gap
+
+    fees = load_venue_fees()["novig"]
+    assert "NFL tie" in venue_gap("Novig", canonical("MONEY", None), fees, ("t", "HOME"))
+    assert venue_gap("Novig", canonical(), fees, ("t", "HOME")) is None

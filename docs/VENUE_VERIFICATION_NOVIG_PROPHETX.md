@@ -350,6 +350,16 @@ cannot show a tie).
   and CBB is about 7-12 GETs (`get_sport_events` + `get_multiple_markets`, <= 50 events each),
   i.e. 8-14 s at 1.1 s spacing; refreshing every 30 s stays well inside the limit.
 
+### Results sources (measured 2026-12-02)
+
+- Novig: `GET /v3/public/catalog/markets/{id}` answered `404` for three NBA moneylines once
+  their games went `FINAL`, and the event's market list came back empty; only the signed
+  history route (Novig key, not installed) serves settled records. Positions therefore settle
+  from the equivalent Kalshi contract (`nfr.paper_best.settle_from_kalshi_equivalent`).
+- ProphetX: the owner's three $1 fills settled with `COMMISSION` wallet entries of $0.01 (one
+  market held on both sides: +$1.60 and -$1.00, net $0.60) and $0.02 (net $0.97): 2% of net
+  winnings per market, rounded to the cent, fee 0 at the fill.
+
 ### ProphetX paper trading: what is built and what is waiting
 
 Built and tested (no network): payload normalization (`nfr.venues.prophetx.normalize_event`,

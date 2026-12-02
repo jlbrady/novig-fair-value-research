@@ -76,11 +76,11 @@ def venue(name, ask, market="m1", event="e1", **kw):
             "venue_outcome_id": f"{name}-{market}-home",
         }
     )
+    # The equivalent Kalshi contract both venues can settle from.
+    row.setdefault("settlement_ref_ticker", f"KXMLBGAME-26SEP18BOSNYY-{event}-{market}")
+    row.setdefault("settlement_ref_yes_side", row.get("yes_side") or "HOME")
     if name == "prophetx":
-        # Snapshot prices (age) and the equivalent Kalshi contract ProphetX settles from.
-        row.setdefault("venue_quote_age_seconds", "20")
-        row.setdefault("settlement_ref_ticker", "KXMLBGAME-26SEP18BOSNYY-NYY")
-        row.setdefault("settlement_ref_yes_side", row.get("yes_side") or "HOME")
+        row.setdefault("venue_quote_age_seconds", "20")  # snapshot prices
     return row
 
 
@@ -365,3 +365,44 @@ def test_the_runner_adds_a_venue_line_only_when_asked(tmp_path):
 def test_assess_candidate_is_pure_and_explains_itself():
     candidate = assess_candidate(venue("novig", "0.9990"), 0, now=NOW, fees_by_venue=venue_fees())
     assert candidate.qualified is False and candidate.reason
+
+
+async def test_unresolved_novig_positions_are_not_read_again(store):
+    run_scan([venue("novig", "0.5200")], store)
+    client = NovigResults("SETTLED", "PUSH")
+    calls = []
+    original = client.settled_market
+
+    async def counted(market_id):
+        calls.append(market_id)
+        return await original(market_id)
+
+    client.settled_market = counted
+    await settle_novig_best(client, database_url=store, now=AFTER)
+    await settle_novig_best(client, database_url=store, now=AFTER)
+    assert len(calls) == 1 and best_trades(store)[0].settlement_status == "unresolved"
+
+
+async def test_a_novig_market_unsettled_after_48h_is_unresolved(store):
+    run_scan([venue("novig", "0.5200")], store)
+    client = NovigResults("OPEN", "TBD")
+    counts = await settle_novig_best(client, database_url=store, now=AFTER)
+    assert counts["pending"] == 1
+    counts = await settle_novig_best(client, database_url=store, now=AFTER + timedelta(days=2))
+    assert counts["unresolved"] == 1 and best_trades(store)[0].settlement_status == "unresolved"
+
+
+def test_a_zero_kalshi_fee_multiplier_is_not_treated_as_missing():
+    fees = venue_fees()
+    row = {**kalshi("0.5000"), "fee_multiplier": "0"}
+    free = assess_candidate(row, 0, now=NOW, fees_by_venue=fees)
+    charged = assess_candidate(kalshi("0.5000"), 0, now=NOW, fees_by_venue=fees)
+    assert free.fee_per_contract == 0 and charged.fee_per_contract > 0
+
+
+def test_a_blocked_event_names_the_block_for_every_qualified_venue(store):
+    run_scan([kalshi("0.5000")], store)
+    result = run_scan([kalshi("0.5000"), venue("novig", "0.5200")], store)
+    reasons = {d["venue"]: d["reason"] for d in result["decisions"]}
+    assert result["opened"] == 0
+    assert all("already held" in reason for reason in reasons.values()), reasons

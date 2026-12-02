@@ -45,7 +45,8 @@ prophetx:
   # Verified 2026-12-02 (owner): the bet page states net winnings are subject to a 2% fee; the
   # docs' default commission is "2% of net proceeds per market ... no fee at all if the market
   # nets to zero or a loss"; the owner's three $1 fills show fee 0 at fill (commission model,
-  # not maker/taker). Settlement commission amounts/rounding: checked when those bets settle.
+  # not maker/taker). Settled 2026-12-02: COMMISSION $0.01 on a market netting $0.60 (both
+  # sides held) and $0.02 on $0.97 net: 2% of net per market, rounded to the cent.
   fee_verified: true
   fee_reviewed_on: 2026-12-02
   source: https://docs.prophetx.co/docs/fees.md

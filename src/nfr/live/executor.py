@@ -55,6 +55,10 @@ logger = logging.getLogger(__name__)
 EXECUTOR_ACTOR = "executor"
 EXECUTOR_VERSION = "live-mirror-1.0.0"
 SETTLE_EVERY_SECONDS = 60
+# Paper-only Novig settlement inside the cycle (nfr.paper_best.settle_novig_best): at most this
+# many GETs per minute, and never more than this long before the cycle moves on to trading.
+NOVIG_SETTLE_MAX_MARKETS = 5
+NOVIG_SETTLE_TIMEOUT_SECONDS = 15
 SETTLE_MAX_MARKETS = 10
 UNKNOWN_GIVE_UP_SECONDS = 120
 OPEN_STATUSES = ("pending_submit", "unknown")
@@ -312,15 +316,24 @@ class Executor:
             ):
                 summary["settled"] = await self.settle(now)
                 self.last_settle_at = now
-        if self.novig is not None and (
+        # Only with the Novig key: the public catalog drops settled markets (HTTP 404), so
+        # without it the runner settles Novig positions from the equivalent Kalshi contract.
+        if getattr(self.novig, "signer", None) is not None and (
             self.last_novig_settle_at is None
             or (now - self.last_novig_settle_at).total_seconds() >= SETTLE_EVERY_SECONDS
         ):
             from nfr.paper_best import settle_novig_best
 
             try:
-                summary["novig_paper_settlement"] = await settle_novig_best(
-                    self.novig, database_url=self.database_url, now=now
+                # Bounded: paper bookkeeping may never hold up a trading cycle for long.
+                summary["novig_paper_settlement"] = await asyncio.wait_for(
+                    settle_novig_best(
+                        self.novig,
+                        database_url=self.database_url,
+                        now=now,
+                        max_markets=NOVIG_SETTLE_MAX_MARKETS,
+                    ),
+                    timeout=NOVIG_SETTLE_TIMEOUT_SECONDS,
                 )
             except Exception as error:  # noqa: BLE001 - paper bookkeeping never stops trading
                 self.last_error = f"novig paper settlement: {type(error).__name__}"

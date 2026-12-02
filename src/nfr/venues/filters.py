@@ -7,7 +7,7 @@ query unchanged, including its cost: the venue clause is added only once a venue
 
 from __future__ import annotations
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, true
 
 from nfr.persistence.models import DemoTradeRow, MarketRow
 
@@ -35,9 +35,14 @@ def market_venue_clause(session, venue: str | None):
     return MarketRow.venue == venue
 
 
-def trade_strategy_clause(strategy_id: str | None):
+def trade_strategy_clause(strategy_id: str | None, venue: str | None = None):
+    """Default views hide the opt-in strategies, except when the caller asks for a venue that
+    only an opt-in strategy trades (Novig, ProphetX): hiding it there would always be empty."""
+
     if strategy_id:
         return DemoTradeRow.strategy_id == strategy_id
+    if venue and venue.lower() not in {DEFAULT_VENUE, "all"}:
+        return true()
     return DemoTradeRow.strategy_id.not_in(OPT_IN_STRATEGIES)
 
 

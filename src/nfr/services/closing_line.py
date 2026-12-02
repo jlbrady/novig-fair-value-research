@@ -653,7 +653,7 @@ def trade_report(
             statement = statement.where(DemoTradeRow.data_environment == environment)
         # Default: every strategy but the opt-in best-venue one (unchanged report); a
         # ``strategy_id`` and/or ``venue`` scopes it (nfr.venues.filters).
-        statement = statement.where(trade_strategy_clause(strategy_id))
+        statement = statement.where(trade_strategy_clause(strategy_id, venue))
         clause = trade_venue_clause(venue)
         if clause is not None:
             statement = statement.where(clause)

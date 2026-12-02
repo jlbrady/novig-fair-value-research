@@ -190,8 +190,16 @@ def novig_rows(
     now: datetime,
     risk,
     fees: VenueFees,
+    kalshi_rows: list[dict] | None = None,
 ) -> list[dict]:
-    """Census-shaped rows for every exactly matched Novig market side (pure)."""
+    """Census-shaped rows for every exactly matched Novig market side (pure).
+
+    Each row carries the one equivalent Kalshi contract (``kalshi_rows``): Novig's public
+    catalog drops a market once it settles (HTTP 404, 2026-12-02), so without the Novig key a
+    position settles from that contract (``nfr.paper_best.settle_from_kalshi_equivalent``).
+    """
+
+    references = kalshi_references(kalshi_rows or [])
 
     rows = []
     for item in collected:
@@ -214,7 +222,8 @@ def novig_rows(
                 continue
             asks = book_asks(book, sides)
             lifecycle, lifecycle_gap = settlement_policy(market.event.league, market.market_type)
-            confirmed = fees.league_confirmed(market.event.league)
+            reference = references.get(market_identity(market))
+            gap_reason = venue_gap("Novig", market, fees, reference)
             fairs = {
                 side: estimate(quotes, side, now, risk) for side in sorted(set(sides.values()))
             }
@@ -250,7 +259,9 @@ def novig_rows(
                 gap = (
                     abs(fairs[first].probability - mid) if mid is not None and fair.valid else None
                 )
-                mapping_ok = gap is None or gap <= MIDPOINT_REJECT
+                # Both sides must be priced to verify the mapping: a one-sided book (or an
+                # invalid fair) cannot show that the sides were not swapped.
+                mapping_ok = gap is not None and gap <= MIDPOINT_REJECT
                 rows.append(
                     {
                         "received_at": now.isoformat(),
@@ -266,17 +277,13 @@ def novig_rows(
                         "period": market.event.period,
                         "market_type": market.market_type,
                         "event_rules": market.event.rules,
-                        "settlement_supported": lifecycle is not None and confirmed,
+                        "settlement_supported": lifecycle is not None and gap_reason is None,
                         "settlement_policy": (
                             f"{lifecycle['period']}:{lifecycle['rules']}" if lifecycle else None
                         ),
-                        "settlement_gap": (
-                            lifecycle_gap
-                            if lifecycle is None
-                            else None
-                            if confirmed
-                            else "Novig settlement rules for this league are not confirmed"
-                        ),
+                        "settlement_gap": lifecycle_gap if lifecycle is None else gap_reason,
+                        "settlement_ref_ticker": reference[0] if reference else None,
+                        "settlement_ref_yes_side": reference[1] if reference else None,
                         "strike": str(market.strike) if market.strike is not None else None,
                         "scheduled_start": market.event.scheduled_start.isoformat(),
                         "yes_side": first,
@@ -408,16 +415,36 @@ def kalshi_references(rows: list[dict]) -> dict[tuple, tuple[str, str] | None]:
     return out
 
 
-def prophetx_gap(market, fees: VenueFees, reference) -> str | None:
-    """Why a ProphetX side cannot enter paper trading, beyond the shared rules, or None."""
+def market_identity(market) -> tuple:
+    return (
+        market.event.league,
+        market.event.home_team,
+        market.event.away_team,
+        market.event.scheduled_start.isoformat(),
+        market.market_type,
+        str(market.strike) if market.strike is not None else None,
+    )
+
+
+def venue_gap(name: str, market, fees: VenueFees, reference) -> str | None:
+    """Why a Novig/ProphetX side cannot enter paper trading, beyond the shared rules, or None.
+
+    Both settle from the equivalent Kalshi contract when they publish no result to us, so an
+    NFL moneyline is refused: a tie pays $0.50 (Novig) or voids (ProphetX), which the Kalshi
+    contract cannot show.
+    """
 
     if not fees.league_confirmed(market.event.league):
-        return "ProphetX settlement rules for this league are not confirmed"
+        return f"{name} settlement rules for this league are not confirmed"
     if market.event.league == "NFL" and market.market_type == "MONEY":
-        return "ProphetX voids an NFL tie; the Kalshi equivalent cannot show one"
+        return f"{name} settles an NFL tie differently; the Kalshi equivalent cannot show one"
     if reference is None:
-        return "no single equivalent Kalshi contract to settle from (ProphetX has no results feed)"
+        return "no single equivalent Kalshi contract to settle from"
     return None
+
+
+def prophetx_gap(market, fees: VenueFees, reference) -> str | None:
+    return venue_gap("ProphetX", market, fees, reference)
 
 
 def prophetx_rows(
@@ -453,15 +480,7 @@ def prophetx_rows(
             continue
         asks = {side: prophetx_selection_ask(sides[side], side) for side in sides}
         lifecycle, lifecycle_gap = settlement_policy(market.event.league, market.market_type)
-        identity = (
-            market.event.league,
-            market.event.home_team,
-            market.event.away_team,
-            market.event.scheduled_start.isoformat(),
-            market.market_type,
-            str(market.strike) if market.strike is not None else None,
-        )
-        reference = references.get(identity)
+        reference = references.get(market_identity(market))
         gap_reason = prophetx_gap(market, fees, reference)
         first, second = sorted(sides)
         fairs = {side: estimate(quotes, side, now, risk) for side in (first, second)}

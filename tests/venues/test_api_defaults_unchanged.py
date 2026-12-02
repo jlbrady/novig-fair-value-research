@@ -84,6 +84,20 @@ def test_default_responses_ignore_venue_rows_and_the_best_strategy(api):
     ).json()
     assert perf != before[DEFAULT_GETS[3]]
 
+    # The cheap observations count (no event join) stays exact with venue rows present.
+    novig_obs = api.get("/api/v1/observations?environment=all&venue=novig&limit=200").json()
+    assert novig_obs["total"] == len(novig_obs["items"]) == 4
+    every = api.get("/api/v1/observations?environment=all&venue=all&limit=200").json()
+    assert every["total"] == before[DEFAULT_GETS[1]]["total"] + 4
+    # A venue only the best-venue strategy trades is not hidden by the default strategy scope.
+    explicit = api.get(
+        f"/api/v1/trades?environment=all&venue=novig&strategy_id={BEST_STRATEGY_ID}"
+    ).json()
+    assert explicit["total"] == summary["by_venue"]["novig"]["entries"] >= 1
+    assert api.get("/api/v1/trades?environment=all&venue=novig").json() == explicit
+    novig_perf = api.get("/api/v1/performance/summary?environment=all&venue=novig").json()
+    assert {**novig_perf, "strategy_id": BEST_STRATEGY_ID} == perf
+
 
 def test_venue_parameters_are_validated(api):
     assert api.get("/api/v1/trades?venue=bogus").status_code == 422

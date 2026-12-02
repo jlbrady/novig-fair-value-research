@@ -15,7 +15,10 @@ same version number when the two ship together.
 - Venue settlement rules read from the CFTC filings: Novig NFL, NBA, NHL, NCAAF, NCAAB, MLB,
   ATP, WTA, EPL, UCL; ProphetX NFL, NBA, NHL, NCAAF, NCAAB (NFL moneyline refused: a tie voids
   it). ProphetX rows from an executor-written price snapshot and settlement from the equivalent
-  Kalshi contract with the 2% commission; the snapshot reader awaits the owner's approval.
+  Kalshi contract with the 2% commission (rounded to the cent); the snapshot reader awaits the
+  owner's approval. Novig positions also settle from the equivalent Kalshi contract (Novig's
+  public catalog drops settled markets); the executor reads Novig's own record only with the
+  Novig key, under a 15 s cap per cycle.
 
 ### Fixed
 - Live: orders are judged by the balance on the market's exchange shard; an unfunded shard is

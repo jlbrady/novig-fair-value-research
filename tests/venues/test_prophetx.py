@@ -268,7 +268,7 @@ def test_a_one_sided_venue_quote_is_named_as_such(store):
 def test_the_position_records_its_settlement_contract(store):
     run_scan([venue("prophetx", "0.5100")], store)
     [trade] = best_trades(store)
-    assert trade.venue_ref["settlement_ref_ticker"] == "KXMLBGAME-26SEP18BOSNYY-NYY"
+    assert trade.venue_ref["settlement_ref_ticker"] == "KXMLBGAME-26SEP18BOSNYY-e1-m1"
     assert trade.venue_ref["settlement_ref_yes_side"] == "HOME"
     assert trade.venue_ref["venue_quote_age_seconds"] == "20"
 
@@ -293,7 +293,8 @@ STAKE = Q * D("0.51")
 @pytest.mark.parametrize(
     ("client", "status", "pnl"),
     [
-        (KalshiResult(result="yes"), "won", Q - STAKE - D("0.02") * (Q - STAKE)),
+        # 2% of 0.9604 net = 0.019208, charged as $0.02 (rounded to the cent).
+        (KalshiResult(result="yes"), "won", Q - STAKE - D("0.02")),
         (KalshiResult(result="no"), "lost", -STAKE),
         (KalshiResult(status="active", result=""), "open", None),
     ],
@@ -304,7 +305,7 @@ async def test_prophetx_settles_from_the_kalshi_contract_with_commission(
     run_scan([venue("prophetx", "0.5100")], store)
     counts = await settle_prophetx_best(client, database_url=store, now=AFTER)
     [trade] = best_trades(store)
-    assert client.read == ["KXMLBGAME-26SEP18BOSNYY-NYY"]
+    assert client.read == ["KXMLBGAME-26SEP18BOSNYY-e1-m1"]
     assert trade.status == status
     if pnl is not None:
         assert trade.net_pnl == pnl
@@ -421,3 +422,38 @@ async def test_a_missing_snapshot_is_reported_and_never_fails_the_cycle(
     assert step_errors == []
     assert errors == [{"venue": "prophetx", "error": "snapshot missing or stale"}]
     assert venue_runs[0]["rows"] == 0
+
+
+async def test_a_market_that_never_finalizes_is_unresolved_after_48h_and_frees_its_read(store):
+    run_scan([venue("prophetx", "0.5100")], store)
+    client = KalshiResult(status="active", result="", settled=None)
+    await settle_prophetx_best(client, database_url=store, now=AFTER + timedelta(days=2))
+    assert best_trades(store)[0].settlement_status == "unresolved"
+    await settle_prophetx_best(client, database_url=store, now=AFTER + timedelta(days=3))
+    assert len(client.read) == 1  # an unresolved position is not read again
+
+
+async def test_novig_positions_settle_from_the_kalshi_contract_without_commission(store):
+    from nfr.paper_best import settle_from_kalshi_equivalent
+
+    run_scan([venue("novig", "0.5200")], store)
+    client = KalshiResult(result="yes")
+    counts = await settle_from_kalshi_equivalent(client, database_url=store, now=AFTER)
+    [trade] = best_trades(store)
+    assert counts["settled"] == 1 and trade.status == "won"
+    assert trade.settlement_source == "kalshi_equivalent_contract_result"
+    assert "commission" not in trade.settlement_note
+    # Novig's taker fee was charged at the fill (0 in the test schedule): P&L = payout - stake.
+    assert trade.net_pnl == trade.quantity - trade.stake - trade.entry_fees_total
+
+
+async def test_the_first_finalized_result_wins_and_the_second_reader_skips(store):
+    from nfr.paper_best import settle_from_kalshi_equivalent, settle_novig_best
+    from tests.venues.test_best_venue import NovigResults
+
+    run_scan([venue("novig", "0.5200")], store)
+    await settle_from_kalshi_equivalent(KalshiResult(result="yes"), database_url=store, now=AFTER)
+    won = best_trades(store)[0]
+    counts = await settle_novig_best(NovigResults("SETTLED", "LOSS"), database_url=store, now=AFTER)
+    assert counts == {"settled": 0, "unresolved": 0, "pending": 0, "errors": 0}
+    assert best_trades(store)[0].net_pnl == won.net_pnl  # the first result stands
