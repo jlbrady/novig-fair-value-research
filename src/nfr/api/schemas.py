@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
 
@@ -199,6 +199,12 @@ class TradeDTO(DTO):
     # Display-ready selection, as on opportunities (spreads carry the side's signed line).
     selection_label: str | None = None
     selection_line: OptionalNumber = None
+    # Best-venue paper strategy (ssd-paper-ev-best): the book traded, how its fee was priced,
+    # the venue identifiers and the other books' candidates at entry. Null on earlier trades.
+    venue: str | None = None
+    fee_basis: str | None = None
+    venue_ref: dict[str, Any] | None = None
+    entry_alternatives: list[dict[str, Any]] | None = None
 
 
 class OpportunityPage(DTO):

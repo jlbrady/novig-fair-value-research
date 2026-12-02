@@ -4,6 +4,7 @@
       "closed_at": "2026-09-18T12:36:00Z",
       "data_environment": "synthetic",
       "demo_trade_id": "trd_028603f12ae7a2d55861249021d46e2f",
+      "entry_alternatives": null,
       "entry_audit": null,
       "entry_available_liquidity": 500.0,
       "entry_expected_return": -0.035,
@@ -30,6 +31,7 @@
       },
       "event_id": "evt_79dca7ea74586709b0de6b13d6379cec",
       "execution_assumption": null,
+      "fee_basis": null,
       "gross_pnl": 0.0,
       "is_simulated": true,
       "market": {
@@ -60,12 +62,15 @@
       "stake": 100.0,
       "status": "void",
       "strategy_id": "demo-baseline",
-      "strategy_version": "v1"
+      "strategy_version": "v1",
+      "venue": null,
+      "venue_ref": null
     },
     {
       "closed_at": "2026-09-18T12:34:00Z",
       "data_environment": "synthetic",
       "demo_trade_id": "trd_437e831cc331756ef4f2a33369071727",
+      "entry_alternatives": null,
       "entry_audit": null,
       "entry_available_liquidity": 500.0,
       "entry_expected_return": -0.06,
@@ -92,6 +97,7 @@
       },
       "event_id": "evt_66cc6f8f52d49c2a879fe70c181efe2d",
       "execution_assumption": null,
+      "fee_basis": null,
       "gross_pnl": 0.0,
       "is_simulated": true,
       "market": {
@@ -122,12 +128,15 @@
       "stake": 100.0,
       "status": "push",
       "strategy_id": "demo-baseline",
-      "strategy_version": "v1"
+      "strategy_version": "v1",
+      "venue": null,
+      "venue_ref": null
     },
     {
       "closed_at": "2026-09-18T12:33:00Z",
       "data_environment": "synthetic",
       "demo_trade_id": "trd_a9d9dbb10c7b9b62c862e49d91d42aee",
+      "entry_alternatives": null,
       "entry_audit": null,
       "entry_available_liquidity": 500.0,
       "entry_expected_return": -0.035,
@@ -154,6 +163,7 @@
       },
       "event_id": "evt_2d0bc17b68e69eab61b64bcd6ba9ab44",
       "execution_assumption": null,
+      "fee_basis": null,
       "gross_pnl": -100.0,
       "is_simulated": true,
       "market": {
@@ -184,12 +194,15 @@
       "stake": 100.0,
       "status": "lost",
       "strategy_id": "demo-baseline",
-      "strategy_version": "v1"
+      "strategy_version": "v1",
+      "venue": null,
+      "venue_ref": null
     },
     {
       "closed_at": "2026-09-18T12:32:00Z",
       "data_environment": "synthetic",
       "demo_trade_id": "trd_fcb336ed830350fcc9bcb4d6f141dedd",
+      "entry_alternatives": null,
       "entry_audit": null,
       "entry_available_liquidity": 500.0,
       "entry_expected_return": -0.085,
@@ -216,6 +229,7 @@
       },
       "event_id": "evt_d3031f17db82fca9e90c08dfc692f2f7",
       "execution_assumption": null,
+      "fee_basis": null,
       "gross_pnl": 177.77777778,
       "is_simulated": true,
       "market": {
@@ -246,12 +260,15 @@
       "stake": 100.0,
       "status": "won",
       "strategy_id": "demo-baseline",
-      "strategy_version": "v1"
+      "strategy_version": "v1",
+      "venue": null,
+      "venue_ref": null
     },
     {
       "closed_at": null,
       "data_environment": "synthetic",
       "demo_trade_id": "trd_a9964b33c9b7147abcd35cfdf0e4b0e4",
+      "entry_alternatives": null,
       "entry_audit": null,
       "entry_available_liquidity": 500.0,
       "entry_expected_return": -0.045,
@@ -278,6 +295,7 @@
       },
       "event_id": "evt_01cbce42049e470860ef99be5f8f41e0",
       "execution_assumption": null,
+      "fee_basis": null,
       "gross_pnl": null,
       "is_simulated": true,
       "market": {
@@ -308,7 +326,9 @@
       "stake": 100.0,
       "status": "open",
       "strategy_id": "demo-baseline",
-      "strategy_version": "v1"
+      "strategy_version": "v1",
+      "venue": null,
+      "venue_ref": null
     }
   ],
   "limit": 50,
