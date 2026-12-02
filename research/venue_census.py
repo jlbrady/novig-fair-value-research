@@ -40,7 +40,7 @@ from nfr.venues.prophetx import selection_ask as prophetx_selection_ask
 from nfr.venues.team_names import venue_aliases
 
 SCORING_VERSION = "v3-robust-devig"  # same fair-value path as the Kalshi census
-POSITION_STAKE = Decimal("1.00")  # rows price the fee at the real $1 position size
+POSITION_STAKE = Decimal("10.00")  # rows price the fee at the real $10 position size
 START_WINDOW = timedelta(hours=2)  # Novig startsTs is the real start (Kalshi's is the end)
 MIDPOINT_REJECT = Decimal("0.10")  # Kalshi's median |fair - mid| is ~0.55c
 # Our league code -> Novig's (GET /v3/public/types/leagues, probed 2026-12-01).

@@ -256,7 +256,7 @@ not guessed"), no Novig or ProphetX league is eligible to open paper trades yet.
   public reads/cycle, matched events only).
 - `src/nfr/venue_fees.py` + `config/venue_fees.yaml`: per-venue schedule with `fee_verified`,
   `fee_reviewed_on`, source URL, version; unverified refuses entries.
-- `src/nfr/paper_best.py`: `ssd-paper-ev-best` 1.0.0 ($1, whole Kalshi contracts, best venue
+- `src/nfr/paper_best.py`: `ssd-paper-ev-best` 1.1.0 ($10 since 2026-12-02, 1.0.0 was $1; whole Kalshi contracts, best venue
   by `Q × EV`, ties by liquidity then Kalshi > Novig > ProphetX, one per event across venues by
   `event_id` or any venue game key, 50 open, alternatives stored in a JSON column), reusing
   `assess_row` checks with a stake parameter defaulting to 2.5.0's $10 so 2.5.0 is untouched.

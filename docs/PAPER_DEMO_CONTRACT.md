@@ -219,11 +219,12 @@ pages the runner already fetches.
   fill (adverse selection), realized P&L (not evidence before ~100 settled trades), and the
   frozen rule re-run offline with `research/maker_simulation.py --placed-after <deploy time>`.
 
-## Strategy `ssd-paper-ev-best` (version `1.0.0`, 2026-12-01; paper only, off by default)
+## Strategy `ssd-paper-ev-best` (version `1.1.0`, 2026-12-02; paper only)
 
-A $1 best-venue proof of concept across **Kalshi, Novig and ProphetX**, priced against the
+A $10 best-venue paper strategy across **Kalshi, Novig and ProphetX**, priced against the
 same Pinnacle robust fair value as `ssd-paper-ev`, which keeps running unchanged ($10, Kalshi
-only) as the control. Code: `nfr.paper_best`; venues: `nfr.venues`, `research.venue_census`;
+only) as the control. 1.1.0 (owner, 2026-12-02) raised the stake from 1.0.0's $1 to $10 to match
+the Kalshi paper size; positions opened under 1.0.0 keep their $1 size and version. Code: `nfr.paper_best`; venues: `nfr.venues`, `research.venue_census`;
 evidence: `docs/VENUE_VERIFICATION_NOVIG_PROPHETX.md`. Never mirrored to real money: the live
 executor mirrors only `ssd-paper-ev`.
 
@@ -231,12 +232,13 @@ executor mirrors only `ssd-paper-ev`.
 `reference_eligibility`, unchanged: scoring `v3-robust-devig`, pregame, valid reference
 <= 120 s old and scored after receipt, supported lifecycle, half-point lines), plus:
 
-* **$1.00 stake.** Kalshi: whole contracts, `Q = floor(1 / ask)` (fractional trading is a
-  per-market feature Kalshi does not flag), so the recorded stake is `Q x ask` <= $1. Novig and
-  ProphetX: `Q = 1 / ask` rounded down to 0.01 contract. No venue trades more than $1.
+* **$10.00 stake** (1.0.0: $1). Kalshi: whole contracts, `Q = floor(10 / ask)` (fractional
+  trading is a per-market feature Kalshi does not flag), so the recorded stake is `Q x ask` <=
+  $10. Novig and ProphetX: `Q = 10 / ask` rounded down to 0.01 contract. No venue trades more
+  than $10.
 * **Fee at the real `Q`** (`nfr.venues.fees`, `config/venue_fees.yaml`): Kalshi's quadratic fee
-  with the series multiplier, debit rounded up to the cent (2.0c per contract at `Q` = 2 and
-  0.50, vs 1.75c at $10; the census keeps its $10 value); Novig `c x P x (1 - P) x N` rounded up
+  with the series multiplier, debit rounded up to the cent (1.75c per contract at `Q` = 20 and
+  0.50); Novig `c x P x (1 - P) x N` rounded up
   to $0.00001 (0.03 pregame since 2026-12-01); ProphetX expected commission
   `r x q x (1 - P)` at the robust `q`, actual commission `r x max(0, payout - stake)` at
   settlement (rate unpublished; `fee_basis` records which basis priced the entry).
