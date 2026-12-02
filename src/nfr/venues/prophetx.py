@@ -1,13 +1,20 @@
 """ProphetX prices for paper trading only (docs/VENUE_VERIFICATION_NOVIG_PROPHETX.md §8-9).
 
-ProphetX has no public market-data feed: prices need a session with the owner's trading key.
-This module holds the **pure** half: normalizing ProphetX market payloads into a price
-snapshot, reading that snapshot for the census, and pricing a side. It makes no request.
+ProphetX has no public market-data feed: prices are read with the owner's trading key, which
+only the executor container mounts (``secrets/live/prophetx.json``). The executor runs
+:class:`ProphetXReader` beside its trading loop and writes a **price snapshot** (market data
+only, never a credential or token) that the runner's census reads from the shared data volume.
 
-The reader that would log in and write the snapshot (in the executor, the only container with
-the key) is **not in the code**: its session login would be a second non-GET call site, which
-``tests/test_safety.py`` forbids until the owner approves that specific change. Without a
-snapshot the census produces no ProphetX rows.
+The reader can do exactly two things (owner approval 2026-12-02; ``tests/test_safety.py``):
+
+* one session login (``POST`` to :data:`LOGIN_PATH`; the token stays in memory);
+* ``GET`` of the read endpoints in :data:`READ_PATHS`, each through
+  ``nfr.safety.assert_read_only``.
+
+No order, cancel, deposit, withdrawal, transfer, websocket or refresh route exists anywhere in
+the code. Requests are paced one per :data:`REQUEST_SPACING_SECONDS` (the key allows one
+request per second per endpoint). ``PROPHETX_PAPER_PRICES=0`` in the server ``.env`` turns
+the reader off.
 
 Pricing (docs.prophetx.co): ``price`` is the American odds a taker gets on that outcome and
 ``value`` the USD **stake** available at it, so contracts = stake / price per $1 payout.
@@ -15,17 +22,36 @@ Pricing (docs.prophetx.co): ``price`` is the American odds a taker gets on that 
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import os
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from nfr.safety import assert_read_only
 from nfr.venues.odds import american_to_probability, stake_to_contracts
 
+logger = logging.getLogger(__name__)
+
+BASE_URL = "https://cash.api.prophetx.co/partner"
+LOGIN_PATH = "/auth/login"
+READ_PATHS = frozenset(
+    {"/mm/get_tournaments", "/mm/get_sport_events", "/v4/mm/get_multiple_markets"}
+)
+DEFAULT_KEY_PATH = "/run/secrets/live/prophetx.json"
+PAPER_PRICES_SWITCH = "PROPHETX_PAPER_PRICES"
+REQUEST_SPACING_SECONDS = 1.1
+SNAPSHOT_EVERY_SECONDS = 30.0
 SNAPSHOT_MAX_AGE_SECONDS = 90  # the census ignores an older snapshot
+TOKEN_MARGIN_SECONDS = 120  # log in again this long before the session expires
+TOURNAMENT_REFRESH_SECONDS = 1800
+EVENTS_PER_MARKETS_CALL = 50  # documented cap of get_multiple_markets
+HORIZON_SECONDS = 7 * 24 * 3600  # pregame events within a week (the census prices days ahead)
 # Our league code -> ProphetX tournament name (GET /mm/get_tournaments, 2026-12-02). Only
 # leagues whose game-line settlement terms were read from ProphetX's CFTC filings.
 PROPHETX_TOURNAMENTS = {
@@ -37,6 +63,36 @@ PROPHETX_TOURNAMENTS = {
 }
 MAIN_SUB_TYPES = {"moneyline": "MONEY", "spread": "SPREAD", "total": "TOTAL"}
 WOMENS_MARKERS = ("women", "(w)", " wbb", "lady ")
+
+
+class ProphetXReadError(RuntimeError):
+    pass
+
+
+class ProphetXLoginError(ProphetXReadError):
+    """The session login failed: the whole snapshot stops (no burst of retried logins)."""
+
+
+def session_expiry(value: Any, now: float) -> float:
+    """Epoch seconds of the session's expiry from ``access_expire_time``.
+
+    Measured 2026-12-02: epoch seconds (expiry - now = 1200). Milliseconds and a plain
+    duration are accepted too; anything else is a login error, never a crash.
+    """
+
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as error:
+        raise ProphetXLoginError("login expiry is not a number") from error
+    if number > 1e12:  # epoch milliseconds
+        return number / 1000
+    if number < 1e9:  # a duration in seconds
+        return now + number
+    return number
+
+
+def key_path() -> Path:
+    return Path(os.environ.get("PROPHETX_KEY_PATH") or DEFAULT_KEY_PATH)
 
 
 def snapshot_path() -> Path:
@@ -231,3 +287,172 @@ def write_snapshot(data: dict, path: Path | None = None) -> None:
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(data, sort_keys=True))
     os.replace(tmp, path)
+
+
+# -- the executor-side reader ---------------------------------------------------------------
+
+
+class ProphetXReader:
+    """Login + GET reads only, paced; produces market-data snapshots (no network in tests)."""
+
+    def __init__(
+        self,
+        http,
+        credentials: dict[str, str],
+        *,
+        sleep=asyncio.sleep,
+        clock=time.time,
+        base_url: str = BASE_URL,
+    ) -> None:
+        if set(credentials) != {"access_key", "secret_key"}:
+            raise ProphetXReadError("ProphetX credentials must hold access_key and secret_key")
+        self._http = http
+        self._credentials = credentials
+        self._sleep = sleep
+        self._clock = clock
+        self._base = base_url
+        self._token: str | None = None
+        self._token_expires = 0.0
+        self._tournaments: dict[str, int] = {}
+        self._tournaments_at = 0.0
+        self.requests = 0
+        self.last_error: str | None = None
+
+    async def _login(self) -> None:
+        try:
+            response = await self._http.post(self._base + LOGIN_PATH, json=self._credentials)
+            self.requests += 1
+            if response.status_code != 200:
+                raise ProphetXLoginError(f"login HTTP {response.status_code}")
+            try:
+                data = (response.json() or {}).get("data") or {}
+            except ValueError as error:
+                raise ProphetXLoginError("login response was not JSON") from error
+            token, expires = data.get("access_token"), data.get("access_expire_time")
+            if not token or not expires:
+                raise ProphetXLoginError("login response carried no session")
+            self._token_expires = session_expiry(expires, self._clock())
+            self._token = str(token)
+        finally:
+            await self._sleep(REQUEST_SPACING_SECONDS)  # paced, success or not
+
+    async def _get(self, path: str, params: dict) -> Any:
+        assert_read_only("GET")
+        if path not in READ_PATHS:
+            raise ProphetXReadError(f"not a ProphetX read endpoint: {path}")
+        if self._token is None or self._clock() > self._token_expires - TOKEN_MARGIN_SECONDS:
+            await self._login()
+        response = await self._http.get(
+            self._base + path, params=params, headers={"Authorization": f"Bearer {self._token}"}
+        )
+        self.requests += 1
+        await self._sleep(REQUEST_SPACING_SECONDS)
+        if response.status_code == 401:
+            self._token = None
+        if response.status_code != 200:
+            raise ProphetXReadError(f"{path} HTTP {response.status_code}")
+        try:
+            return (response.json() or {}).get("data")
+        except ValueError as error:
+            raise ProphetXReadError(f"{path} returned a non-JSON body") from error
+
+    async def tournaments(self) -> dict[str, int]:
+        if self._tournaments and self._clock() - self._tournaments_at < TOURNAMENT_REFRESH_SECONDS:
+            return self._tournaments
+        data = await self._get("/mm/get_tournaments", {"has_active_events": "true"})
+        by_name = {t.get("name"): t.get("id") for t in (data or {}).get("tournaments") or []}
+        self._tournaments = {
+            league: int(by_name[name])
+            for league, name in PROPHETX_TOURNAMENTS.items()
+            if by_name.get(name) is not None
+        }
+        self._tournaments_at = self._clock()
+        return self._tournaments
+
+    async def snapshot(self, now: datetime | None = None) -> dict:
+        """Every listed league's pregame events (within the horizon) and their main lines."""
+
+        now = now or datetime.now(UTC)
+        started_at = datetime.now(UTC)
+        out: dict[str, Any] = {"leagues": {}, "errors": []}
+        for league, tournament_id in (await self.tournaments()).items():
+            try:
+                data = await self._get("/mm/get_sport_events", {"tournament_id": tournament_id})
+            except ProphetXLoginError:
+                raise  # no per-league retry of a failed login
+            except ProphetXReadError as error:
+                out["errors"].append({"league": league, "error": str(error)[:80]})
+                continue
+            events = []
+            for event in (data or {}).get("sport_events") or []:
+                if event.get("status") != "not_started" or is_womens(event):
+                    continue
+                try:
+                    start = datetime.fromisoformat(str(event["scheduled"]))
+                except (KeyError, ValueError, TypeError):
+                    continue
+                if start.tzinfo is None:
+                    continue  # an unzoned time cannot be compared; skip, never guess
+                if 0 <= (start - now).total_seconds() <= HORIZON_SECONDS:
+                    events.append(event)
+            normalized = []
+            for i in range(0, len(events), EVENTS_PER_MARKETS_CALL):
+                chunk = events[i : i + EVENTS_PER_MARKETS_CALL]
+                try:
+                    markets = await self._get(
+                        "/v4/mm/get_multiple_markets",
+                        {"event_ids": ",".join(str(e["event_id"]) for e in chunk)},
+                    )
+                except ProphetXLoginError:
+                    raise
+                except ProphetXReadError as error:
+                    out["errors"].append({"league": league, "error": str(error)[:80]})
+                    continue
+                for event in chunk:
+                    item = normalize_event(event, (markets or {}).get(str(event["event_id"])) or [])
+                    if item is not None:
+                        normalized.append(item)
+            out["leagues"][league] = normalized
+        # Stamped with the start: the census judges the oldest price in the snapshot.
+        out["fetched_at"] = started_at.isoformat()
+        out["requests"] = self.requests
+        return out
+
+
+def paper_prices_enabled(environ=None) -> bool:
+    """On unless the owner set ``PROPHETX_PAPER_PRICES=0`` (approved 2026-12-02)."""
+
+    env = os.environ if environ is None else environ
+    return (env.get(PAPER_PRICES_SWITCH) or "").strip() != "0"
+
+
+def load_reader(http, environ=None) -> tuple[ProphetXReader | None, str | None]:
+    """A reader from the executor-only credentials file, or (None, reason)."""
+
+    if not paper_prices_enabled(environ):
+        return None, f"off ({PAPER_PRICES_SWITCH}=0)"
+    path = key_path()
+    if not path.is_file():
+        return None, "no ProphetX key file"
+    try:
+        raw = json.loads(path.read_text())
+        creds = {"access_key": str(raw["access_key"]), "secret_key": str(raw["secret_key"])}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None, "ProphetX key file unreadable"
+    return ProphetXReader(http, creds), None
+
+
+async def snapshot_loop(reader: ProphetXReader, *, every: float = SNAPSHOT_EVERY_SECONDS):
+    """Executor background task: refresh the snapshot forever; failures back off, never raise."""
+
+    while True:  # pragma: no cover - exercised on the server
+        started = time.monotonic()
+        try:
+            data = await reader.snapshot()
+            await asyncio.to_thread(write_snapshot, data)
+            reader.last_error = None
+        except Exception as error:  # noqa: BLE001 - paper prices never stop the executor
+            reader.last_error = f"{type(error).__name__}: {str(error)[:80]}"
+            logger.warning("prophetx snapshot failed: %s", reader.last_error)
+            await asyncio.sleep(every)  # 429 or outage: wait a whole extra cycle
+        await asyncio.sleep(max(1.0, every - (time.monotonic() - started)))

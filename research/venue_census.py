@@ -37,6 +37,7 @@ from nfr.venues.novig import (
     outcome_sides,
 )
 from nfr.venues.prophetx import selection_ask as prophetx_selection_ask
+from nfr.venues.team_names import venue_aliases
 
 SCORING_VERSION = "v3-robust-devig"  # same fair-value path as the Kalshi census
 POSITION_STAKE = Decimal("1.00")  # rows price the fee at the real $1 position size
@@ -55,13 +56,14 @@ NOVIG_LEAGUES = {
     "EPL": "EPL",
     "UCL": "Champions League",
 }
-# Exact name variants Novig writes differently from Pinnacle (none observed yet). Never fuzzy.
-NOVIG_ALIASES: dict[str, dict[str, str]] = {}
-# Per-cycle caps: an events page per league, three market-type pages per matched event, one
-# book per matched market, paced by NovigClient (MIN_REQUEST_SPACING_SECONDS); the runner's
-# --novig-limit (20) caps the total, so a cycle spends about 10 s on Novig.
-NOVIG_MAX_EVENTS_PER_CYCLE = 4
-NOVIG_MAX_BOOKS_PER_CYCLE = 24
+# Exact name pairs where the venue writes a team differently from Pinnacle: the reviewed
+# college table (nfr.venues.team_names; pro names are identical). Never fuzzy.
+NOVIG_ALIASES: dict[str, dict[str, str]] = venue_aliases()
+# Per-cycle reads: an events page per league and three market-type pages per matched event
+# (prices come from the listing's outcome bids: no book reads), paced by NovigClient
+# (MIN_REQUEST_SPACING_SECONDS). The runner's --novig-limit (20) caps the total reads (about
+# 10 s); an event cut short by that cap keeps the pages already read.
+NOVIG_MAX_EVENTS_PER_CYCLE = 6
 
 
 def _norm(name: str) -> str:
@@ -150,16 +152,15 @@ async def collect_novig(client, budget, pairs: dict[str, list], errors: list) ->
             errors.append({"venue": NOVIG, "league": league, "error": str(error)[:80]})
     matched = match_events(markets_by_key, events)
     collected = []
-    books_read = 0
-    limited = False
     for event_id, venue_event in list(matched.items())[:NOVIG_MAX_EVENTS_PER_CYCLE]:
         venue_markets: list[dict] = []
+        exhausted = False
         try:
             for kind in SUPPORTED_MARKET_TYPES:
                 budget.reserve("novig_rest")
                 venue_markets += await client.markets(venue_event["eventId"], kind)
         except BudgetExceeded:
-            break
+            exhausted = True  # keep the market pages already read for this event
         except NovigRateLimited as error:
             errors.append(
                 {"venue": NOVIG, "event": venue_event["eventId"], "error": str(error)[:80]}
@@ -170,37 +171,41 @@ async def collect_novig(client, budget, pairs: dict[str, list], errors: list) ->
                 {"venue": NOVIG, "event": venue_event["eventId"], "error": str(error)[:80]}
             )
             continue
-        targets = [
-            (key, market, match_market(market, venue_markets))
+        # Top of book from the market listing itself: each outcome carries its best bid and
+        # its quantity, equal to the book's top level (checked 2026-12-02), so no per-market
+        # book read is needed (they were what tripped Novig's rate limit).
+        books = {
+            venue_market["marketId"]: listing_book(venue_market)
             for key, market in markets_by_key.items()
             if market.event.canonical_event_id == event_id
-        ]
-        books = {}
-        for _key, _market, venue_market in targets:
-            if venue_market is None or books_read >= NOVIG_MAX_BOOKS_PER_CYCLE:
-                continue
-            try:
-                budget.reserve("novig_rest")
-                books[venue_market["marketId"]] = await client.book(venue_market["marketId"])
-                books_read += 1
-            except BudgetExceeded:
-                break
-            except NovigRateLimited as error:
-                errors.append(
-                    {"venue": NOVIG, "market": venue_market["marketId"], "error": str(error)[:80]}
-                )
-                limited = True
-                break
-            except NovigReadError as error:
-                errors.append(
-                    {"venue": NOVIG, "market": venue_market["marketId"], "error": str(error)[:80]}
-                )
+            for venue_market in [match_market(market, venue_markets)]
+            if venue_market is not None
+        }
         collected.append(
             {"event_id": event_id, "event": venue_event, "markets": venue_markets, "books": books}
         )
-        if limited:
-            break  # keep the books already read; stop reading Novig this cycle
+        if exhausted:
+            break
     return collected
+
+
+def listing_book(venue_market: dict) -> dict:
+    """A one-level, bids-only book (``book_asks`` shape) from a market listing's outcome bids."""
+
+    orders = {}
+    for outcome in venue_market.get("outcomes") or []:
+        bid = outcome.get("bid") or {}
+        outcome_id = outcome.get("outcomeId")
+        try:
+            qty = Decimal(str(bid.get("qty")))
+        except (ArithmeticError, ValueError):
+            continue
+        if outcome_id is None or bid.get("price") is None or not qty.is_finite() or qty <= 0:
+            continue
+        if qty != qty.to_integral_value():
+            continue  # qty is whole $0.01 payout units; anything else is not a usable level
+        orders[outcome_id] = [{"price": bid["price"], "qty": int(qty)}]
+    return {"marketId": venue_market.get("marketId"), "orders": orders}
 
 
 def novig_rows(
@@ -354,7 +359,7 @@ def novig_rows(
 
 # -- ProphetX (prices from the executor's snapshot; nfr.venues.prophetx) ----------------------
 
-PROPHETX_ALIASES: dict[str, dict[str, str]] = {}  # exact Pinnacle -> ProphetX names, never fuzzy
+PROPHETX_ALIASES: dict[str, dict[str, str]] = venue_aliases()  # same school names as Novig
 
 
 def _prophetx_same_team(pinnacle: str, venue: str, league: str) -> bool:

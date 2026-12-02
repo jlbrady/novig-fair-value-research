@@ -40,7 +40,19 @@ NOVIG_TRADING_ROUTES = re.compile(
 )
 PROPHETX_TRADING_ROUTES = re.compile(
     r"mm/(submit_order|submit_multiple_orders|cancel_\w+|close_position|quote_close\w*)"
-    r"|auth/login|auth/refresh|mm/websocket|mm/pusher"
+    r"|auth/refresh|mm/websocket|mm/pusher"
+)
+# ProphetX serves no market data without a session. The owner approved (2026-12-02, "Allow
+# ProphetX prices") exactly one login, in the paper price reader (nfr.venues.prophetx,
+# executor only): the only non-GET call besides Kalshi's create order, in exactly one place.
+PROPHETX_MODULE = ROOT / "src/nfr/venues/prophetx.py"
+PROPHETX_LOGIN = re.compile(r"auth/login")
+# Owner rule (2026-12-02): "Strictly prohibit adding funds." No route string on any venue that
+# deposits, withdraws, transfers, funds, pays or touches a wallet/cashier may exist in code.
+FUNDS_ROUTES = re.compile(
+    r"[\"'][^\"'\s]*/[^\"'\s]*(deposit|withdraw|transfer|/fund|payment|cashier|wallet|payout)"
+    r"[^\"'\s]*[\"']",
+    re.IGNORECASE,
 )
 # Order verbs of both venues' WebSockets (Novig place/cancel/cancel_all; ProphetX's private
 # order channel).
@@ -116,11 +128,16 @@ def test_exactly_one_write_call_site_in_the_codebase():
         for number, line in enumerate(path.read_text().splitlines(), 1)
         if WRITE_CALL.search(line) and not line.strip().startswith("@")
     ]
-    assert [(p.relative_to(ROOT).as_posix(), line) for p, _n, line in offenders] == [
+    assert sorted((p.relative_to(ROOT).as_posix(), line) for p, _n, line in offenders) == [
         (
             "src/nfr/live/venue.py",
             "response = await self.http.post(url, json=body, headers=headers)",
-        )
+        ),
+        # The ProphetX session login (paper prices only; owner approval, see PROPHETX_LOGIN).
+        (
+            "src/nfr/venues/prophetx.py",
+            "response = await self._http.post(self._base + LOGIN_PATH, json=self._credentials)",
+        ),
     ]
 
 
@@ -169,6 +186,59 @@ def test_no_code_references_a_novig_or_prophetx_trading_route():
         if (NOVIG_TRADING_ROUTES.search(line) or PROPHETX_TRADING_ROUTES.search(line))
     ]
     assert offenders == []
+
+
+def test_the_prophetx_login_route_appears_only_as_the_reader_constant():
+    offenders = [
+        f"{path.relative_to(ROOT)}: {line.strip()}"
+        for path in CODE
+        for line in path.read_text().splitlines()
+        if PROPHETX_LOGIN.search(line)
+    ]
+    assert offenders == ['src/nfr/venues/prophetx.py: LOGIN_PATH = "/auth/login"']
+
+
+def test_the_prophetx_reader_can_only_log_in_and_get_three_read_endpoints():
+    from nfr.venues import prophetx
+
+    assert prophetx.READ_PATHS == {
+        "/mm/get_tournaments",
+        "/mm/get_sport_events",
+        "/v4/mm/get_multiple_markets",
+    }
+    source = PROPHETX_MODULE.read_text()
+    login = source[source.index("    async def _login") :]
+    login = login[: login.index("\n    async def ", 1)]
+    assert "self._http.post(self._base + LOGIN_PATH" in login
+    get = source[source.index("    async def _get") :]
+    get = get[: get.index("\n    async def ", 1)]
+    assert 'assert_read_only("GET")' in get
+    assert "if path not in READ_PATHS" in get
+    assert source.count("self._http.") == 2  # the login post and the guarded get
+
+
+def test_no_code_references_a_route_that_moves_funds():
+    offenders = [
+        f"{path.relative_to(ROOT)}: {line.strip()}"
+        for path in CODE
+        for line in path.read_text().splitlines()
+        if FUNDS_ROUTES.search(line)
+    ]
+    assert offenders == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'await http.post(base + "/partner/wallet/deposit", json=body)',
+        '"/v3/account/subaccounts/abc/fund"',
+        'client.get("/trade-api/v2/portfolio/transfers")',
+        "'/v1/cashier/withdraw'",
+        '"/partner/payments/payout"',
+    ],
+)
+def test_the_funds_tripwire_catches_money_routes(line):
+    assert FUNDS_ROUTES.search(line)
 
 
 def test_no_code_sends_a_venue_websocket_order_verb():

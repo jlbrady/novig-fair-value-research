@@ -49,7 +49,8 @@ services:
       KALSHI_TRADE_KEY_PATH: ""
       LIVE_EXECUTION_ENABLED: ""
       LIVE_CONTROL_TOKEN: ""
-      # Paper-only venues: Novig reads are public (no key); ProphetX is fixtures only.
+      # Paper-only venues: Novig reads are public (no key); ProphetX prices come from the
+      # executor's snapshot file (the runner holds no ProphetX key).
       NOVIG_KEY_ID: ""
       NOVIG_KEY_PATH: ""
       PROPHETX_API_KEY: ""
@@ -63,7 +64,7 @@ services:
         exec kalshi-research runner-start --supervise --interval 60 --venues novig
         --worker "python -m research.board_census
         --polls 1 --owls-limit 6 --rest-limit 40 --max-minutes 5 --paper
-        --venues novig --novig-limit 20 --best"
+        --venues novig,prophetx --novig-limit 20 --best"
 
   # Real-money executor (docs/LIVE_TRADING.md). The only container with a venue trade key:
   # KALSHI_TRADE_KEY_ID from .env and the key file from secrets/live/ (read-only). It sends

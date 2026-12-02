@@ -363,19 +363,29 @@ cannot show a tie).
   market held on both sides: +$1.60 and -$1.00, net $0.60) and $0.02 (net $0.97): 2% of net
   winnings per market, rounded to the cent, fee 0 at the fill.
 
-### ProphetX paper trading: what is built and what is waiting
+### ProphetX paper trading (enabled 2026-12-02, owner: "Allow ProphetX prices")
 
-Built and tested (no network): payload normalization (`nfr.venues.prophetx.normalize_event`,
-real fixture `tests/fixtures/prophetx/nba_main_lines.json`), the snapshot file the census reads
-(`derived/prophetx_snapshot.json`, ignored after 90 s), exact matching and rows
-(`research.venue_census.prophetx_rows`), entry rules (both sides quoted, quote age <= 90 s, one
-equivalent Kalshi contract), and settlement from that Kalshi contract
-(`nfr.paper_best.settle_prophetx_best`: yes/no within 48 h of the start; scalar, late or missing
-results are `unresolved`; 2% commission on the realized net winnings).
+The executor runs `nfr.venues.prophetx.ProphetXReader` beside its trading loop: one session
+login and GETs of three read endpoints (tournaments, sport events, multiple markets), 1.1 s
+apart, every 30 s, writing `derived/prophetx_snapshot.json` (market data only). The runner's
+census reads it (`--venues novig,prophetx`), ignoring a snapshot older than 90 s. The login is
+the only non-GET call besides Kalshi's create order, pinned in `tests/test_safety.py`; the
+owner's rule "strictly prohibit adding funds" is a tripwire there too (no deposit, withdrawal,
+transfer, funding, payment, wallet or cashier route string on any venue). `PROPHETX_PAPER_PRICES=0`
+in `.env` turns the reader off.
 
-Waiting on the owner: the **reader** that logs in with the trading key and writes the snapshot.
-ProphetX serves no market data without a session, and the login is a `POST`, which
-`tests/test_safety.py` (one write call site: Kalshi create order) and the `auth/login` tripwire
-forbid. Changing that guard needs the owner's explicit approval (CLAUDE.md). Until then the
-census logs `snapshot missing or stale` and opens no ProphetX positions.
+### Team names (2026-12-02)
 
+NFL, NBA and NHL names are identical on Pinnacle, Novig and ProphetX. College names are not:
+Pinnacle adds mascots ("Utah Utes"), both venues list the school ("Utah", "Miami Florida",
+"Connecticut"). `nfr.venues.team_names` is the reviewed exact table (verified against the
+venues' listings, plus inferred entries that can only ever match their own school); prefix
+matching was rejected because it pairs different schools (Louisiana-Monroe -> "Louisiana",
+Virginia Tech -> "Virginia", New Mexico State -> "New Mexico"). On that day's slate 5/5
+Pinnacle NCAAF games matched Novig. Owls' Pinnacle NCAAB feed was empty (`available: false`).
+
+### Novig prices without book reads
+
+Each market listing carries every outcome's best bid and its quantity, equal to the book's top
+level (checked against `/book` 2026-12-02), so the census builds asks from the listing: an events
+page per league plus three market-type pages per matched event, no per-market book reads.

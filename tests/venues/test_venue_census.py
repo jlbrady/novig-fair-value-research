@@ -227,33 +227,83 @@ async def test_novig_reads_are_spaced_and_a_429_stops_the_cycle(monkeypatch):
     calls = []
 
     def handler(request):
-        calls.append(request.url.path)
+        calls.append((request.url.path, request.url.params.get("marketType")))
         if request.url.path.endswith("/events"):
             return httpx.Response(200, json={"items": [FIXTURE["event"]]})
-        if request.url.path.endswith("/markets"):
-            kind = request.url.params["marketType"]
-            items = [m for m in FIXTURE["markets"] if m["marketType"] == kind]
+        if request.url.params.get("marketType") == "MONEY":
+            items = [m for m in FIXTURE["markets"] if m["marketType"] == "MONEY"]
             return httpx.Response(200, json={"items": items})
         return httpx.Response(429, json={"code": "RATE_LIMIT_EXCEEDED"})
 
+    class Budget:
+        def reserve(self, line):
+            pass
+
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        client = NovigClient(http)
-        market = canonical()
-        two = canonical("TOTAL", D("39.5"))
         errors = []
-
-        class Budget:
-            def reserve(self, line):
-                pass
-
-        collected = await collect_novig(
-            client, Budget(), {**pairs_for(market), **pairs_for(two)}, errors
-        )
+        collected = await collect_novig(NovigClient(http), Budget(), pairs_for(canonical()), errors)
     assert slept and all(0 < s <= novig_module.MIN_REQUEST_SPACING_SECONDS for s in slept)
-    books = [c for c in calls if c.endswith("/book")]
-    assert len(books) == 1  # the first 429 ends Novig reads for the cycle
-    assert errors[-1]["error"] == "Novig read HTTP 429"
-    assert collected and collected[0]["books"] == {}
+    assert [c[1] for c in calls] == [None, "MONEY", "SPREAD"]  # the 429 ends the cycle
+    assert not any(path.endswith("/book") for path, _ in calls)
+    assert errors[-1]["error"] == "Novig read HTTP 429" and collected == []
     with pytest.raises(NovigRateLimited):
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
             await NovigClient(http).book("x")
+
+
+async def test_prices_come_from_the_listing_with_no_book_reads():
+    import httpx
+
+    from nfr.venues.novig import NovigClient
+    from research.venue_census import collect_novig
+
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        if request.url.path.endswith("/events"):
+            return httpx.Response(200, json={"items": [FIXTURE["event"]]})
+        kind = request.url.params["marketType"]
+        return httpx.Response(
+            200, json={"items": [m for m in FIXTURE["markets"] if m["marketType"] == kind]}
+        )
+
+    class Budget:
+        def reserve(self, line):
+            pass
+
+    market = canonical()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = NovigClient(http)
+        client.spacing = 0
+        collected = await collect_novig(client, Budget(), pairs_for(market), [])
+    assert len(calls) == 4 and not any(c.endswith("/book") for c in calls)
+    rows = novig_rows(
+        pairs_for(market),
+        collected,
+        NOW,
+        Risk(reference_max_age_seconds=120),
+        load_venue_fees()["novig"],
+        [kalshi_row(market)],
+    )
+    home = next(r for r in rows if r["side"] == "HOME")
+    assert D(home["ask"]) == D(1) - D("0.055")  # 1 - the other side's listed best bid
+    assert D(home["ask_size_contracts"]) == D(34600) / 100
+
+
+def test_listing_book_skips_unusable_bids():
+    from research.venue_census import listing_book
+
+    book = listing_book(
+        {
+            "marketId": "m",
+            "outcomes": [
+                {"outcomeId": "a", "bid": {"price": "0.4", "qty": 500}},
+                {"outcomeId": "b", "bid": {"price": "0.5", "qty": "346.5"}},
+                {"bid": {"price": "0.5", "qty": 10}},
+                {"outcomeId": "c", "bid": {"price": "0.5", "qty": "x"}},
+                {"outcomeId": "d"},
+            ],
+        }
+    )
+    assert book["orders"] == {"a": [{"price": "0.4", "qty": 500}]}
