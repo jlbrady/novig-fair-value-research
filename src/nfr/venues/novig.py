@@ -13,6 +13,7 @@ Nothing here can place, amend or cancel an order; there is no write method.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import os
 import re
@@ -21,7 +22,7 @@ from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 from pathlib import Path
-from time import time
+from time import monotonic, time
 from typing import Any
 
 import httpx
@@ -39,6 +40,15 @@ ONE = Decimal(1)
 
 class NovigReadError(RuntimeError):
     """A Novig read that produced no usable response (treated like a Kalshi read failure)."""
+
+
+class NovigRateLimited(NovigReadError):
+    """HTTP 429: stop reading Novig for the rest of the cycle."""
+
+
+# Novig's public edge answered 429 RATE_LIMIT_EXCEEDED after ~8 requests within ~0.2 s
+# (production, 2026-12-02); it publishes no number. Space every read this far apart.
+MIN_REQUEST_SPACING_SECONDS = 0.5
 
 
 def dec(value: Any) -> Decimal | None:
@@ -117,6 +127,8 @@ class NovigClient:
     ):
         self.http, self.store, self.signer = http, store, signer
         self.api_base = api_base.rstrip("/")
+        self.spacing = MIN_REQUEST_SPACING_SECONDS
+        self._last_request: float | None = None
 
     async def get(self, route: str, params=None, *, signed: bool = False) -> Any:
         if not route.startswith("/v3/") or "://" in route or "?" in route:
@@ -124,6 +136,11 @@ class NovigClient:
         if signed and (self.signer is None or params):
             raise NovigReadError("signed Novig reads need a key and take no params")
         headers = self.signer.headers("GET", route) if signed else {}
+        if self._last_request is not None:
+            wait = self.spacing - (monotonic() - self._last_request)
+            if wait > 0:
+                await asyncio.sleep(wait)
+        self._last_request = monotonic()
         try:
             response = await self.http.get(self.api_base + route, params=params, headers=headers)
         except httpx.HTTPError as error:
@@ -135,6 +152,8 @@ class NovigClient:
                 datetime.now(UTC),
                 {"route": route, "status": response.status_code},
             )
+        if response.status_code == 429:
+            raise NovigRateLimited("Novig read HTTP 429")
         if response.status_code != 200:
             raise NovigReadError(f"Novig read HTTP {response.status_code}")
         try:

@@ -28,6 +28,7 @@ from nfr.venues import NOVIG, PROPHETX
 from nfr.venues.fees import VenueFees, fee_for
 from nfr.venues.novig import (
     SUPPORTED_MARKET_TYPES,
+    NovigRateLimited,
     NovigReadError,
     book_asks,
     event_start,
@@ -57,7 +58,8 @@ NOVIG_LEAGUES = {
 # Exact name variants Novig writes differently from Pinnacle (none observed yet). Never fuzzy.
 NOVIG_ALIASES: dict[str, dict[str, str]] = {}
 # Per-cycle caps: an events page per league, three market-type pages per matched event, one
-# book per matched market. Well under Novig's public edge limits.
+# book per matched market, paced by NovigClient (MIN_REQUEST_SPACING_SECONDS); the runner's
+# --novig-limit (20) caps the total, so a cycle spends about 10 s on Novig.
 NOVIG_MAX_EVENTS_PER_CYCLE = 4
 NOVIG_MAX_BOOKS_PER_CYCLE = 24
 
@@ -141,11 +143,15 @@ async def collect_novig(client, budget, pairs: dict[str, list], errors: list) ->
             events += await client.events(NOVIG_LEAGUES[league])
         except BudgetExceeded:
             break
+        except NovigRateLimited as error:
+            errors.append({"venue": NOVIG, "league": league, "error": str(error)[:80]})
+            return []  # rate limited: no more Novig reads this cycle
         except NovigReadError as error:
             errors.append({"venue": NOVIG, "league": league, "error": str(error)[:80]})
     matched = match_events(markets_by_key, events)
     collected = []
     books_read = 0
+    limited = False
     for event_id, venue_event in list(matched.items())[:NOVIG_MAX_EVENTS_PER_CYCLE]:
         venue_markets: list[dict] = []
         try:
@@ -154,6 +160,11 @@ async def collect_novig(client, budget, pairs: dict[str, list], errors: list) ->
                 venue_markets += await client.markets(venue_event["eventId"], kind)
         except BudgetExceeded:
             break
+        except NovigRateLimited as error:
+            errors.append(
+                {"venue": NOVIG, "event": venue_event["eventId"], "error": str(error)[:80]}
+            )
+            break  # rate limited: no more Novig reads this cycle
         except NovigReadError as error:
             errors.append(
                 {"venue": NOVIG, "event": venue_event["eventId"], "error": str(error)[:80]}
@@ -174,6 +185,12 @@ async def collect_novig(client, budget, pairs: dict[str, list], errors: list) ->
                 books_read += 1
             except BudgetExceeded:
                 break
+            except NovigRateLimited as error:
+                errors.append(
+                    {"venue": NOVIG, "market": venue_market["marketId"], "error": str(error)[:80]}
+                )
+                limited = True
+                break
             except NovigReadError as error:
                 errors.append(
                     {"venue": NOVIG, "market": venue_market["marketId"], "error": str(error)[:80]}
@@ -181,6 +198,8 @@ async def collect_novig(client, budget, pairs: dict[str, list], errors: list) ->
         collected.append(
             {"event_id": event_id, "event": venue_event, "markets": venue_markets, "books": books}
         )
+        if limited:
+            break  # keep the books already read; stop reading Novig this cycle
     return collected
 
 

@@ -343,8 +343,11 @@ cannot show a tie).
 ### API limits
 
 - **Novig**: public catalog reads are served through CloudFront with `cache-control: public,
-  max-age=15`; no rate-limit headers and no published number. We cap ourselves at 20 reads per
-  cycle (7,200 per 6 h budget line), at most 4 events and 24 books per cycle.
+  max-age=15`; no rate-limit headers and no published number. Measured in production
+  (2026-12-02): `429 RATE_LIMIT_EXCEEDED` after ~8 requests within ~0.2 s. Reads are now spaced
+  0.5 s apart (`nfr.venues.novig.MIN_REQUEST_SPACING_SECONDS`) and the first 429 ends Novig
+  reads for that cycle. We cap ourselves at 20 reads per cycle (7,200 per 6 h budget line), at
+  most 4 events and 24 books per cycle: about 10 s per cycle.
 - **ProphetX**: 1 request/second per endpoint per key (measured `429`), batch disabled; next tier
   10 RPS after 500+ sandbox orders and a review. A full pregame snapshot of NFL, NBA, NHL, CFB
   and CBB is about 7-12 GETs (`get_sport_events` + `get_multiple_markets`, <= 50 events each),
