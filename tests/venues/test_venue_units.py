@@ -327,8 +327,18 @@ def test_the_committed_fee_config_gates_novig_and_prophetx():
     assert loaded["kalshi"].fee_verified and loaded["kalshi"].league_confirmed("NBA")
     assert loaded["kalshi"].whole_contracts
     assert loaded["novig"].fee_verified and loaded["novig"].coefficient == D("0.03")
-    assert not loaded["novig"].league_confirmed("NBA")
+    novig_leagues = {"NFL", "NBA", "NHL", "NCAAF", "NCAAB", "MLB", "ATP", "WTA", "EPL", "UCL"}
+    assert set(loaded["novig"].settlement_confirmed_leagues) == novig_leagues
     assert loaded["prophetx"].fee_verified and loaded["prophetx"].rate == D("0.02")
+    assert set(loaded["prophetx"].settlement_confirmed_leagues) == {
+        "NFL",
+        "NBA",
+        "NHL",
+        "NCAAF",
+        "NCAAB",
+    }
+    for league in ("MLB", "ATP", "WTA", "EPL", "UCL", "WNBA"):
+        assert not loaded["prophetx"].league_confirmed(league)
 
 
 def test_fee_inputs_out_of_range_are_refused():

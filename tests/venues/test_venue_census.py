@@ -95,10 +95,22 @@ def test_novig_rows_price_both_sides_from_the_bids_only_book():
     assert D(home["ask"]) == D(1) - D("0.055")  # 1 - best DAL bid
     assert home["scoring_version"] == "v3-robust-devig"
     assert home["mapping_ok"] is True and D(home["mapping_midpoint_gap"]) < MIDPOINT_REJECT
-    assert home["fee_verified"] is True  # verified 2026-12-02; settlement rules still open
-    assert home["settlement_supported"] is False and "not confirmed" in home["settlement_gap"]
+    assert home["fee_verified"] is True  # verified 2026-12-02
+    # NFL terms confirmed 2026-12-02 (Ludlow NFL filings: full game inclusive of overtime).
+    assert home["settlement_supported"] is True and home["settlement_gap"] is None
     assert D(home["evaluated_quantity"]) == D(1) / D(home["ask"])
     assert "kalshi_ticker" not in home
+
+
+def test_an_unconfirmed_league_records_but_cannot_settle():
+    market = canonical()
+    fees = load_venue_fees()["novig"]
+    closed = type(fees)(**{**fees.__dict__, "settlement_confirmed_leagues": ("NBA",)})
+    rows = novig_rows(
+        pairs_for(market), collected(market), NOW, Risk(reference_max_age_seconds=120), closed
+    )
+    assert rows and all(r["settlement_supported"] is False for r in rows)
+    assert all("not confirmed" in r["settlement_gap"] for r in rows)
 
 
 def test_an_inverted_mapping_is_flagged_not_traded():

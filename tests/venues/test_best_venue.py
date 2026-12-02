@@ -76,6 +76,11 @@ def venue(name, ask, market="m1", event="e1", **kw):
             "venue_outcome_id": f"{name}-{market}-home",
         }
     )
+    if name == "prophetx":
+        # Snapshot prices (age) and the equivalent Kalshi contract ProphetX settles from.
+        row.setdefault("venue_quote_age_seconds", "20")
+        row.setdefault("settlement_ref_ticker", "KXMLBGAME-26SEP18BOSNYY-NYY")
+        row.setdefault("settlement_ref_yes_side", row.get("yes_side") or "HOME")
     return row
 
 
@@ -205,11 +210,14 @@ def test_a_mapping_audit_midpoint_gap_rejects_the_market(store):
     assert result["opened"] == 0 and "mapping audit" in result["decisions"][0]["reason"]
 
 
-def test_the_committed_config_keeps_novig_and_prophetx_closed(store):
+def test_the_committed_config_opens_only_leagues_read_from_the_filings(store):
+    # MLB: Novig's (Ludlow) MLB terms include extra innings; ProphetX's MLB filing was not read.
     result = run_scan(
         [venue("novig", "0.5200"), venue("prophetx", "0.5100")], store, fees=load_venue_fees()
     )
-    assert result["opened"] == 0
+    by_venue = {d["venue"]: d for d in result["decisions"]}
+    assert result["opened"] == 1 and by_venue["novig"]["outcome"] == "opened"
+    assert "prophetx settlement rules for MLB are not confirmed" in by_venue["prophetx"]["reason"]
 
 
 def test_not_enough_displayed_size_refuses(store):

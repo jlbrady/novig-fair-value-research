@@ -259,11 +259,17 @@ strategy's are independent; both may hold the same Kalshi contract.
 reader as 2.5.0, Kalshi markets only). Novig positions settle in the executor from Novig's
 finalized market record (signed GET with the executor-only Novig key, else the public catalog):
 only WIN/LOSS on a SETTLED market settle; PUSH and fair-market-value voids become
-`unresolved`. ProphetX has no results source (fixtures only).
+`unresolved`. ProphetX publishes no results: a ProphetX position stores the one Kalshi contract
+on the same game, market type and exact half-point line (both settle full games including
+overtime) and settles in the runner from that contract's finalized yes/no, within 48 h of the
+start, less the 2% commission on realized net winnings; scalar, late or missing results are
+`unresolved`. ProphetX entries also need both sides quoted and a price snapshot <= 90 s old.
 
 **Enabling (owner).** Runner command flags: `--venues novig --novig-limit 20 --best` on the
-census worker and `--venues novig` on `runner-start`; Novig opens nothing until its fees are
-verified and leagues confirmed in `config/venue_fees.yaml`.
+census worker (`--venues novig,prophetx` to add ProphetX) and `--venues novig` on
+`runner-start`. Novig fees are verified and its leagues confirmed (2026-12-02). ProphetX opens
+nothing until the executor writes its price snapshot, which awaits the owner's approval
+(`docs/VENUE_VERIFICATION_NOVIG_PROPHETX.md` §9).
 
 **Evidence.** `GET /api/v1/paper/best/summary` (entries won per venue, margin over the next
 best), `GET /api/v1/evaluation/closing-line/trades?strategy_id=ssd-paper-ev-best&venue=...`,

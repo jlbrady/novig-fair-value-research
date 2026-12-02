@@ -826,7 +826,8 @@ async def _venue_and_best_step(
     from nfr.paper_best import process_best
     from nfr.venues.fees import load_venue_fees
     from nfr.venues.novig import NovigClient
-    from research.venue_census import collect_novig, novig_rows
+    from nfr.venues.prophetx import read_snapshot
+    from research.venue_census import collect_novig, novig_rows, prophetx_rows
 
     vrows: list = []
     venue_summary = {"outcomes": []}
@@ -834,6 +835,16 @@ async def _venue_and_best_step(
         if "novig" in venues:
             collected = await collect_novig(NovigClient(http, store), budget, pairs, errors)
             vrows = novig_rows(pairs, collected, scored_at, risk, load_venue_fees()["novig"])
+        if "prophetx" in venues:
+            # Prices from the executor's snapshot (the key never leaves the executor): no
+            # request from the runner. A missing or stale snapshot is reported, not guessed.
+            snapshot = await asyncio.to_thread(read_snapshot, now=scored_at)
+            if snapshot is None:
+                errors.append({"venue": "prophetx", "error": "snapshot missing or stale"})
+            vrows = vrows + prophetx_rows(
+                pairs, snapshot, scored_at, risk, load_venue_fees()["prophetx"], list(rows)
+            )
+        if venues:
             await asyncio.to_thread(append_rows, vrows, VENUE_ROWS)
             venue_summary = await asyncio.to_thread(
                 persist_scan_rows, vrows, database_url=database_url
@@ -1126,6 +1137,28 @@ async def run(
                         message = f"{type(error).__name__}: {str(error)[:160]}"
                         settlements.append({"error": message})
                         step_errors.append({"poll": index, "step": "settlement", "error": message})
+                    if best:
+                        from nfr.paper_best import settle_prophetx_best
+
+                        try:
+                            settlements.append(
+                                {
+                                    "strategy_id": BEST_STRATEGY_ID,
+                                    "venue": "prophetx",
+                                    **await settle_prophetx_best(
+                                        client,
+                                        budget=budget,
+                                        database_url=database_url,
+                                        now=scored_at,
+                                    ),
+                                }
+                            )
+                        except Exception as error:  # noqa: BLE001
+                            message = f"{type(error).__name__}: {str(error)[:160]}"
+                            settlements.append({"venue": "prophetx", "error": message})
+                            step_errors.append(
+                                {"poll": index, "step": "prophetx_settlement", "error": message}
+                            )
             if index + 1 < polls:
                 await asyncio.sleep(interval)
     # Retain urgency hints for leagues deferred this cycle; replace hints for every
@@ -1260,7 +1293,7 @@ def main(argv=None):
     parser.add_argument(
         "--venues",
         default="",
-        help="paper-only venues to price against the same Pinnacle quotes, e.g. novig",
+        help="paper-only venues priced against the same Pinnacle quotes: novig, prophetx",
     )
     parser.add_argument("--novig-limit", type=int, default=0, help="Novig reads per cycle")
     parser.add_argument(
@@ -1274,6 +1307,9 @@ def main(argv=None):
         help="override DATABASE_URL for this run (scratch store during verification)",
     )
     args = parser.parse_args(argv)
+    unknown = {v for v in args.venues.split(",") if v} - {"novig", "prophetx"}
+    if unknown:
+        parser.error(f"unknown venue(s) {sorted(unknown)}; paper venues are novig, prophetx")
     if args.best and not args.paper:
         parser.error("--best runs inside the paper step; add --paper")
     if args.paper and args.no_persist:

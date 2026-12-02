@@ -12,6 +12,10 @@ same version number when the two ship together.
   Default API responses are unchanged (new data behind `venue` / `strategy_id`);
   `GET /api/v1/paper/best/summary`; venue mapping audit; Novig settlement in the executor (GET).
   See `docs/VENUE_VERIFICATION_NOVIG_PROPHETX.md`.
+- Venue settlement rules read from the CFTC filings: Novig NFL, NBA, NHL, NCAAF, NCAAB, MLB,
+  ATP, WTA, EPL, UCL; ProphetX NFL, NBA, NHL, NCAAF, NCAAB (NFL moneyline refused: a tie voids
+  it). ProphetX rows from an executor-written price snapshot and settlement from the equivalent
+  Kalshi contract with the 2% commission; the snapshot reader awaits the owner's approval.
 
 ### Fixed
 - Live: orders are judged by the balance on the market's exchange shard; an unfunded shard is

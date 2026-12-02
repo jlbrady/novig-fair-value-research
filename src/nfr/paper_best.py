@@ -10,7 +10,10 @@ Every other venue's candidate on that event is recorded with the entry (``entry_
 * Kalshi: whole contracts, ``Q = floor(1 / ask)``, fee recomputed at that ``Q`` with the
   series multiplier (the census keeps its $10 value unchanged).
 * Novig: ``Q = 1 / ask`` to the $0.01 payout unit, fee at that ``Q``.
-* ProphetX: expected commission at the robust fair (fixtures only; not wired into the runner).
+* ProphetX: ``Q = 1 / ask`` to $0.01, expected 2% commission on net winnings at the robust
+  fair. Prices come from the executor's snapshot (``nfr.venues.prophetx``); ProphetX has no
+  results feed, so a position settles from the Kalshi contract on the same game, type and
+  exact line (``settle_prophetx_best``), and opens only when exactly one such contract exists.
 * A venue whose fee schedule is unverified, or whose league settlement rules are not
   confirmed (``config/venue_fees.yaml``), records candidates but cannot open.
 * One open position per event across all venues (by Pinnacle event id **or** any venue game
@@ -25,7 +28,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import ROUND_FLOOR, Decimal
 from hashlib import sha256
 from typing import Any
@@ -42,8 +45,8 @@ from nfr.persistence import db
 from nfr.persistence.models import EventRow, MarketRow, OpportunityRow
 from nfr.persistence.repositories import TradeRepository
 from nfr.services import trading
-from nfr.venues import KALSHI, NOVIG, VENUE_ORDER
-from nfr.venues.fees import VenueFees, fee_for, load_venue_fees
+from nfr.venues import KALSHI, NOVIG, PROPHETX, VENUE_ORDER
+from nfr.venues.fees import VenueFees, fee_for, load_venue_fees, settlement_fee
 
 BEST_STRATEGY_ID = "ssd-paper-ev-best"
 BEST_STRATEGY_VERSION = "1.0.0"
@@ -51,6 +54,10 @@ BEST_STAKE = Decimal("1.00")
 BEST_MAX_OPEN = 50
 BEST_MAX_OPEN_PER_EVENT = 1
 NOVIG_CONTRACT_STEP = Decimal("0.01")  # one qty unit = $0.01 of payout
+VENUE_QUOTE_MAX_AGE_SECONDS = Decimal(90)  # ProphetX snapshot prices older than this refuse
+# ProphetX settles from the equivalent Kalshi contract only if Kalshi finalized it within this
+# window of the scheduled start; a later result (a postponement) is left for review.
+PROPHETX_SETTLE_WINDOW = timedelta(hours=48)
 
 
 def row_venue(row: Mapping[str, Any]) -> str:
@@ -147,7 +154,16 @@ def assess_candidate(
     if not fees.league_confirmed(row.get("league")):
         return no(f"{venue} settlement rules for {row.get('league')} are not confirmed")
     if row.get("mapping_ok") is False:
+        if row.get("mapping_midpoint_gap") is None:
+            return no("mapping audit: the venue quoted only one side, so the line is unverified")
         return no(f"mapping audit: venue midpoint {row.get('mapping_midpoint_gap')} from the fair")
+    venue_age = _decimal(row.get("venue_quote_age_seconds"))
+    if venue == PROPHETX and (venue_age is None or venue_age > VENUE_QUOTE_MAX_AGE_SECONDS):
+        return no(f"venue quote age {venue_age}s exceeds {VENUE_QUOTE_MAX_AGE_SECONDS}s")
+    if venue == PROPHETX and not (
+        row.get("settlement_ref_ticker") and row.get("settlement_ref_yes_side")
+    ):
+        return no("no equivalent Kalshi contract to settle from")
     fresh = reference_eligibility(row, now)
     if fresh is not None:
         return no(fresh)
@@ -323,6 +339,10 @@ def process_best(
                     "game_keys": sorted(keys),
                     "fee_schedule_version": fees_by_venue[chosen.venue].schedule_version,
                     "expected_profit": str(chosen.expected_profit),
+                    "ask_american": row.get("ask_american"),
+                    "venue_quote_age_seconds": row.get("venue_quote_age_seconds"),
+                    "settlement_ref_ticker": row.get("settlement_ref_ticker"),
+                    "settlement_ref_yes_side": row.get("settlement_ref_yes_side"),
                 },
                 entry_alternatives=alternatives,
                 session=scoped,
@@ -409,4 +429,137 @@ async def settle_novig_best(
                     session=scoped,
                 )
         counts[state] += 1
+    return counts
+
+
+async def settle_prophetx_best(
+    client,
+    *,
+    budget=None,
+    database_url: str | None = None,
+    now: datetime | None = None,
+    max_markets: int = 5,
+    fees: VenueFees | None = None,
+) -> dict[str, Any]:
+    """Settle open ProphetX positions from the equivalent Kalshi contract's result (GET).
+
+    ProphetX publishes no results. Each position stored the one Kalshi contract on the same
+    game, market type and exact half-point line; both venues settle full-game lines including
+    overtime (ProphetX CFTC filings; ``nfr.sports``). Only a Kalshi ``yes``/``no`` finalized
+    within ``PROPHETX_SETTLE_WINDOW`` of the start settles; a scalar result, a late result or
+    a closed market without one is ``unresolved`` (never guessed). The 2% commission on net
+    winnings is charged on the realized payout (``nfr.venues.fees.settlement_fee``).
+    """
+
+    from nfr.budget import BudgetExceeded
+    from nfr.paper_demo import (
+        PAPER_UNRESOLVED_AFTER,
+        _aware,
+        _market_payload,
+        _yes_payout,
+        contract_side_for,
+    )
+
+    now = now or datetime.now(UTC)
+    fees = fees or load_venue_fees()[PROPHETX]
+    with db.session_scope(database_url) as scoped:
+        pending = []
+        for trade in TradeRepository(scoped).open_for_strategy(BEST_STRATEGY_ID):
+            if trade.venue != PROPHETX or trade.settlement_status == "unresolved":
+                continue
+            event = scoped.get(EventRow, trade.event_id)
+            if event is None or event.scheduled_start > now:
+                continue
+            ref = trade.venue_ref or {}
+            pending.append(
+                {
+                    "trade_id": trade.demo_trade_id,
+                    "ticker": ref.get("settlement_ref_ticker"),
+                    "yes_side": ref.get("settlement_ref_yes_side"),
+                    "selection": trade.selection,
+                    "stake": Decimal(trade.stake),
+                    "quantity": Decimal(trade.quantity),
+                    "started_at": event.scheduled_start,
+                }
+            )
+    counts = {"settled": 0, "unresolved": 0, "pending": 0, "errors": 0, "requests_used": 0}
+    pending.sort(key=lambda item: (item["started_at"], str(item["ticker"])))
+    tickers = list(dict.fromkeys(item["ticker"] for item in pending))[:max_markets]
+    for item in [i for i in pending if not i["ticker"]]:
+        with db.session_scope(database_url) as scoped:
+            trading.mark_demo_trade_unresolved(
+                item["trade_id"],
+                note="no equivalent Kalshi contract recorded; ProphetX has no results feed",
+                observed_at=now,
+                session=scoped,
+            )
+        counts["unresolved"] += 1
+    for ticker in [t for t in tickers if t]:
+        if budget is not None:
+            try:
+                budget.reserve("kalshi_rest")
+            except BudgetExceeded:
+                counts["errors"] += 1
+                break
+        counts["requests_used"] += 1
+        try:
+            market = _market_payload(await client.market(ticker))
+        except Exception:  # noqa: BLE001 - a transient read failure stays pending
+            counts["errors"] += 1
+            continue
+        result = str(market.get("result") or "").lower()
+        status = str(market.get("status") or "").lower()
+        settled_at = _aware(market.get("settlement_ts"))
+        yes_payout = _yes_payout(market, result) if result in {"yes", "no"} else None
+        for item in [i for i in pending if i["ticker"] == ticker]:
+            with db.session_scope(database_url) as scoped:
+                side = contract_side_for(item["selection"], item["yes_side"])
+                late = settled_at is not None and settled_at - item["started_at"] > (
+                    PROPHETX_SETTLE_WINDOW
+                )
+                if status == "finalized" and yes_payout is not None and settled_at and side:
+                    if late:
+                        trading.mark_demo_trade_unresolved(
+                            item["trade_id"],
+                            note=f"Kalshi {ticker} settled more than 48h after the start "
+                            "(postponement); ProphetX's disposition is not known",
+                            observed_at=now,
+                            session=scoped,
+                        )
+                        counts["unresolved"] += 1
+                        continue
+                    price = yes_payout if side == "yes" else Decimal(1) - yes_payout
+                    fee_total = settlement_fee(
+                        fees,
+                        stake=item["stake"],
+                        payout=price * item["quantity"],
+                        quoted_total=Decimal(0),
+                    )
+                    trading.settle_demo_trade(
+                        item["trade_id"],
+                        result="won" if price == 1 else "lost",
+                        settlement_price=price,
+                        closed_at=settled_at,
+                        settlement_source="kalshi_equivalent_contract_result",
+                        settlement_observed_at=now,
+                        settlement_note=f"ProphetX position settled from Kalshi {ticker} "
+                        f"result={result} (same game, type and line); commission {fee_total}",
+                        fee_total=fee_total,
+                        session=scoped,
+                    )
+                    counts["settled"] += 1
+                elif (status == "finalized" and (yes_payout is None or not side)) or (
+                    status in {"closed", "finalized"}
+                    and now - item["started_at"] > PAPER_UNRESOLVED_AFTER
+                ):
+                    trading.mark_demo_trade_unresolved(
+                        item["trade_id"],
+                        note=f"Kalshi {ticker} has no yes/no result usable for ProphetX "
+                        f"(result={result or 'none'}, status={status or 'none'})",
+                        observed_at=now,
+                        session=scoped,
+                    )
+                    counts["unresolved"] += 1
+                else:
+                    counts["pending"] += 1
     return counts

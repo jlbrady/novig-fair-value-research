@@ -24,7 +24,7 @@ from nfr.budget import BudgetExceeded
 from nfr.fair_value import estimate
 from nfr.sports import settlement_policy
 from nfr.three_way import is_three_way_league
-from nfr.venues import NOVIG
+from nfr.venues import NOVIG, PROPHETX
 from nfr.venues.fees import VenueFees, fee_for
 from nfr.venues.novig import (
     SUPPORTED_MARKET_TYPES,
@@ -35,6 +35,7 @@ from nfr.venues.novig import (
     home_abbreviation,
     outcome_sides,
 )
+from nfr.venues.prophetx import selection_ask as prophetx_selection_ask
 
 SCORING_VERSION = "v3-robust-devig"  # same fair-value path as the Kalshi census
 POSITION_STAKE = Decimal("1.00")  # rows price the fee at the real $1 position size
@@ -319,4 +320,238 @@ def novig_rows(
                         "source": "owls_insight",
                     }
                 )
+    return rows
+
+
+# -- ProphetX (prices from the executor's snapshot; nfr.venues.prophetx) ----------------------
+
+PROPHETX_ALIASES: dict[str, dict[str, str]] = {}  # exact Pinnacle -> ProphetX names, never fuzzy
+
+
+def _prophetx_same_team(pinnacle: str, venue: str, league: str) -> bool:
+    alias = PROPHETX_ALIASES.get(league, {}).get(pinnacle)
+    return _norm(pinnacle) == _norm(venue) or (alias is not None and _norm(alias) == _norm(venue))
+
+
+def match_prophetx_events(markets_by_key: dict[str, Any], snapshot: dict) -> dict[str, dict]:
+    """``{canonical event id: ProphetX event}`` for exact, one-to-one matches (as Novig)."""
+
+    canonical = {m.event.canonical_event_id: m.event for m in markets_by_key.values()}
+    pairs = defaultdict(list)
+    reverse = defaultdict(list)
+    for event_id, event in canonical.items():
+        if is_three_way_league(event.league):
+            continue
+        for venue_event in (snapshot.get("leagues") or {}).get(event.league) or []:
+            try:
+                start = datetime.fromisoformat(str(venue_event["scheduled"]))
+            except (KeyError, ValueError):
+                continue
+            if not (
+                _prophetx_same_team(event.home_team, venue_event.get("home_team"), event.league)
+                and _prophetx_same_team(event.away_team, venue_event.get("away_team"), event.league)
+            ):
+                continue
+            if abs(start - event.scheduled_start) > START_WINDOW:
+                continue
+            pairs[event_id].append(venue_event)
+            reverse[venue_event["event_id"]].append(event_id)
+    return {
+        event_id: found[0]
+        for event_id, found in pairs.items()
+        if len(found) == 1 and len(reverse[found[0]["event_id"]]) == 1
+    }
+
+
+def prophetx_line(market, venue_event: dict) -> dict | None:
+    """The ProphetX line with the same type and exact strike (ambiguity is None)."""
+
+    found = []
+    for line in venue_event.get("lines") or []:
+        if line.get("market_type") != market.market_type:
+            continue
+        if market.market_type == "MONEY":
+            if market.strike is None:
+                found.append(line)
+        elif (
+            market.strike is not None
+            and line.get("strike") is not None
+            and Decimal(str(line["strike"])) == market.strike
+        ):
+            found.append(line)
+    return found[0] if len(found) == 1 else None
+
+
+def kalshi_references(rows: list[dict]) -> dict[tuple, tuple[str, str] | None]:
+    """``{market identity: (Kalshi ticker, YES side)}`` from this cycle's Kalshi rows.
+
+    ProphetX publishes no results, so a ProphetX paper position settles from the Kalshi
+    contract on the same game, type and exact line (both include overtime: ProphetX's CFTC
+    filings and nfr.sports). Two tickers for one identity is ambiguous: None.
+    """
+
+    out: dict[tuple, tuple[str, str] | None] = {}
+    for row in rows:
+        ticker, yes_side = row.get("kalshi_ticker"), row.get("yes_side")
+        if not ticker or not yes_side:
+            continue
+        key = (
+            row.get("league"),
+            row.get("home_team"),
+            row.get("away_team"),
+            row.get("scheduled_start"),
+            row.get("market_type"),
+            row.get("strike"),
+        )
+        ref = (str(ticker), str(yes_side))
+        out[key] = ref if out.get(key, ref) == ref else None
+    return out
+
+
+def prophetx_gap(market, fees: VenueFees, reference) -> str | None:
+    """Why a ProphetX side cannot enter paper trading, beyond the shared rules, or None."""
+
+    if not fees.league_confirmed(market.event.league):
+        return "ProphetX settlement rules for this league are not confirmed"
+    if market.event.league == "NFL" and market.market_type == "MONEY":
+        return "ProphetX voids an NFL tie; the Kalshi equivalent cannot show one"
+    if reference is None:
+        return "no single equivalent Kalshi contract to settle from (ProphetX has no results feed)"
+    return None
+
+
+def prophetx_rows(
+    pairs: dict[str, list],
+    snapshot: dict | None,
+    now: datetime,
+    risk,
+    fees: VenueFees,
+    kalshi_rows: list[dict],
+) -> list[dict]:
+    """Census-shaped rows for every exactly matched ProphetX line side (pure)."""
+
+    if not snapshot:
+        return []
+    fetched = datetime.fromisoformat(snapshot["fetched_at"])
+    quote_age = max(Decimal(0), Decimal(str((now - fetched).total_seconds())))
+    markets_by_key = {key: quotes[0].market for key, quotes in pairs.items() if quotes}
+    matched = match_prophetx_events(markets_by_key, snapshot)
+    references = kalshi_references(kalshi_rows)
+    rows = []
+    for quotes in pairs.values():
+        if not quotes:
+            continue
+        market = quotes[0].market
+        venue_event = matched.get(market.event.canonical_event_id)
+        if venue_event is None:
+            continue
+        line = prophetx_line(market, venue_event)
+        if line is None:
+            continue
+        sides = line.get("sides") or {}
+        if sorted(sides) not in (["AWAY", "HOME"], ["OVER", "UNDER"]):
+            continue
+        asks = {side: prophetx_selection_ask(sides[side], side) for side in sides}
+        lifecycle, lifecycle_gap = settlement_policy(market.event.league, market.market_type)
+        identity = (
+            market.event.league,
+            market.event.home_team,
+            market.event.away_team,
+            market.event.scheduled_start.isoformat(),
+            market.market_type,
+            str(market.strike) if market.strike is not None else None,
+        )
+        reference = references.get(identity)
+        gap_reason = prophetx_gap(market, fees, reference)
+        first, second = sorted(sides)
+        fairs = {side: estimate(quotes, side, now, risk) for side in (first, second)}
+        mid = None
+        if asks[first] is not None and asks[second] is not None:
+            mid = (asks[first].ask + Decimal(1) - asks[second].ask) / 2
+        latest_receipt = max((q.received_timestamp for q in quotes), default=None)
+        line_source = next(
+            (
+                q.provider_metadata.get("line_source")
+                for q in quotes
+                if q.provider_metadata.get("line_source")
+            ),
+            None,
+        )
+        for side in (first, second):
+            fair = fairs[side]
+            ask = asks[side]
+            robust = (
+                fair.robust_probability if fair.robust_probability is not None else fair.probability
+            )
+            quantity = POSITION_STAKE / ask.ask if ask else None
+            fee = (
+                fee_for(fees, price=ask.ask, quantity=quantity, robust_fair=robust) if ask else None
+            )
+            raw_edge = fair.probability - ask.ask if ask else None
+            net_edge = robust - ask.ask - fee.per_contract if ask and fee else None
+            gap = abs(fairs[first].probability - mid) if mid is not None and fair.valid else None
+            # Both sides must be quoted: a lone, far-off maker offer on a thin alternate
+            # line is not evidence of a correct mapping (unlike Novig's two-sided book).
+            mapping_ok = gap is not None and gap <= MIDPOINT_REJECT
+            rows.append(
+                {
+                    "received_at": now.isoformat(),
+                    "venue": PROPHETX,
+                    "venue_ticker": f"{venue_event['event_id']}:{line.get('market_id')}:"
+                    f"{line.get('strike') or 'ML'}",
+                    "venue_event_ticker": str(venue_event["event_id"]),
+                    "venue_outcome_id": ask.strike_id if ask else None,
+                    "venue_ids": {"prophetx_event_id": venue_event["event_id"]},
+                    "sport": market.event.sport,
+                    "league": market.event.league,
+                    "home_team": market.event.home_team,
+                    "away_team": market.event.away_team,
+                    "period": market.event.period,
+                    "market_type": market.market_type,
+                    "event_rules": market.event.rules,
+                    "settlement_supported": lifecycle is not None and gap_reason is None,
+                    "settlement_policy": (
+                        f"{lifecycle['period']}:{lifecycle['rules']}" if lifecycle else None
+                    ),
+                    "settlement_gap": lifecycle_gap if lifecycle is None else gap_reason,
+                    "settlement_ref_ticker": reference[0] if reference else None,
+                    "settlement_ref_yes_side": reference[1] if reference else None,
+                    "strike": str(market.strike) if market.strike is not None else None,
+                    "scheduled_start": market.event.scheduled_start.isoformat(),
+                    "yes_side": first,
+                    "side": side,
+                    "ask": str(ask.ask) if ask else None,
+                    "ask_american": str(ask.american) if ask else None,
+                    "ask_size_contracts": str(ask.size_contracts) if ask else None,
+                    "venue_quote_age_seconds": str(quote_age),
+                    "venue_mid": str(mid) if mid is not None else None,
+                    "mapping_midpoint_gap": str(gap) if gap is not None else None,
+                    "mapping_ok": mapping_ok,
+                    "fair_probability": str(fair.probability),
+                    "robust_fair_probability": str(robust),
+                    "devig_probabilities": {
+                        m: str(v) for m, v in fair.method_probabilities.items()
+                    },
+                    "fair_valid": fair.valid,
+                    "fair_reason": fair.reason,
+                    "uncertainty": str(fair.uncertainty),
+                    "source_age_seconds": str(max(fair.source_ages.values(), default=Decimal(0))),
+                    "latest_quote_received_at": latest_receipt.isoformat()
+                    if latest_receipt
+                    else None,
+                    "scored_after_receipt": bool(latest_receipt <= now) if latest_receipt else None,
+                    "scoring_version": SCORING_VERSION,
+                    "line_source": line_source,
+                    "evaluated_quantity": str(quantity) if quantity is not None else None,
+                    "fee_per_contract": str(fee.per_contract) if fee else None,
+                    "fee_basis": fee.basis if fee else None,
+                    "fee_verified": fees.fee_verified,
+                    "fee_schedule_version": fees.schedule_version,
+                    "raw_edge": str(raw_edge) if raw_edge is not None else None,
+                    "net_edge": str(net_edge) if net_edge is not None else None,
+                    "required_threshold": "0",
+                    "decision": "DIAGNOSTIC_ONLY",
+                    "source": "owls_insight",
+                }
+            )
     return rows

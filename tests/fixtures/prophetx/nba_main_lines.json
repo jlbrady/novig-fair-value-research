@@ -1,0 +1,3545 @@
+{
+ "captured_at": 1796185109,
+ "events": [
+  {
+   "event": {
+    "competitors": [
+     {
+      "abbreviation": "BOS",
+      "display_name": "Boston Celtics",
+      "id": 1700078322,
+      "name": "Boston Celtics",
+      "side": "home"
+     },
+     {
+      "abbreviation": "CHA",
+      "display_name": "Charlotte Hornets",
+      "id": 1700078355,
+      "name": "Charlotte Hornets",
+      "side": "away"
+     }
+    ],
+    "display_name": "Charlotte Hornets at Boston Celtics",
+    "event_id": 1704785682,
+    "live_disabled": false,
+    "name": "Charlotte Hornets at Boston Celtics",
+    "price_availability": "booked",
+    "scheduled": "2026-12-03T00:30:00Z",
+    "sport_name": "Basketball",
+    "status": "not_started",
+    "tournament_id": 132,
+    "tournament_name": "NBA",
+    "updated_at": 1796172275101024000
+   },
+   "markets": [
+    {
+     "category_name": "Game Lines",
+     "id": 219,
+     "name": "Moneyline",
+     "selections": [
+      [
+       {
+        "competitor_id": 1700078322,
+        "display_name": "Boston Celtics -580",
+        "display_price": "-580",
+        "name": "Boston Celtics",
+        "outcome_id": 4,
+        "price": -580,
+        "quantity": 8.44,
+        "strike": 0,
+        "strike_id": "12b25e847faeb4158fca86e9a1a93dae",
+        "updated_at": 1796184159331717000,
+        "value": 48.95
+       },
+       {
+        "competitor_id": 1700078322,
+        "display_name": "Boston Celtics -590",
+        "display_price": "-590",
+        "name": "Boston Celtics",
+        "outcome_id": 4,
+        "price": -590,
+        "quantity": 290,
+        "strike": 0,
+        "strike_id": "12b25e847faeb4158fca86e9a1a93dae",
+        "updated_at": 1796184257450424000,
+        "value": 1711
+       }
+      ],
+      [
+       {
+        "competitor_id": 1700078355,
+        "display_name": "Charlotte Hornets +550",
+        "display_price": "+550",
+        "name": "Charlotte Hornets",
+        "outcome_id": 5,
+        "price": 550,
+        "quantity": 117.69,
+        "strike": 0,
+        "strike_id": "78db6328fff77f3ca140f2b6d57f5fe1",
+        "updated_at": 1796184262193996000,
+        "value": 12.31
+       },
+       {
+        "competitor_id": 1700078355,
+        "display_name": "Charlotte Hornets +540",
+        "display_price": "+540",
+        "name": "Charlotte Hornets",
+        "outcome_id": 5,
+        "price": 540,
+        "quantity": 422.88,
+        "strike": 0,
+        "strike_id": "78db6328fff77f3ca140f2b6d57f5fe1",
+        "updated_at": 1796185049513351000,
+        "value": 78.13
+       }
+      ]
+     ],
+     "status": "active",
+     "strike": 0,
+     "sub_type": "moneyline",
+     "total_filled_quantity": 187.68,
+     "total_quantity": 7765.19,
+     "type": "moneyline",
+     "updated_at": 1796171972475394000
+    },
+    {
+     "category_name": "Game Lines",
+     "id": 223,
+     "market_strikes": [
+      {
+       "category_name": "",
+       "id": 223,
+       "name": "Fixed home -20.5",
+       "selections": [
+        [
+         {
+          "competitor_id": 1700078322,
+          "display_name": "Boston Celtics -20.5",
+          "display_price": "+240",
+          "display_strike": "-20.5",
+          "name": "Boston Celtics -20.5",
+          "outcome_id": 1714,
+          "price": 240,
+          "quantity": 18.71,
+          "strike": -20.5,
+          "strike_id": "f804e6421e7d603dabd963cc5cb17ec6",
+          "updated_at": 1796184167976479000,
+          "value": 7.8
+         },
+         {
+          "competitor_id": 1700078322,
+          "display_name": "Boston Celtics -20.5",
+          "display_price": "+225",
+          "display_strike": "-20.5",
+          "name": "Boston Celtics -20.5",
+          "outcome_id": 1714,
+          "price": 225,
+          "quantity": 30,
+          "strike": -20.5,
+          "strike_id": "f804e6421e7d603dabd963cc5cb17ec6",
+          "updated_at": 1796184244981573000,
+          "value": 13.33
+         }
+        ],
+        [
+         {
+          "competitor_id": 1700078355,
+          "display_name": "Charlotte Hornets +20.5",
+          "display_price": "-300",
+          "display_strike": "+20.5",
+          "name": "Charlotte Hornets +20.5",
+          "outcome_id": 1715,
+          "price": -300,
+          "quantity": 6.58,
+          "strike": 20.5,
+          "strike_id": "cf25216d3ba42a81dffb5d307494e97c",
+          "updated_at": 1796184798724272000,
+          "value": 19.74
+         },
+         {
+          "competitor_id": 1700078355,
+          "display_name": "Charlotte Hornets +20.5",
+          "display_price": "-305",
+          "display_strike": "+20.5",
+          "name": "Charlotte Hornets +20.5",
+          "outcome_id": 1715,
+          "price": -305,
+          "quantity": 81.97,
+          "strike": 20.5,
+          "strike_id": "cf25216d3ba42a81dffb5d307494e97c",
+          "updated_at": 1796184796778234000,
+          "value": 250.01
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": -20.5,
+       "sub_type": "spread",
+       "total_filled_quantity": 0,
+       "type": "spread"
+      },
+      {
+       "category_name": "",
+       "id": 223,
+       "name": "Fixed home -19",
+       "selections": [
+        [
+         {
+          "competitor_id": 1700078322,
+          "display_name": "Boston Celtics -19",
+          "display_price": "",
+          "display_strike": "-19",
+          "name": "Boston Celtics -19",
+          "outcome_id": 1714,
+          "price": null,
+          "quantity": 0,
+          "strike": -19,
+          "strike_id": "a661ee3d32bee64575febb68463f8843",
+          "updated_at": 0,
+          "value": 0
+         }
+        ],
+        [
+         {
+          "competitor_id": 1700078355,
+          "display_name": "Charlotte Hornets +19",
+          "display_price": "",
+          "display_strike": "+19",
+          "name": "Charlotte Hornets +19",
+          "outcome_id": 1715,
+          "price": null,
+          "quantity": 0,
+          "strike": 19,
+          "strike_id": "4e234c9784669500153481549a7d8afa",
+          "updated_at": 0,
+          "value": 0
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": -19,
+       "sub_type": "spread",
+       "total_filled_quantity": 0,
+       "type": "spread"
+      },
+      {
+       "category_name": "",
+       "id": 223,
+       "name": "Fixed home -17.5",
+       "selections": [
+        [
+         {
+          "competitor_id": 1700078322,
+          "display_name": "Boston Celtics -17.5",
+          "display_price": "+162",
+          "display_strike": "-17.5",
+          "name": "Boston Celtics -17.5",
+          "outcome_id": 1714,
+          "price": 162,
+          "quantity": 6,
+          "strike": -17.5,
+          "strike_id": "08769a1d08533a2eab5db089a4948a89",
+          "updated_at": 1796184219032290000,
+          "value": 3.7
+         },
+         {
+          "competitor_id": 1700078322,
+          "display_name": "Boston Celtics -17.5",
+          "display_price": "+160",
+          "display_strike": "-17.5",
+          "name": "Boston Celtics -17.5",
+          "outcome_id": 1714,
+          "price": 160,
+          "quantity": 16.33,
+          "strike": -17.5,
+          "strike_id": "08769a1d08533a2eab5db089a4948a89",
+          "updated_at": 1796184159976494000,
+          "value": 10.21
+         }
+        ],
+        [
+         {
+          "competitor_id": 1700078355,
+          "display_name": "Charlotte Hornets +17.5",
+          "display_price": "-210",
+          "display_strike": "+17.5",
+          "name": "Charlotte Hornets +17.5",
+          "outcome_id": 1715,
+          "price": -210,
+          "quantity": 8.63,
+          "strike": 17.5,
+          "strike_id": "b79399e99e6553a3f7c0738d83558120",
+          "updated_at": 1796183928552710000,
+          "value": 18.12
+         },
+         {
+          "competitor_id": 1700078355,
+          "display_name": "Charlotte Hornets +17.5",
+          "display_price": "-230",
+          "display_strike": "+17.5",
+          "name": "Charlotte Hornets +17.5",
+          "outcome_id": 1715,
+          "price": -230,
+          "quantity": 30,
+          "strike": 17.5,
+          "strike_id": "b79399e99e6553a3f7c0738d83558120",
+          "updated_at": 1796184264161570000,
+          "value": 69
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": -17.5,
+       "sub_type": "spread",
+       "total_filled_quantity": 0,
+       "type": "spread"
+      },
+      {
+       "category_name": "",
+       "id": 223,
+       "name": "Fixed home -16",
+       "selections": [
+        [
+         {
+          "competitor_id": 1700078322,
+          "display_name": "Boston Celtics -16",
+          "display_price": "+125",
+          "display_strike": "-16",
+          "name": "Boston Celtics -16",
+          "outcome_id": 1714,
+          "price": 125,
+          "quantity": 30,
+          "strike": -16,
+          "strike_id": "27f921557dcf32f396796b0c85b4fc0a",
+          "updated_at": 1796184261962580000,
+          "value": 24
+         }
+        ],
+        [
+         {
+          "competitor_id": 1700078355,
+          "display_name": "Charlotte Hornets +16",
+          "display_price": "-180",
+          "display_strike": "+16",
+          "name": "Charlotte Hornets +16",
+          "outcome_id": 1715,
+          "price": -180,
+          "quantity": 6,
+          "strike": 16,
+          "strike_id": "1b87c97411c966c4920df265250c9a49",
+          "updated_at": 1796184474403120000,
+          "value": 10.8
+         },
+         {
+          "competitor_id": 1700078355,
+          "display_name": "Charlotte Hornets +16",
+          "display_price": "-182",
+          "display_strike": "+16",
+          "name": "Charlotte Hornets +16",
+          "outcome_id": 1715,
+          "price": -182,
+          "quantity": 9.21,
+          "strike": 16,
+          "strike_id": "1b87c97411c966c4920df265250c9a49",
+          "updated_at": 1796182472963924000,
+          "value": 16.76
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": -16,
+       "sub_type": "spread",
+       "total_filled_quantity": 0,
+       "type": "spread"
+      },
+      {
+       "category_name": "",
+       "id": 223,
+       "name": "Fixed home -14.5",
+       "selections": [
+        [
+         {
+          "competitor_id": 1700078322,
+          "display_name": "Boston Celtics -14.5",
+          "display_price": "+119",
+          "display_strike": "-14.5",
+          "name": "Boston Celtics -14.5",
+          "outcome_id": 1714,
+          "price": 119,
+          "quantity": 41,
+          "strike": -14.5,
+          "strike_id": "a0f2b14b8490ce879bf9b45b75e9fe37",
+          "updated_at": 1796184230654446000,
+          "value": 34.45
+         },
+         {
+          "competitor_id": 1700078322,
+          "display_name": "Boston Celtics -14.5",
+          "display_price": "+111",
+          "display_strike": "-14.5",
+          "name": "Boston Celtics -14.5",
+          "outcome_id": 1714,
+          "price": 111,
+          "quantity": 13.94,
+          "strike": -14.5,
+          "strike_id": "a0f2b14b8490ce879bf9b45b75e9fe37",
+          "updated_at": 1796184175998064000,
+          "value": 12.56
+         }
+        ],
+        [
+         {
+          "competitor_id": 1700078355,
+          "display_name": "Charlotte Hornets +14.5",
+          "display_price": "-132",
+          "display_strike": "+14.5",
+          "name": "Charlotte Hornets +14.5",
+          "outcome_id": 1715,
+          "price": -132,
+          "quantity": 50.35,
+          "strike": 14.5,
+          "strike_id": "589fc09df9d5aa1625110a21a8286a7b",
+          "updated_at": 1796184983423714000,
+          "value": 66.46
+         },
+         {
+          "competitor_id": 1700078355,
+          "display_name": "Charlotte Hornets +14.5",
+          "display_price": "-142",
+          "display_strike": "+14.5",
+          "name": "Charlotte Hornets +14.5",
+          "outcome_id": 1715,
+          "price": -142,
+          "quantity": 88.03,
+          "strike": 14.5,
+          "strike_id": "589fc09df9d5aa1625110a21a8286a7b",
+          "updated_at": 1796184168716788000,
+          "value": 125
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": -14.5,
+       "sub_type": "spread",
+       "total_filled_quantity": 0,
+       "type": "spread"
+      },
+      {
+       "category_name": "",
+       "id": 223,
+       "name": "Fixed home -13",
+       "selections": [
+        [
+         {
+          "competitor_id": 1700078322,
+          "display_name": "Boston Celtics -13",
+          "display_price": "-113",
+          "display_strike": "-13",
+          "name": "Boston Celtics -13",
+          "outcome_id": 1714,
+          "price": -113,
+          "quantity": 132.74,
+          "strike": -13,
+          "strike_id": "5ebae23cf7d85ae4c64a3c87153963eb",
+          "updated_at": 1796184458693811000,
+          "value": 150
+         },
+         {
+          "competitor_id": 1700078322,
+          "display_name": "Boston Celtics -13",
+          "display_price": "-118",
+          "display_strike": "-13",
+          "name": "Boston Celtics -13",
+          "outcome_id": 1714,
+          "price": -118,
+          "quantity": 25.22,
+          "strike": -13,
+          "strike_id": "5ebae23cf7d85ae4c64a3c87153963eb",
+          "updated_at": 1796184997045532000,
+          "value": 29.76
+         }
+        ],
+        [
+         {
+          "competitor_id": 1700078355,
+          "display_name": "Charlotte Hornets +13",
+          "display_price": "-119",
+          "display_strike": "+13",
+          "name": "Charlotte Hornets +13",
+          "outcome_id": 1715,
+          "price": -119,
+          "quantity": 210.08,
+          "strike": 13,
+          "strike_id": "c626fb509536e9995f010d210ca1938b",
+          "updated_at": 1796184758229711000,
+          "value": 250
+         },
+         {
+          "competitor_id": 1700078355,
+          "display_name": "Charlotte Hornets +13",
+          "display_price": "-120",
+          "display_strike": "+13",
+          "name": "Charlotte Hornets +13",
+          "outcome_id": 1715,
+          "price": -120,
+          "quantity": 30,
+          "strike": 13,
+          "strike_id": "c626fb509536e9995f010d210ca1938b",
+          "updated_at": 1796184465233453000,
+          "value": 36
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": -13,
+       "sub_type": "spread",
+       "total_filled_quantity": 0,
+       "type": "spread"
+      },
+      {
+       "category_name": "",
+       "id": 223,
+       "name": "Fixed home -11.5",
+       "selections": [
+        [
+         {
+          "competitor_id": 1700078322,
+          "display_name": "Boston Celtics -11.5",
+          "display_price": "-130",
+          "display_strike": "-11.5",
+          "name": "Boston Celtics -11.5",
+          "outcome_id": 1714,
+          "price": -130,
+          "quantity": 9,
+          "strike": -11.5,
+          "strike_id": "76edf97ee4200e94d489e6708493e211",
+          "updated_at": 1796184221664786000,
+          "value": 11.7
+         },
+         {
+          "competitor_id": 1700078322,
+          "display_name": "Boston Celtics -11.5",
+          "display_price": "-132",
+          "display_strike": "-11.5",
+          "name": "Boston Celtics -11.5",
+          "outcome_id": 1714,
+          "price": -132,
+          "quantity": 41.38,
+          "strike": -11.5,
+          "strike_id": "76edf97ee4200e94d489e6708493e211",
+          "updated_at": 1796184237459869000,
+          "value": 54.62
+         }
+        ],
+        [
+         {
+          "competitor_id": 1700078355,
+          "display_name": "Charlotte Hornets +11.5",
+          "display_price": "+122",
+          "display_strike": "+11.5",
+          "name": "Charlotte Hornets +11.5",
+          "outcome_id": 1715,
+          "price": 122,
+          "quantity": 41,
+          "strike": 11.5,
+          "strike_id": "3701e3c9f1cdfa29af6cb07a5ec00fab",
+          "updated_at": 1796184164317509000,
+          "value": 33.61
+         },
+         {
+          "competitor_id": 1700078355,
+          "display_name": "Charlotte Hornets +11.5",
+          "display_price": "+112",
+          "display_strike": "+11.5",
+          "name": "Charlotte Hornets +11.5",
+          "outcome_id": 1715,
+          "price": 112,
+          "quantity": 30,
+          "strike": 11.5,
+          "strike_id": "3701e3c9f1cdfa29af6cb07a5ec00fab",
+          "updated_at": 1796184179217984000,
+          "value": 26.79
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": -11.5,
+       "sub_type": "spread",
+       "total_filled_quantity": 0,
+       "type": "spread"
+      },
+      {
+       "category_name": "",
+       "id": 223,
+       "name": "Fixed home -10",
+       "selections": [
+        [
+         {
+          "competitor_id": 1700078322,
+          "display_name": "Boston Celtics -10",
+          "display_price": "-166",
+          "display_strike": "-10",
+          "name": "Boston Celtics -10",
+          "outcome_id": 1714,
+          "price": -166,
+          "quantity": 9.95,
+          "strike": -10,
+          "strike_id": "e09a6ef46643c7b6e1e43030eaebce4f",
+          "updated_at": 1796184176037560000,
+          "value": 16.52
+         },
+         {
+          "competitor_id": 1700078322,
+          "display_name": "Boston Celtics -10",
+          "display_price": "-184",
+          "display_strike": "-10",
+          "name": "Boston Celtics -10",
+          "outcome_id": 1714,
+          "price": -184,
+          "quantity": 30,
+          "strike": -10,
+          "strike_id": "e09a6ef46643c7b6e1e43030eaebce4f",
+          "updated_at": 1796184234882538000,
+          "value": 55.2
+         }
+        ],
+        [
+         {
+          "competitor_id": 1700078355,
+          "display_name": "Charlotte Hornets +10",
+          "display_price": "+123",
+          "display_strike": "+10",
+          "name": "Charlotte Hornets +10",
+          "outcome_id": 1715,
+          "price": 123,
+          "quantity": 55.15,
+          "strike": 10,
+          "strike_id": "40a8210f52f88689ae3925d658144c82",
+          "updated_at": 1796185039859075000,
+          "value": 44.84
+         },
+         {
+          "competitor_id": 1700078355,
+          "display_name": "Charlotte Hornets +10",
+          "display_price": "+122",
+          "display_strike": "+10",
+          "name": "Charlotte Hornets +10",
+          "outcome_id": 1715,
+          "price": 122,
+          "quantity": 30,
+          "strike": 10,
+          "strike_id": "40a8210f52f88689ae3925d658144c82",
+          "updated_at": 1796184238401042000,
+          "value": 24.59
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": -10,
+       "sub_type": "spread",
+       "total_filled_quantity": 0,
+       "type": "spread"
+      }
+     ],
+     "name": "Spread",
+     "status": "active",
+     "sub_type": "spread",
+     "total_filled_quantity": 58.5,
+     "total_quantity": 8908.31,
+     "type": "spread",
+     "updated_at": 1796171972475394000
+    },
+    {
+     "category_name": "Game Lines",
+     "id": 225,
+     "market_strikes": [
+      {
+       "category_name": "",
+       "id": 225,
+       "name": "Fixed total 198.5",
+       "selections": [
+        [
+         {
+          "display_name": "under 198.5",
+          "display_price": "+200",
+          "display_strike": "198.5",
+          "name": "under 198.5",
+          "outcome_id": 13,
+          "price": 200,
+          "quantity": 18.96,
+          "strike": 198.5,
+          "strike_id": "c6e9ff049b998d006c56093236543683",
+          "updated_at": 1796183948715623000,
+          "value": 9.48
+         },
+         {
+          "display_name": "under 198.5",
+          "display_price": "+188",
+          "display_strike": "198.5",
+          "name": "under 198.5",
+          "outcome_id": 13,
+          "price": 188,
+          "quantity": 30,
+          "strike": 198.5,
+          "strike_id": "c6e9ff049b998d006c56093236543683",
+          "updated_at": 1796184989623269000,
+          "value": 15.96
+         }
+        ],
+        [
+         {
+          "display_name": "over 198.5",
+          "display_price": "-250",
+          "display_strike": "198.5",
+          "name": "over 198.5",
+          "outcome_id": 12,
+          "price": -250,
+          "quantity": 6,
+          "strike": 198.5,
+          "strike_id": "024db2e3944b394162660a7254f866ba",
+          "updated_at": 1796184874256675000,
+          "value": 15
+         },
+         {
+          "display_name": "over 198.5",
+          "display_price": "-255",
+          "display_strike": "198.5",
+          "name": "over 198.5",
+          "outcome_id": 12,
+          "price": -255,
+          "quantity": 7.72,
+          "strike": 198.5,
+          "strike_id": "024db2e3944b394162660a7254f866ba",
+          "updated_at": 1796182480856630000,
+          "value": 19.69
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": 198.5,
+       "sub_type": "total",
+       "total_filled_quantity": 0,
+       "type": "total"
+      },
+      {
+       "category_name": "",
+       "id": 225,
+       "name": "Fixed total 200",
+       "selections": [
+        [
+         {
+          "display_name": "under 200",
+          "display_price": "+134",
+          "display_strike": "200",
+          "name": "under 200",
+          "outcome_id": 13,
+          "price": 134,
+          "quantity": 30,
+          "strike": 200,
+          "strike_id": "aac6e0425b0434ca7b5fb02f287b8b60",
+          "updated_at": 1796182471086708000,
+          "value": 22.39
+         }
+        ],
+        [
+         {
+          "display_name": "over 200",
+          "display_price": "-220",
+          "display_strike": "200",
+          "name": "over 200",
+          "outcome_id": 12,
+          "price": -220,
+          "quantity": 6,
+          "strike": 200,
+          "strike_id": "85dc0d051c59529cca59e5caa2ba9a85",
+          "updated_at": 1796182791602728000,
+          "value": 13.2
+         },
+         {
+          "display_name": "over 200",
+          "display_price": "-225",
+          "display_strike": "200",
+          "name": "over 200",
+          "outcome_id": 12,
+          "price": -225,
+          "quantity": 8.43,
+          "strike": 200,
+          "strike_id": "85dc0d051c59529cca59e5caa2ba9a85",
+          "updated_at": 1796182756032571000,
+          "value": 18.97
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": 200,
+       "sub_type": "total",
+       "total_filled_quantity": 0,
+       "type": "total"
+      },
+      {
+       "category_name": "",
+       "id": 225,
+       "name": "Fixed total 201.5",
+       "selections": [
+        [
+         {
+          "display_name": "under 201.5",
+          "display_price": "+148",
+          "display_strike": "201.5",
+          "name": "under 201.5",
+          "outcome_id": 13,
+          "price": 148,
+          "quantity": 16.34,
+          "strike": 201.5,
+          "strike_id": "d4e967f0fad00e2b6dd0e5dbf6c26c37",
+          "updated_at": 1796182490181079000,
+          "value": 11.04
+         },
+         {
+          "display_name": "under 201.5",
+          "display_price": "+123",
+          "display_strike": "201.5",
+          "name": "under 201.5",
+          "outcome_id": 13,
+          "price": 123,
+          "quantity": 30,
+          "strike": 201.5,
+          "strike_id": "d4e967f0fad00e2b6dd0e5dbf6c26c37",
+          "updated_at": 1796182492160098000,
+          "value": 24.39
+         }
+        ],
+        [
+         {
+          "display_name": "over 201.5",
+          "display_price": "-186",
+          "display_strike": "201.5",
+          "name": "over 201.5",
+          "outcome_id": 12,
+          "price": -186,
+          "quantity": 9.57,
+          "strike": 201.5,
+          "strike_id": "f95ca65e8b87d39068ace25557815d72",
+          "updated_at": 1796182490222244000,
+          "value": 17.8
+         },
+         {
+          "display_name": "over 201.5",
+          "display_price": "-188",
+          "display_strike": "201.5",
+          "name": "over 201.5",
+          "outcome_id": 12,
+          "price": -188,
+          "quantity": 6,
+          "strike": 201.5,
+          "strike_id": "f95ca65e8b87d39068ace25557815d72",
+          "updated_at": 1796182479520226000,
+          "value": 11.28
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": 201.5,
+       "sub_type": "total",
+       "total_filled_quantity": 0,
+       "type": "total"
+      },
+      {
+       "category_name": "",
+       "id": 225,
+       "name": "Fixed total 203",
+       "selections": [
+        [
+         {
+          "display_name": "under 203",
+          "display_price": "+109",
+          "display_strike": "203",
+          "name": "under 203",
+          "outcome_id": 13,
+          "price": 109,
+          "quantity": 52.15,
+          "strike": 203,
+          "strike_id": "3f85355d848392133cdbcb1dfb5b9124",
+          "updated_at": 1796184942882634000,
+          "value": 47.84
+         },
+         {
+          "display_name": "under 203",
+          "display_price": "+108",
+          "display_strike": "203",
+          "name": "under 203",
+          "outcome_id": 13,
+          "price": 108,
+          "quantity": 30,
+          "strike": 203,
+          "strike_id": "3f85355d848392133cdbcb1dfb5b9124",
+          "updated_at": 1796182469808807000,
+          "value": 27.78
+         }
+        ],
+        [
+         {
+          "display_name": "over 203",
+          "display_price": "-162",
+          "display_strike": "203",
+          "name": "over 203",
+          "outcome_id": 12,
+          "price": -162,
+          "quantity": 6,
+          "strike": 203,
+          "strike_id": "33f428ef4675583fddd37f0fe98b59d6",
+          "updated_at": 1796184275180069000,
+          "value": 9.72
+         },
+         {
+          "display_name": "over 203",
+          "display_price": "-164",
+          "display_strike": "203",
+          "name": "over 203",
+          "outcome_id": 12,
+          "price": -164,
+          "quantity": 10.39,
+          "strike": 203,
+          "strike_id": "33f428ef4675583fddd37f0fe98b59d6",
+          "updated_at": 1796182473063807000,
+          "value": 17.04
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": 203,
+       "sub_type": "total",
+       "total_filled_quantity": 0,
+       "type": "total"
+      },
+      {
+       "category_name": "",
+       "id": 225,
+       "name": "Fixed total 204.5",
+       "selections": [
+        [
+         {
+          "display_name": "under 204.5",
+          "display_price": "+124",
+          "display_strike": "204.5",
+          "name": "under 204.5",
+          "outcome_id": 13,
+          "price": 124,
+          "quantity": 1147,
+          "strike": 204.5,
+          "strike_id": "0f96b326ea7b2a5bda87eb1fafcc96df",
+          "updated_at": 1796184230654733000,
+          "value": 925
+         },
+         {
+          "display_name": "under 204.5",
+          "display_price": "+122",
+          "display_strike": "204.5",
+          "name": "under 204.5",
+          "outcome_id": 13,
+          "price": 122,
+          "quantity": 1081,
+          "strike": 204.5,
+          "strike_id": "0f96b326ea7b2a5bda87eb1fafcc96df",
+          "updated_at": 1796184155383002000,
+          "value": 886.07
+         }
+        ],
+        [
+         {
+          "display_name": "over 204.5",
+          "display_price": "-132",
+          "display_strike": "204.5",
+          "name": "over 204.5",
+          "outcome_id": 12,
+          "price": -132,
+          "quantity": 1217,
+          "strike": 204.5,
+          "strike_id": "aa9ad182532144ac578c6a3f7e1c11ce",
+          "updated_at": 1796184933582581000,
+          "value": 1606.44
+         },
+         {
+          "display_name": "over 204.5",
+          "display_price": "-134",
+          "display_strike": "204.5",
+          "name": "over 204.5",
+          "outcome_id": 12,
+          "price": -134,
+          "quantity": 30,
+          "strike": 204.5,
+          "strike_id": "aa9ad182532144ac578c6a3f7e1c11ce",
+          "updated_at": 1796184435903879000,
+          "value": 40.2
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": 204.5,
+       "sub_type": "total",
+       "total_filled_quantity": 0,
+       "type": "total"
+      },
+      {
+       "category_name": "",
+       "id": 225,
+       "name": "Fixed total 206",
+       "selections": [
+        [
+         {
+          "display_name": "under 206",
+          "display_price": "+110",
+          "display_strike": "206",
+          "name": "under 206",
+          "outcome_id": 13,
+          "price": 110,
+          "quantity": 1597,
+          "strike": 206,
+          "strike_id": "920693004e7be972f19048d260d0654c",
+          "updated_at": 1796184154766237000,
+          "value": 1451.82
+         },
+         {
+          "display_name": "under 206",
+          "display_price": "+108",
+          "display_strike": "206",
+          "name": "under 206",
+          "outcome_id": 13,
+          "price": 108,
+          "quantity": 1573,
+          "strike": 206,
+          "strike_id": "920693004e7be972f19048d260d0654c",
+          "updated_at": 1796183613987013000,
+          "value": 1456.48
+         }
+        ],
+        [
+         {
+          "display_name": "over 206",
+          "display_price": "-115",
+          "display_strike": "206",
+          "name": "over 206",
+          "outcome_id": 12,
+          "price": -115,
+          "quantity": 1255,
+          "strike": 206,
+          "strike_id": "44e4f1e68da6a3678851d552712cf041",
+          "updated_at": 1796183613986881000,
+          "value": 1443.25
+         },
+         {
+          "display_name": "over 206",
+          "display_price": "-122",
+          "display_strike": "206",
+          "name": "over 206",
+          "outcome_id": 12,
+          "price": -122,
+          "quantity": 12.64,
+          "strike": 206,
+          "strike_id": "44e4f1e68da6a3678851d552712cf041",
+          "updated_at": 1796183615070238000,
+          "value": 15.42
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": 206,
+       "sub_type": "total",
+       "total_filled_quantity": 0,
+       "type": "total"
+      },
+      {
+       "category_name": "",
+       "id": 225,
+       "name": "Fixed total 207.5",
+       "selections": [
+        [
+         {
+          "display_name": "under 207.5",
+          "display_price": "-106",
+          "display_strike": "207.5",
+          "name": "under 207.5",
+          "outcome_id": 13,
+          "price": -106,
+          "quantity": 1111,
+          "strike": 207.5,
+          "strike_id": "1f5d231f71136481fd726feb01df7b3d",
+          "updated_at": 1796184230689508000,
+          "value": 1177.66
+         },
+         {
+          "display_name": "under 207.5",
+          "display_price": "-108",
+          "display_strike": "207.5",
+          "name": "under 207.5",
+          "outcome_id": 13,
+          "price": -108,
+          "quantity": 30,
+          "strike": 207.5,
+          "strike_id": "1f5d231f71136481fd726feb01df7b3d",
+          "updated_at": 1796184155176004000,
+          "value": 32.4
+         }
+        ],
+        [
+         {
+          "display_name": "over 207.5",
+          "display_price": "+101",
+          "display_strike": "207.5",
+          "name": "over 207.5",
+          "outcome_id": 12,
+          "price": 101,
+          "quantity": 35.25,
+          "strike": 207.5,
+          "strike_id": "d368265a5688c1671fbffa2f3ab92862",
+          "updated_at": 1796184230689859000,
+          "value": 34.9
+         },
+         {
+          "display_name": "over 207.5",
+          "display_price": "+100",
+          "display_strike": "207.5",
+          "name": "over 207.5",
+          "outcome_id": 12,
+          "price": 100,
+          "quantity": 1186,
+          "strike": 207.5,
+          "strike_id": "d368265a5688c1671fbffa2f3ab92862",
+          "updated_at": 1796183613948304000,
+          "value": 1186
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": 207.5,
+       "sub_type": "total",
+       "total_filled_quantity": 0,
+       "type": "total"
+      },
+      {
+       "category_name": "",
+       "id": 225,
+       "name": "Fixed total 209",
+       "selections": [
+        [
+         {
+          "display_name": "under 209",
+          "display_price": "-121",
+          "display_strike": "209",
+          "name": "under 209",
+          "outcome_id": 13,
+          "price": -121,
+          "quantity": 632,
+          "strike": 209,
+          "strike_id": "ccf52e6e7fc6d4612ad34e1fd3407cf3",
+          "updated_at": 1796184154766314000,
+          "value": 764.72
+         },
+         {
+          "display_name": "under 209",
+          "display_price": "-122",
+          "display_strike": "209",
+          "name": "under 209",
+          "outcome_id": 13,
+          "price": -122,
+          "quantity": 1295,
+          "strike": 209,
+          "strike_id": "ccf52e6e7fc6d4612ad34e1fd3407cf3",
+          "updated_at": 1796183614023726000,
+          "value": 1579.9
+         }
+        ],
+        [
+         {
+          "display_name": "over 209",
+          "display_price": "+116",
+          "display_strike": "209",
+          "name": "over 209",
+          "outcome_id": 12,
+          "price": 116,
+          "quantity": 694,
+          "strike": 209,
+          "strike_id": "1ec86944f59dceea97a150a2e2cb29a7",
+          "updated_at": 1796184434903997000,
+          "value": 598.28
+         },
+         {
+          "display_name": "over 209",
+          "display_price": "+115",
+          "display_strike": "209",
+          "name": "over 209",
+          "outcome_id": 12,
+          "price": 115,
+          "quantity": 1638,
+          "strike": 209,
+          "strike_id": "1ec86944f59dceea97a150a2e2cb29a7",
+          "updated_at": 1796184154766861000,
+          "value": 1424.35
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": 209,
+       "sub_type": "total",
+       "total_filled_quantity": 0,
+       "type": "total"
+      }
+     ],
+     "name": "Total Points",
+     "status": "active",
+     "sub_type": "total",
+     "total_filled_quantity": 2057.52,
+     "total_quantity": 62734.43,
+     "type": "total",
+     "updated_at": 1796172907812981000
+    }
+   ]
+  },
+  {
+   "event": {
+    "competitors": [
+     {
+      "abbreviation": "OKC",
+      "display_name": "Oklahoma City Thunder",
+      "id": 1700078350,
+      "name": "Oklahoma City Thunder",
+      "side": "home"
+     },
+     {
+      "abbreviation": "BKN",
+      "display_name": "Brooklyn Nets",
+      "id": 1700078357,
+      "name": "Brooklyn Nets",
+      "side": "away"
+     }
+    ],
+    "display_name": "Brooklyn Nets at Oklahoma City Thunder",
+    "event_id": 1704785681,
+    "live_disabled": false,
+    "name": "Brooklyn Nets at Oklahoma City Thunder",
+    "price_availability": "booked",
+    "scheduled": "2026-12-03T01:00:00Z",
+    "sport_name": "Basketball",
+    "status": "not_started",
+    "tournament_id": 132,
+    "tournament_name": "NBA",
+    "updated_at": 1796172274375021000
+   },
+   "markets": [
+    {
+     "category_name": "Game Lines",
+     "id": 219,
+     "name": "Moneyline",
+     "selections": [
+      [
+       {
+        "competitor_id": 1700078350,
+        "display_name": "Oklahoma City Thunder -500",
+        "display_price": "-500",
+        "name": "Oklahoma City Thunder",
+        "outcome_id": 4,
+        "price": -500,
+        "quantity": 385.6,
+        "strike": 0,
+        "strike_id": "7907a7c377fbf079e621d88ab31e8302",
+        "updated_at": 1796184849687858000,
+        "value": 1928
+       },
+       {
+        "competitor_id": 1700078350,
+        "display_name": "Oklahoma City Thunder -510",
+        "display_price": "-510",
+        "name": "Oklahoma City Thunder",
+        "outcome_id": 4,
+        "price": -510,
+        "quantity": 455,
+        "strike": 0,
+        "strike_id": "7907a7c377fbf079e621d88ab31e8302",
+        "updated_at": 1796184864908286000,
+        "value": 2320.5
+       }
+      ],
+      [
+       {
+        "competitor_id": 1700078357,
+        "display_name": "Brooklyn Nets +470",
+        "display_price": "+470",
+        "name": "Brooklyn Nets",
+        "outcome_id": 5,
+        "price": 470,
+        "quantity": 251,
+        "strike": 0,
+        "strike_id": "8171c66f4260e459e7fc47e673500ea2",
+        "updated_at": 1796183118705067000,
+        "value": 53.4
+       },
+       {
+        "competitor_id": 1700078357,
+        "display_name": "Brooklyn Nets +465",
+        "display_price": "+465",
+        "name": "Brooklyn Nets",
+        "outcome_id": 5,
+        "price": 465,
+        "quantity": 411.5,
+        "strike": 0,
+        "strike_id": "8171c66f4260e459e7fc47e673500ea2",
+        "updated_at": 1796183808022619000,
+        "value": 88.49
+       }
+      ]
+     ],
+     "status": "active",
+     "strike": 0,
+     "sub_type": "moneyline",
+     "total_filled_quantity": 6,
+     "total_quantity": 6363.85,
+     "type": "moneyline",
+     "updated_at": 1796171972272726000
+    },
+    {
+     "category_name": "Game Lines",
+     "id": 223,
+     "market_strikes": [
+      {
+       "category_name": "",
+       "id": 223,
+       "name": "Fixed home -23.5",
+       "selections": [
+        [
+         {
+          "competitor_id": 1700078350,
+          "display_name": "Oklahoma City Thunder -23.5",
+          "display_price": "",
+          "display_strike": "-23.5",
+          "name": "Oklahoma City Thunder -23.5",
+          "outcome_id": 1714,
+          "price": null,
+          "quantity": 0,
+          "strike": -23.5,
+          "strike_id": "48d528e3b4aa6557288bf33ddabb3472",
+          "updated_at": 0,
+          "value": 0
+         }
+        ],
+        [
+         {
+          "competitor_id": 1700078357,
+          "display_name": "Brooklyn Nets +23.5",
+          "display_price": "",
+          "display_strike": "+23.5",
+          "name": "Brooklyn Nets +23.5",
+          "outcome_id": 1715,
+          "price": null,
+          "quantity": 0,
+          "strike": 23.5,
+          "strike_id": "80e049f6ee786b08bc4182b84f6659fb",
+          "updated_at": 0,
+          "value": 0
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": -23.5,
+       "sub_type": "spread",
+       "total_filled_quantity": 0,
+       "type": "spread"
+      },
+      {
+       "category_name": "",
+       "id": 223,
+       "name": "Fixed home -20.5",
+       "selections": [
+        [
+         {
+          "competitor_id": 1700078350,
+          "display_name": "Oklahoma City Thunder -20.5",
+          "display_price": "+280",
+          "display_strike": "-20.5",
+          "name": "Oklahoma City Thunder -20.5",
+          "outcome_id": 1714,
+          "price": 280,
+          "quantity": 19.12,
+          "strike": -20.5,
+          "strike_id": "fac5da9f17a8837470cfac6d9b31ca07",
+          "updated_at": 1796182770200883000,
+          "value": 6.83
+         },
+         {
+          "competitor_id": 1700078350,
+          "display_name": "Oklahoma City Thunder -20.5",
+          "display_price": "+275",
+          "display_strike": "-20.5",
+          "name": "Oklahoma City Thunder -20.5",
+          "outcome_id": 1714,
+          "price": 275,
+          "quantity": 30,
+          "strike": -20.5,
+          "strike_id": "fac5da9f17a8837470cfac6d9b31ca07",
+          "updated_at": 1796184854201891000,
+          "value": 10.91
+         }
+        ],
+        [
+         {
+          "competitor_id": 1700078357,
+          "display_name": "Brooklyn Nets +20.5",
+          "display_price": "-390",
+          "display_strike": "+20.5",
+          "name": "Brooklyn Nets +20.5",
+          "outcome_id": 1715,
+          "price": -390,
+          "quantity": 5.28,
+          "strike": 20.5,
+          "strike_id": "301706e943e323cb483978ed8f716da5",
+          "updated_at": 1796182476558603000,
+          "value": 20.59
+         },
+         {
+          "competitor_id": 1700078357,
+          "display_name": "Brooklyn Nets +20.5",
+          "display_price": "-405",
+          "display_strike": "+20.5",
+          "name": "Brooklyn Nets +20.5",
+          "outcome_id": 1715,
+          "price": -405,
+          "quantity": 30,
+          "strike": 20.5,
+          "strike_id": "301706e943e323cb483978ed8f716da5",
+          "updated_at": 1796182468562410000,
+          "value": 121.5
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": -20.5,
+       "sub_type": "spread",
+       "total_filled_quantity": 0,
+       "type": "spread"
+      },
+      {
+       "category_name": "",
+       "id": 223,
+       "name": "Fixed home -17.5",
+       "selections": [
+        [
+         {
+          "competitor_id": 1700078350,
+          "display_name": "Oklahoma City Thunder -17.5",
+          "display_price": "+190",
+          "display_strike": "-17.5",
+          "name": "Oklahoma City Thunder -17.5",
+          "outcome_id": 1714,
+          "price": 190,
+          "quantity": 17.02,
+          "strike": -17.5,
+          "strike_id": "5b4066a8b5a113a22a41c41dbf47f18b",
+          "updated_at": 1796182745884718000,
+          "value": 8.96
+         },
+         {
+          "competitor_id": 1700078350,
+          "display_name": "Oklahoma City Thunder -17.5",
+          "display_price": "+188",
+          "display_strike": "-17.5",
+          "name": "Oklahoma City Thunder -17.5",
+          "outcome_id": 1714,
+          "price": 188,
+          "quantity": 6,
+          "strike": -17.5,
+          "strike_id": "5b4066a8b5a113a22a41c41dbf47f18b",
+          "updated_at": 1796182481188804000,
+          "value": 3.19
+         }
+        ],
+        [
+         {
+          "competitor_id": 1700078357,
+          "display_name": "Brooklyn Nets +17.5",
+          "display_price": "-240",
+          "display_strike": "+17.5",
+          "name": "Brooklyn Nets +17.5",
+          "outcome_id": 1715,
+          "price": -240,
+          "quantity": 7.47,
+          "strike": 17.5,
+          "strike_id": "372103808ea94601aa22b8341902f814",
+          "updated_at": 1796184857157196000,
+          "value": 17.93
+         },
+         {
+          "competitor_id": 1700078357,
+          "display_name": "Brooklyn Nets +17.5",
+          "display_price": "-245",
+          "display_strike": "+17.5",
+          "name": "Brooklyn Nets +17.5",
+          "outcome_id": 1715,
+          "price": -245,
+          "quantity": 51.02,
+          "strike": 17.5,
+          "strike_id": "372103808ea94601aa22b8341902f814",
+          "updated_at": 1796184851841893000,
+          "value": 125
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": -17.5,
+       "sub_type": "spread",
+       "total_filled_quantity": 0,
+       "type": "spread"
+      },
+      {
+       "category_name": "",
+       "id": 223,
+       "name": "Fixed home -14.5",
+       "selections": [
+        [
+         {
+          "competitor_id": 1700078350,
+          "display_name": "Oklahoma City Thunder -14.5",
+          "display_price": "+142",
+          "display_strike": "-14.5",
+          "name": "Oklahoma City Thunder -14.5",
+          "outcome_id": 1714,
+          "price": 142,
+          "quantity": 30,
+          "strike": -14.5,
+          "strike_id": "54ac62e63cfb9c91782af172879bb830",
+          "updated_at": 1796185002134772000,
+          "value": 21.13
+         },
+         {
+          "competitor_id": 1700078350,
+          "display_name": "Oklahoma City Thunder -14.5",
+          "display_price": "+136",
+          "display_strike": "-14.5",
+          "name": "Oklahoma City Thunder -14.5",
+          "outcome_id": 1714,
+          "price": 136,
+          "quantity": 28.81,
+          "strike": -14.5,
+          "strike_id": "54ac62e63cfb9c91782af172879bb830",
+          "updated_at": 1796185003476249000,
+          "value": 21.18
+         }
+        ],
+        [
+         {
+          "competitor_id": 1700078357,
+          "display_name": "Brooklyn Nets +14.5",
+          "display_price": "-154",
+          "display_strike": "+14.5",
+          "name": "Brooklyn Nets +14.5",
+          "outcome_id": 1715,
+          "price": -154,
+          "quantity": 39.77,
+          "strike": 14.5,
+          "strike_id": "ecace1b61cf1d97c19c18515d3acb246",
+          "updated_at": 1796185002134345000,
+          "value": 61.25
+         },
+         {
+          "competitor_id": 1700078357,
+          "display_name": "Brooklyn Nets +14.5",
+          "display_price": "-168",
+          "display_strike": "+14.5",
+          "name": "Brooklyn Nets +14.5",
+          "outcome_id": 1715,
+          "price": -168,
+          "quantity": 51.05,
+          "strike": 14.5,
+          "strike_id": "ecace1b61cf1d97c19c18515d3acb246",
+          "updated_at": 1796184986435064000,
+          "value": 85.76
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": -14.5,
+       "sub_type": "spread",
+       "total_filled_quantity": 0,
+       "type": "spread"
+      },
+      {
+       "category_name": "",
+       "id": 223,
+       "name": "Fixed home -12",
+       "selections": [
+        [
+         {
+          "competitor_id": 1700078350,
+          "display_name": "Oklahoma City Thunder -12",
+          "display_price": "-108",
+          "display_strike": "-12",
+          "name": "Oklahoma City Thunder -12",
+          "outcome_id": 1714,
+          "price": -108,
+          "quantity": 3.84,
+          "strike": -12,
+          "strike_id": "ac06a327b72a14b99655a56fca995d80",
+          "updated_at": 1796184891683172000,
+          "value": 4.15
+         },
+         {
+          "competitor_id": 1700078350,
+          "display_name": "Oklahoma City Thunder -12",
+          "display_price": "-109",
+          "display_strike": "-12",
+          "name": "Oklahoma City Thunder -12",
+          "outcome_id": 1714,
+          "price": -109,
+          "quantity": 114.68,
+          "strike": -12,
+          "strike_id": "ac06a327b72a14b99655a56fca995d80",
+          "updated_at": 1796184858812338000,
+          "value": 125
+         }
+        ],
+        [
+         {
+          "competitor_id": 1700078357,
+          "display_name": "Brooklyn Nets +12",
+          "display_price": "-115",
+          "display_strike": "+12",
+          "name": "Brooklyn Nets +12",
+          "outcome_id": 1715,
+          "price": -115,
+          "quantity": 12.06,
+          "strike": 12,
+          "strike_id": "b59156ec959a39ab754e501fac0360c8",
+          "updated_at": 1796182484603805000,
+          "value": 13.87
+         },
+         {
+          "competitor_id": 1700078357,
+          "display_name": "Brooklyn Nets +12",
+          "display_price": "-121",
+          "display_strike": "+12",
+          "name": "Brooklyn Nets +12",
+          "outcome_id": 1715,
+          "price": -121,
+          "quantity": 4.07,
+          "strike": 12,
+          "strike_id": "b59156ec959a39ab754e501fac0360c8",
+          "updated_at": 1796184926908007000,
+          "value": 4.92
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": -12,
+       "sub_type": "spread",
+       "total_filled_quantity": 0,
+       "type": "spread"
+      },
+      {
+       "category_name": "",
+       "id": 223,
+       "name": "Fixed home -9.5",
+       "selections": [
+        [
+         {
+          "competitor_id": 1700078350,
+          "display_name": "Oklahoma City Thunder -9.5",
+          "display_price": "-150",
+          "display_strike": "-9.5",
+          "name": "Oklahoma City Thunder -9.5",
+          "outcome_id": 1714,
+          "price": -150,
+          "quantity": 18.38,
+          "strike": -9.5,
+          "strike_id": "c37edad5a92697f81bc3b362ab8f3e3c",
+          "updated_at": 1796184972368734000,
+          "value": 27.57
+         },
+         {
+          "competitor_id": 1700078350,
+          "display_name": "Oklahoma City Thunder -9.5",
+          "display_price": "-154",
+          "display_strike": "-9.5",
+          "name": "Oklahoma City Thunder -9.5",
+          "outcome_id": 1714,
+          "price": -154,
+          "quantity": 23.72,
+          "strike": -9.5,
+          "strike_id": "c37edad5a92697f81bc3b362ab8f3e3c",
+          "updated_at": 1796185104772925000,
+          "value": 36.53
+         }
+        ],
+        [
+         {
+          "competitor_id": 1700078357,
+          "display_name": "Brooklyn Nets +9.5",
+          "display_price": "+128",
+          "display_strike": "+9.5",
+          "name": "Brooklyn Nets +9.5",
+          "outcome_id": 1715,
+          "price": 128,
+          "quantity": 11,
+          "strike": 9.5,
+          "strike_id": "4cc8ec1d4b06308de2f129878f67018f",
+          "updated_at": 1796185107600916000,
+          "value": 8.59
+         },
+         {
+          "competitor_id": 1700078357,
+          "display_name": "Brooklyn Nets +9.5",
+          "display_price": "+122",
+          "display_strike": "+9.5",
+          "name": "Brooklyn Nets +9.5",
+          "outcome_id": 1715,
+          "price": 122,
+          "quantity": 14.19,
+          "strike": 9.5,
+          "strike_id": "4cc8ec1d4b06308de2f129878f67018f",
+          "updated_at": 1796184716835511000,
+          "value": 11.63
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": -9.5,
+       "sub_type": "spread",
+       "total_filled_quantity": 0,
+       "type": "spread"
+      },
+      {
+       "category_name": "",
+       "id": 223,
+       "name": "Fixed home -6.5",
+       "selections": [
+        [
+         {
+          "competitor_id": 1700078350,
+          "display_name": "Oklahoma City Thunder -6.5",
+          "display_price": "-235",
+          "display_strike": "-6.5",
+          "name": "Oklahoma City Thunder -6.5",
+          "outcome_id": 1714,
+          "price": -235,
+          "quantity": 7.74,
+          "strike": -6.5,
+          "strike_id": "a4e0b821ffd12164ccc50d2d709b0e26",
+          "updated_at": 1796182476731042000,
+          "value": 18.19
+         },
+         {
+          "competitor_id": 1700078350,
+          "display_name": "Oklahoma City Thunder -6.5",
+          "display_price": "-240",
+          "display_strike": "-6.5",
+          "name": "Oklahoma City Thunder -6.5",
+          "outcome_id": 1714,
+          "price": -240,
+          "quantity": 30,
+          "strike": -6.5,
+          "strike_id": "a4e0b821ffd12164ccc50d2d709b0e26",
+          "updated_at": 1796182473629370000,
+          "value": 72
+         }
+        ],
+        [
+         {
+          "competitor_id": 1700078357,
+          "display_name": "Brooklyn Nets +6.5",
+          "display_price": "+182",
+          "display_strike": "+6.5",
+          "name": "Brooklyn Nets +6.5",
+          "outcome_id": 1715,
+          "price": 182,
+          "quantity": 16.74,
+          "strike": 6.5,
+          "strike_id": "48ab0b043e86528ed45f44e34f99ad28",
+          "updated_at": 1796182493141518000,
+          "value": 9.2
+         },
+         {
+          "competitor_id": 1700078357,
+          "display_name": "Brooklyn Nets +6.5",
+          "display_price": "+168",
+          "display_strike": "+6.5",
+          "name": "Brooklyn Nets +6.5",
+          "outcome_id": 1715,
+          "price": 168,
+          "quantity": 30,
+          "strike": 6.5,
+          "strike_id": "48ab0b043e86528ed45f44e34f99ad28",
+          "updated_at": 1796182495658315000,
+          "value": 17.86
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": -6.5,
+       "sub_type": "spread",
+       "total_filled_quantity": 0,
+       "type": "spread"
+      },
+      {
+       "category_name": "",
+       "id": 223,
+       "name": "Fixed home -3.5",
+       "selections": [
+        [
+         {
+          "competitor_id": 1700078350,
+          "display_name": "Oklahoma City Thunder -3.5",
+          "display_price": "",
+          "display_strike": "-3.5",
+          "name": "Oklahoma City Thunder -3.5",
+          "outcome_id": 1714,
+          "price": null,
+          "quantity": 0,
+          "strike": -3.5,
+          "strike_id": "13e7d754c16a289c1c51b8be74a89924",
+          "updated_at": 0,
+          "value": 0
+         }
+        ],
+        [
+         {
+          "competitor_id": 1700078357,
+          "display_name": "Brooklyn Nets +3.5",
+          "display_price": "",
+          "display_strike": "+3.5",
+          "name": "Brooklyn Nets +3.5",
+          "outcome_id": 1715,
+          "price": null,
+          "quantity": 0,
+          "strike": 3.5,
+          "strike_id": "b7cb78835cf63d8ec54af6613b928d03",
+          "updated_at": 0,
+          "value": 0
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": -3.5,
+       "sub_type": "spread",
+       "total_filled_quantity": 0,
+       "type": "spread"
+      }
+     ],
+     "name": "Spread",
+     "status": "active",
+     "sub_type": "spread",
+     "total_filled_quantity": 31.57,
+     "total_quantity": 7797.02,
+     "type": "spread",
+     "updated_at": 1796172907614543000
+    },
+    {
+     "category_name": "Game Lines",
+     "id": 225,
+     "market_strikes": [
+      {
+       "category_name": "",
+       "id": 225,
+       "name": "Fixed total 213.5",
+       "selections": [
+        [
+         {
+          "display_name": "under 213.5",
+          "display_price": "+190",
+          "display_strike": "213.5",
+          "name": "under 213.5",
+          "outcome_id": 13,
+          "price": 190,
+          "quantity": 17.96,
+          "strike": 213.5,
+          "strike_id": "3e7615af9d3fb27b851e64107f58622b",
+          "updated_at": 1796183849970583000,
+          "value": 9.45
+         },
+         {
+          "display_name": "under 213.5",
+          "display_price": "+176",
+          "display_strike": "213.5",
+          "name": "under 213.5",
+          "outcome_id": 13,
+          "price": 176,
+          "quantity": 220,
+          "strike": 213.5,
+          "strike_id": "3e7615af9d3fb27b851e64107f58622b",
+          "updated_at": 1796184796598157000,
+          "value": 125
+         }
+        ],
+        [
+         {
+          "display_name": "over 213.5",
+          "display_price": "-235",
+          "display_strike": "213.5",
+          "name": "over 213.5",
+          "outcome_id": 12,
+          "price": -235,
+          "quantity": 53.19,
+          "strike": 213.5,
+          "strike_id": "5cf758b3282000b200c9a3994112ff7c",
+          "updated_at": 1796184796598210000,
+          "value": 125
+         },
+         {
+          "display_name": "over 213.5",
+          "display_price": "-240",
+          "display_strike": "213.5",
+          "name": "over 213.5",
+          "outcome_id": 12,
+          "price": -240,
+          "quantity": 8.07,
+          "strike": 213.5,
+          "strike_id": "5cf758b3282000b200c9a3994112ff7c",
+          "updated_at": 1796182803521898000,
+          "value": 19.37
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": 213.5,
+       "sub_type": "total",
+       "total_filled_quantity": 0,
+       "type": "total"
+      },
+      {
+       "category_name": "",
+       "id": 225,
+       "name": "Fixed total 215",
+       "selections": [
+        [
+         {
+          "display_name": "under 215",
+          "display_price": "+132",
+          "display_strike": "215",
+          "name": "under 215",
+          "outcome_id": 13,
+          "price": 132,
+          "quantity": 30,
+          "strike": 215,
+          "strike_id": "8d590c90ee90254535e8b24c3b3a8c27",
+          "updated_at": 1796182473683516000,
+          "value": 22.73
+         }
+        ],
+        [
+         {
+          "display_name": "over 215",
+          "display_price": "-210",
+          "display_strike": "215",
+          "name": "over 215",
+          "outcome_id": 12,
+          "price": -210,
+          "quantity": 8.83,
+          "strike": 215,
+          "strike_id": "630efde70994c3c3d9f6ea13a92fe62c",
+          "updated_at": 1796182476802554000,
+          "value": 18.54
+         },
+         {
+          "display_name": "over 215",
+          "display_price": "-270",
+          "display_strike": "215",
+          "name": "over 215",
+          "outcome_id": 12,
+          "price": -270,
+          "quantity": 30,
+          "strike": 215,
+          "strike_id": "630efde70994c3c3d9f6ea13a92fe62c",
+          "updated_at": 1796182473683128000,
+          "value": 81
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": 215,
+       "sub_type": "total",
+       "total_filled_quantity": 0,
+       "type": "total"
+      },
+      {
+       "category_name": "",
+       "id": 225,
+       "name": "Fixed total 216.5",
+       "selections": [
+        [
+         {
+          "display_name": "under 216.5",
+          "display_price": "+144",
+          "display_strike": "216.5",
+          "name": "under 216.5",
+          "outcome_id": 13,
+          "price": 144,
+          "quantity": 16.17,
+          "strike": 216.5,
+          "strike_id": "f4bff0a5cce89519fcd85f8e66bdf4ca",
+          "updated_at": 1796182493184642000,
+          "value": 11.23
+         },
+         {
+          "display_name": "under 216.5",
+          "display_price": "+124",
+          "display_strike": "216.5",
+          "name": "under 216.5",
+          "outcome_id": 13,
+          "price": 124,
+          "quantity": 30,
+          "strike": 216.5,
+          "strike_id": "f4bff0a5cce89519fcd85f8e66bdf4ca",
+          "updated_at": 1796182495701110000,
+          "value": 24.19
+         }
+        ],
+        [
+         {
+          "display_name": "over 216.5",
+          "display_price": "-178",
+          "display_strike": "216.5",
+          "name": "over 216.5",
+          "outcome_id": 12,
+          "price": -178,
+          "quantity": 9.87,
+          "strike": 216.5,
+          "strike_id": "392cd1db2809c02d560d7aa2c98ae9dc",
+          "updated_at": 1796182803522009000,
+          "value": 17.57
+         },
+         {
+          "display_name": "over 216.5",
+          "display_price": "-205",
+          "display_strike": "216.5",
+          "name": "over 216.5",
+          "outcome_id": 12,
+          "price": -205,
+          "quantity": 30,
+          "strike": 216.5,
+          "strike_id": "392cd1db2809c02d560d7aa2c98ae9dc",
+          "updated_at": 1796182495700987000,
+          "value": 61.5
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": 216.5,
+       "sub_type": "total",
+       "total_filled_quantity": 0,
+       "type": "total"
+      },
+      {
+       "category_name": "",
+       "id": 225,
+       "name": "Fixed total 218",
+       "selections": [
+        [
+         {
+          "display_name": "under 218",
+          "display_price": "+108",
+          "display_strike": "218",
+          "name": "under 218",
+          "outcome_id": 13,
+          "price": 108,
+          "quantity": 30,
+          "strike": 218,
+          "strike_id": "0b56ad2671dda0031295a99897034bcf",
+          "updated_at": 1796182805128562000,
+          "value": 27.78
+         }
+        ],
+        [
+         {
+          "display_name": "over 218",
+          "display_price": "-158",
+          "display_strike": "218",
+          "name": "over 218",
+          "outcome_id": 12,
+          "price": -158,
+          "quantity": 10.62,
+          "strike": 218,
+          "strike_id": "63aa962fd6f78fe55c419880ff0d10d5",
+          "updated_at": 1796183886787155000,
+          "value": 16.78
+         },
+         {
+          "display_name": "over 218",
+          "display_price": "-190",
+          "display_strike": "218",
+          "name": "over 218",
+          "outcome_id": 12,
+          "price": -190,
+          "quantity": 30,
+          "strike": 218,
+          "strike_id": "63aa962fd6f78fe55c419880ff0d10d5",
+          "updated_at": 1796183888796887000,
+          "value": 57
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": 218,
+       "sub_type": "total",
+       "total_filled_quantity": 0,
+       "type": "total"
+      },
+      {
+       "category_name": "",
+       "id": 225,
+       "name": "Fixed total 219.5",
+       "selections": [
+        [
+         {
+          "display_name": "under 219.5",
+          "display_price": "+121",
+          "display_strike": "219.5",
+          "name": "under 219.5",
+          "outcome_id": 13,
+          "price": 121,
+          "quantity": 535,
+          "strike": 219.5,
+          "strike_id": "2ee64ef450df12762239d6028270e6c8",
+          "updated_at": 1796183532284722000,
+          "value": 442.15
+         },
+         {
+          "display_name": "under 219.5",
+          "display_price": "+120",
+          "display_strike": "219.5",
+          "name": "under 219.5",
+          "outcome_id": 13,
+          "price": 120,
+          "quantity": 1529,
+          "strike": 219.5,
+          "strike_id": "2ee64ef450df12762239d6028270e6c8",
+          "updated_at": 1796183346208154000,
+          "value": 1274.17
+         }
+        ],
+        [
+         {
+          "display_name": "over 219.5",
+          "display_price": "-128",
+          "display_strike": "219.5",
+          "name": "over 219.5",
+          "outcome_id": 12,
+          "price": -128,
+          "quantity": 823,
+          "strike": 219.5,
+          "strike_id": "cc60503e63d244b171b468121f8e91b5",
+          "updated_at": 1796184850646770000,
+          "value": 1053.44
+         },
+         {
+          "display_name": "over 219.5",
+          "display_price": "-130",
+          "display_strike": "219.5",
+          "name": "over 219.5",
+          "outcome_id": 12,
+          "price": -130,
+          "quantity": 747,
+          "strike": 219.5,
+          "strike_id": "cc60503e63d244b171b468121f8e91b5",
+          "updated_at": 1796183346208436000,
+          "value": 971.1
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": 219.5,
+       "sub_type": "total",
+       "total_filled_quantity": 0,
+       "type": "total"
+      },
+      {
+       "category_name": "",
+       "id": 225,
+       "name": "Fixed total 221",
+       "selections": [
+        [
+         {
+          "display_name": "under 221",
+          "display_price": "+107",
+          "display_strike": "221",
+          "name": "under 221",
+          "outcome_id": 13,
+          "price": 107,
+          "quantity": 768,
+          "strike": 221,
+          "strike_id": "44dc20e3dcc19ed8663ac19b212f65b9",
+          "updated_at": 1796183346169786000,
+          "value": 717.76
+         },
+         {
+          "display_name": "under 221",
+          "display_price": "+106",
+          "display_strike": "221",
+          "name": "under 221",
+          "outcome_id": 13,
+          "price": 106,
+          "quantity": 1548,
+          "strike": 221,
+          "strike_id": "44dc20e3dcc19ed8663ac19b212f65b9",
+          "updated_at": 1796183346169686000,
+          "value": 1460.38
+         }
+        ],
+        [
+         {
+          "display_name": "over 221",
+          "display_price": "-111",
+          "display_strike": "221",
+          "name": "over 221",
+          "outcome_id": 12,
+          "price": -111,
+          "quantity": 1453,
+          "strike": 221,
+          "strike_id": "e960b4d64ff051017ab9a584540698cd",
+          "updated_at": 1796184330556653000,
+          "value": 1612.83
+         },
+         {
+          "display_name": "over 221",
+          "display_price": "-113",
+          "display_strike": "221",
+          "name": "over 221",
+          "outcome_id": 12,
+          "price": -113,
+          "quantity": 1308,
+          "strike": 221,
+          "strike_id": "e960b4d64ff051017ab9a584540698cd",
+          "updated_at": 1796183346168141000,
+          "value": 1478.04
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": 221,
+       "sub_type": "total",
+       "total_filled_quantity": 0,
+       "type": "total"
+      },
+      {
+       "category_name": "",
+       "id": 225,
+       "name": "Fixed total 222.5",
+       "selections": [
+        [
+         {
+          "display_name": "under 222.5",
+          "display_price": "-109",
+          "display_strike": "222.5",
+          "name": "under 222.5",
+          "outcome_id": 13,
+          "price": -109,
+          "quantity": 1020,
+          "strike": 222.5,
+          "strike_id": "0e963a3eefd8fc405678387e047b5eab",
+          "updated_at": 1796182803137376000,
+          "value": 1111.8
+         },
+         {
+          "display_name": "under 222.5",
+          "display_price": "-110",
+          "display_strike": "222.5",
+          "name": "under 222.5",
+          "outcome_id": 13,
+          "price": -110,
+          "quantity": 35,
+          "strike": 222.5,
+          "strike_id": "0e963a3eefd8fc405678387e047b5eab",
+          "updated_at": 1796184870299629000,
+          "value": 38.5
+         }
+        ],
+        [
+         {
+          "display_name": "over 222.5",
+          "display_price": "+104",
+          "display_strike": "222.5",
+          "name": "over 222.5",
+          "outcome_id": 12,
+          "price": 104,
+          "quantity": 42,
+          "strike": 222.5,
+          "strike_id": "5cdeabf7d173899b11dce97e62a20376",
+          "updated_at": 1796184870343470000,
+          "value": 40.38
+         },
+         {
+          "display_name": "over 222.5",
+          "display_price": "+103",
+          "display_strike": "222.5",
+          "name": "over 222.5",
+          "outcome_id": 12,
+          "price": 103,
+          "quantity": 600,
+          "strike": 222.5,
+          "strike_id": "5cdeabf7d173899b11dce97e62a20376",
+          "updated_at": 1796184330556114000,
+          "value": 582.52
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": 222.5,
+       "sub_type": "total",
+       "total_filled_quantity": 0,
+       "type": "total"
+      },
+      {
+       "category_name": "",
+       "id": 225,
+       "name": "Fixed total 224",
+       "selections": [
+        [
+         {
+          "display_name": "under 224",
+          "display_price": "-127",
+          "display_strike": "224",
+          "name": "under 224",
+          "outcome_id": 13,
+          "price": -127,
+          "quantity": 1312,
+          "strike": 224,
+          "strike_id": "7af7eb5a1303c0f8e4d344ab81d485cb",
+          "updated_at": 1796183346208311000,
+          "value": 1666.24
+         },
+         {
+          "display_name": "under 224",
+          "display_price": "-130",
+          "display_strike": "224",
+          "name": "under 224",
+          "outcome_id": 13,
+          "price": -130,
+          "quantity": 1098,
+          "strike": 224,
+          "strike_id": "7af7eb5a1303c0f8e4d344ab81d485cb",
+          "updated_at": 1796184330607759000,
+          "value": 1427.4
+         }
+        ],
+        [
+         {
+          "display_name": "over 224",
+          "display_price": "+122",
+          "display_strike": "224",
+          "name": "over 224",
+          "outcome_id": 12,
+          "price": 122,
+          "quantity": 1441,
+          "strike": 224,
+          "strike_id": "6755dd0cd7ae9c23fefeb78eb2d6df3f",
+          "updated_at": 1796184330556348000,
+          "value": 1181.15
+         },
+         {
+          "display_name": "over 224",
+          "display_price": "+120",
+          "display_strike": "224",
+          "name": "over 224",
+          "outcome_id": 12,
+          "price": 120,
+          "quantity": 1533,
+          "strike": 224,
+          "strike_id": "6755dd0cd7ae9c23fefeb78eb2d6df3f",
+          "updated_at": 1796183346169051000,
+          "value": 1277.5
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": 224,
+       "sub_type": "total",
+       "total_filled_quantity": 0,
+       "type": "total"
+      }
+     ],
+     "name": "Total Points",
+     "status": "active",
+     "sub_type": "total",
+     "total_filled_quantity": 17.04,
+     "total_quantity": 64174.08,
+     "type": "total",
+     "updated_at": 1796172907614543000
+    }
+   ]
+  },
+  {
+   "event": {
+    "competitors": [
+     {
+      "abbreviation": "DAL",
+      "display_name": "Dallas Mavericks",
+      "id": 1700078327,
+      "name": "Dallas Mavericks",
+      "side": "home"
+     },
+     {
+      "abbreviation": "ORL",
+      "display_name": "Orlando Magic",
+      "id": 1700078359,
+      "name": "Orlando Magic",
+      "side": "away"
+     }
+    ],
+    "display_name": "Orlando Magic at Dallas Mavericks",
+    "event_id": 1704785680,
+    "live_disabled": false,
+    "name": "Orlando Magic at Dallas Mavericks",
+    "price_availability": "booked",
+    "scheduled": "2026-12-03T01:00:00Z",
+    "sport_name": "Basketball",
+    "status": "not_started",
+    "tournament_id": 132,
+    "tournament_name": "NBA",
+    "updated_at": 1796172273793797000
+   },
+   "markets": [
+    {
+     "category_name": "Game Lines",
+     "id": 219,
+     "name": "Moneyline",
+     "selections": [
+      [
+       {
+        "competitor_id": 1700078327,
+        "display_name": "Dallas Mavericks -109",
+        "display_price": "-109",
+        "name": "Dallas Mavericks",
+        "outcome_id": 4,
+        "price": -109,
+        "quantity": 2.41,
+        "strike": 0,
+        "strike_id": "a9b587e8e1a2d7e4d45b8dc0e15afb0d",
+        "updated_at": 1796178121645983000,
+        "value": 2.63
+       },
+       {
+        "competitor_id": 1700078327,
+        "display_name": "Dallas Mavericks -110",
+        "display_price": "-110",
+        "name": "Dallas Mavericks",
+        "outcome_id": 4,
+        "price": -110,
+        "quantity": 69.9,
+        "strike": 0,
+        "strike_id": "a9b587e8e1a2d7e4d45b8dc0e15afb0d",
+        "updated_at": 1796184900588198000,
+        "value": 76.89
+       }
+      ],
+      [
+       {
+        "competitor_id": 1700078359,
+        "display_name": "Orlando Magic +106",
+        "display_price": "+106",
+        "name": "Orlando Magic",
+        "outcome_id": 5,
+        "price": 106,
+        "quantity": 68,
+        "strike": 0,
+        "strike_id": "ce3d7acf24f447e13ef34220b7865641",
+        "updated_at": 1796184242118216000,
+        "value": 61.71
+       },
+       {
+        "competitor_id": 1700078359,
+        "display_name": "Orlando Magic +105",
+        "display_price": "+105",
+        "name": "Orlando Magic",
+        "outcome_id": 5,
+        "price": 105,
+        "quantity": 488,
+        "strike": 0,
+        "strike_id": "ce3d7acf24f447e13ef34220b7865641",
+        "updated_at": 1796180784419551000,
+        "value": 464.76
+       }
+      ]
+     ],
+     "status": "active",
+     "strike": 0,
+     "sub_type": "moneyline",
+     "total_filled_quantity": 512.59,
+     "total_quantity": 7004.82,
+     "type": "moneyline",
+     "updated_at": 1796171971964668000
+    },
+    {
+     "category_name": "Game Lines",
+     "id": 223,
+     "market_strikes": [
+      {
+       "category_name": "",
+       "id": 223,
+       "name": "Fixed home -12.5",
+       "selections": [
+        [
+         {
+          "competitor_id": 1700078327,
+          "display_name": "Dallas Mavericks -12.5",
+          "display_price": "+360",
+          "display_strike": "-12.5",
+          "name": "Dallas Mavericks -12.5",
+          "outcome_id": 1714,
+          "price": 360,
+          "quantity": 16.19,
+          "strike": -12.5,
+          "strike_id": "a6e6ac12935908fbfff906cee05f7da1",
+          "updated_at": 1796183402137873000,
+          "value": 4.5
+         }
+        ],
+        [
+         {
+          "competitor_id": 1700078359,
+          "display_name": "Orlando Magic +12.5",
+          "display_price": "-550",
+          "display_strike": "+12.5",
+          "name": "Orlando Magic +12.5",
+          "outcome_id": 1715,
+          "price": -550,
+          "quantity": 3.18,
+          "strike": 12.5,
+          "strike_id": "240a1e325125494985ed82c272d68b3a",
+          "updated_at": 1796183402139135000,
+          "value": 17.49
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": -12.5,
+       "sub_type": "spread",
+       "total_filled_quantity": 0,
+       "type": "spread"
+      },
+      {
+       "category_name": "",
+       "id": 223,
+       "name": "Fixed home -9.5",
+       "selections": [
+        [
+         {
+          "competitor_id": 1700078327,
+          "display_name": "Dallas Mavericks -9.5",
+          "display_price": "+255",
+          "display_strike": "-9.5",
+          "name": "Dallas Mavericks -9.5",
+          "outcome_id": 1714,
+          "price": 255,
+          "quantity": 6,
+          "strike": -9.5,
+          "strike_id": "0841d08ade9faa2edbd811fb8cdf2282",
+          "updated_at": 1796182683514819000,
+          "value": 2.35
+         },
+         {
+          "competitor_id": 1700078327,
+          "display_name": "Dallas Mavericks -9.5",
+          "display_price": "+250",
+          "display_strike": "-9.5",
+          "name": "Dallas Mavericks -9.5",
+          "outcome_id": 1714,
+          "price": 250,
+          "quantity": 14.74,
+          "strike": -9.5,
+          "strike_id": "0841d08ade9faa2edbd811fb8cdf2282",
+          "updated_at": 1796182677145454000,
+          "value": 5.9
+         }
+        ],
+        [
+         {
+          "competitor_id": 1700078359,
+          "display_name": "Orlando Magic +9.5",
+          "display_price": "-325",
+          "display_strike": "+9.5",
+          "name": "Orlando Magic +9.5",
+          "outcome_id": 1715,
+          "price": -325,
+          "quantity": 5.72,
+          "strike": 9.5,
+          "strike_id": "9d6f26238de7ea83755f819e40b6886e",
+          "updated_at": 1796184859526394000,
+          "value": 18.59
+         },
+         {
+          "competitor_id": 1700078359,
+          "display_name": "Orlando Magic +9.5",
+          "display_price": "-330",
+          "display_strike": "+9.5",
+          "name": "Orlando Magic +9.5",
+          "outcome_id": 1715,
+          "price": -330,
+          "quantity": 75.76,
+          "strike": 9.5,
+          "strike_id": "9d6f26238de7ea83755f819e40b6886e",
+          "updated_at": 1796184856526993000,
+          "value": 250.01
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": -9.5,
+       "sub_type": "spread",
+       "total_filled_quantity": 0,
+       "type": "spread"
+      },
+      {
+       "category_name": "",
+       "id": 223,
+       "name": "Fixed home -6.5",
+       "selections": [
+        [
+         {
+          "competitor_id": 1700078327,
+          "display_name": "Dallas Mavericks -6.5",
+          "display_price": "+176",
+          "display_strike": "-6.5",
+          "name": "Dallas Mavericks -6.5",
+          "outcome_id": 1714,
+          "price": 176,
+          "quantity": 13.18,
+          "strike": -6.5,
+          "strike_id": "527bad05eb09ac683a554a5a7908a0d4",
+          "updated_at": 1796182685094450000,
+          "value": 7.49
+         },
+         {
+          "competitor_id": 1700078327,
+          "display_name": "Dallas Mavericks -6.5",
+          "display_price": "+164",
+          "display_strike": "-6.5",
+          "name": "Dallas Mavericks -6.5",
+          "outcome_id": 1714,
+          "price": 164,
+          "quantity": 30,
+          "strike": -6.5,
+          "strike_id": "527bad05eb09ac683a554a5a7908a0d4",
+          "updated_at": 1796182687020731000,
+          "value": 18.29
+         }
+        ],
+        [
+         {
+          "competitor_id": 1700078359,
+          "display_name": "Orlando Magic +6.5",
+          "display_price": "-230",
+          "display_strike": "+6.5",
+          "name": "Orlando Magic +6.5",
+          "outcome_id": 1715,
+          "price": -230,
+          "quantity": 36.26,
+          "strike": 6.5,
+          "strike_id": "8ca674ae2f724f9732055da2d1fc2e7c",
+          "updated_at": 1796182670121810000,
+          "value": 83.4
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": -6.5,
+       "sub_type": "spread",
+       "total_filled_quantity": 0,
+       "type": "spread"
+      },
+      {
+       "category_name": "",
+       "id": 223,
+       "name": "Fixed home -3.5",
+       "selections": [
+        [
+         {
+          "competitor_id": 1700078327,
+          "display_name": "Dallas Mavericks -3.5",
+          "display_price": "+130",
+          "display_strike": "-3.5",
+          "name": "Dallas Mavericks -3.5",
+          "outcome_id": 1714,
+          "price": 130,
+          "quantity": 41,
+          "strike": -3.5,
+          "strike_id": "cedc9037c015518717db52069f79fad3",
+          "updated_at": 1796183476530607000,
+          "value": 31.54
+         },
+         {
+          "competitor_id": 1700078327,
+          "display_name": "Dallas Mavericks -3.5",
+          "display_price": "+120",
+          "display_strike": "-3.5",
+          "name": "Dallas Mavericks -3.5",
+          "outcome_id": 1714,
+          "price": 120,
+          "quantity": 11.28,
+          "strike": -3.5,
+          "strike_id": "cedc9037c015518717db52069f79fad3",
+          "updated_at": 1796182668917907000,
+          "value": 9.4
+         }
+        ],
+        [
+         {
+          "competitor_id": 1700078359,
+          "display_name": "Orlando Magic +3.5",
+          "display_price": "-144",
+          "display_strike": "+3.5",
+          "name": "Orlando Magic +3.5",
+          "outcome_id": 1715,
+          "price": -144,
+          "quantity": 38,
+          "strike": 3.5,
+          "strike_id": "5125c082ff7809c6f5c36f0f737e6953",
+          "updated_at": 1796183476530729000,
+          "value": 54.72
+         },
+         {
+          "competitor_id": 1700078359,
+          "display_name": "Orlando Magic +3.5",
+          "display_price": "-150",
+          "display_strike": "+3.5",
+          "name": "Orlando Magic +3.5",
+          "outcome_id": 1715,
+          "price": -150,
+          "quantity": 8.28,
+          "strike": 3.5,
+          "strike_id": "5125c082ff7809c6f5c36f0f737e6953",
+          "updated_at": 1796182668917798000,
+          "value": 12.42
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": -3.5,
+       "sub_type": "spread",
+       "total_filled_quantity": 0,
+       "type": "spread"
+      },
+      {
+       "category_name": "",
+       "id": 223,
+       "name": "Fixed home -1",
+       "selections": [
+        [
+         {
+          "competitor_id": 1700078327,
+          "display_name": "Dallas Mavericks -1",
+          "display_price": "-114",
+          "display_strike": "-1",
+          "name": "Dallas Mavericks -1",
+          "outcome_id": 1714,
+          "price": -114,
+          "quantity": 9.66,
+          "strike": -1,
+          "strike_id": "0ad80312a54ee6a4e2c9f7418736c065",
+          "updated_at": 1796182668959775000,
+          "value": 11.01
+         },
+         {
+          "competitor_id": 1700078327,
+          "display_name": "Dallas Mavericks -1",
+          "display_price": "-117",
+          "display_strike": "-1",
+          "name": "Dallas Mavericks -1",
+          "outcome_id": 1714,
+          "price": -117,
+          "quantity": 4.14,
+          "strike": -1,
+          "strike_id": "0ad80312a54ee6a4e2c9f7418736c065",
+          "updated_at": 1796185004926565000,
+          "value": 4.84
+         }
+        ],
+        [
+         {
+          "competitor_id": 1700078359,
+          "display_name": "Orlando Magic +1",
+          "display_price": "-109",
+          "display_strike": "+1",
+          "name": "Orlando Magic +1",
+          "outcome_id": 1715,
+          "price": -109,
+          "quantity": 229.36,
+          "strike": 1,
+          "strike_id": "440e927bfa518b2cd48b816273e76678",
+          "updated_at": 1796184917704626000,
+          "value": 250
+         },
+         {
+          "competitor_id": 1700078359,
+          "display_name": "Orlando Magic +1",
+          "display_price": "-110",
+          "display_strike": "+1",
+          "name": "Orlando Magic +1",
+          "outcome_id": 1715,
+          "price": -110,
+          "quantity": 29.28,
+          "strike": 1,
+          "strike_id": "440e927bfa518b2cd48b816273e76678",
+          "updated_at": 1796185005099908000,
+          "value": 32.21
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": -1,
+       "sub_type": "spread",
+       "total_filled_quantity": 0,
+       "type": "spread"
+      },
+      {
+       "category_name": "",
+       "id": 223,
+       "name": "Fixed home +3.5",
+       "selections": [
+        [
+         {
+          "competitor_id": 1700078327,
+          "display_name": "Dallas Mavericks +3.5",
+          "display_price": "-174",
+          "display_strike": "+3.5",
+          "name": "Dallas Mavericks +3.5",
+          "outcome_id": 1714,
+          "price": -174,
+          "quantity": 7.55,
+          "strike": 3.5,
+          "strike_id": "2d9dbecc8cf9f45e588458d669a556dd",
+          "updated_at": 1796182999755320000,
+          "value": 13.14
+         },
+         {
+          "competitor_id": 1700078327,
+          "display_name": "Dallas Mavericks +3.5",
+          "display_price": "-194",
+          "display_strike": "+3.5",
+          "name": "Dallas Mavericks +3.5",
+          "outcome_id": 1714,
+          "price": -194,
+          "quantity": 30,
+          "strike": 3.5,
+          "strike_id": "2d9dbecc8cf9f45e588458d669a556dd",
+          "updated_at": 1796184010042188000,
+          "value": 58.2
+         }
+        ],
+        [
+         {
+          "competitor_id": 1700078359,
+          "display_name": "Orlando Magic -3.5",
+          "display_price": "+136",
+          "display_strike": "-3.5",
+          "name": "Orlando Magic -3.5",
+          "outcome_id": 1715,
+          "price": 136,
+          "quantity": 11.92,
+          "strike": -3.5,
+          "strike_id": "320188ce30e45cba294c15ec928ef8ad",
+          "updated_at": 1796182677146563000,
+          "value": 8.76
+         },
+         {
+          "competitor_id": 1700078359,
+          "display_name": "Orlando Magic -3.5",
+          "display_price": "+134",
+          "display_strike": "-3.5",
+          "name": "Orlando Magic -3.5",
+          "outcome_id": 1715,
+          "price": 134,
+          "quantity": 30,
+          "strike": -3.5,
+          "strike_id": "320188ce30e45cba294c15ec928ef8ad",
+          "updated_at": 1796182669826195000,
+          "value": 22.39
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": 3.5,
+       "sub_type": "spread",
+       "total_filled_quantity": 0,
+       "type": "spread"
+      },
+      {
+       "category_name": "",
+       "id": 223,
+       "name": "Fixed home +6.5",
+       "selections": [
+        [
+         {
+          "competitor_id": 1700078327,
+          "display_name": "Dallas Mavericks +6.5",
+          "display_price": "-260",
+          "display_strike": "+6.5",
+          "name": "Dallas Mavericks +6.5",
+          "outcome_id": 1714,
+          "price": -260,
+          "quantity": 11.75,
+          "strike": 6.5,
+          "strike_id": "a1bba7c6f111f7d898dca9c924ad0439",
+          "updated_at": 1796183942207428000,
+          "value": 30.55
+         }
+        ],
+        [
+         {
+          "competitor_id": 1700078359,
+          "display_name": "Orlando Magic -6.5",
+          "display_price": "+200",
+          "display_strike": "-6.5",
+          "name": "Orlando Magic -6.5",
+          "outcome_id": 1715,
+          "price": 200,
+          "quantity": 33.81,
+          "strike": -6.5,
+          "strike_id": "4e4608db2ae402746e942c4e224bf9e4",
+          "updated_at": 1796182690895005000,
+          "value": 16.9
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": 6.5,
+       "sub_type": "spread",
+       "total_filled_quantity": 0,
+       "type": "spread"
+      },
+      {
+       "category_name": "",
+       "id": 223,
+       "name": "Fixed home +9.5",
+       "selections": [
+        [
+         {
+          "competitor_id": 1700078327,
+          "display_name": "Dallas Mavericks +9.5",
+          "display_price": "-400",
+          "display_strike": "+9.5",
+          "name": "Dallas Mavericks +9.5",
+          "outcome_id": 1714,
+          "price": -400,
+          "quantity": 4.14,
+          "strike": 9.5,
+          "strike_id": "5c05e6a84f638822b328a6ab65f141f1",
+          "updated_at": 1796183567792903000,
+          "value": 16.56
+         },
+         {
+          "competitor_id": 1700078327,
+          "display_name": "Dallas Mavericks +9.5",
+          "display_price": "-540",
+          "display_strike": "+9.5",
+          "name": "Dallas Mavericks +9.5",
+          "outcome_id": 1714,
+          "price": -540,
+          "quantity": 15.62,
+          "strike": 9.5,
+          "strike_id": "5c05e6a84f638822b328a6ab65f141f1",
+          "updated_at": 1796185020762736000,
+          "value": 84.35
+         }
+        ],
+        [
+         {
+          "competitor_id": 1700078359,
+          "display_name": "Orlando Magic -9.5",
+          "display_price": "+280",
+          "display_strike": "-9.5",
+          "name": "Orlando Magic -9.5",
+          "outcome_id": 1715,
+          "price": 280,
+          "quantity": 15.26,
+          "strike": -9.5,
+          "strike_id": "561f096c337d0bc4ff23f4302c58f740",
+          "updated_at": 1796183567792976000,
+          "value": 5.45
+         },
+         {
+          "competitor_id": 1700078359,
+          "display_name": "Orlando Magic -9.5",
+          "display_price": "+245",
+          "display_strike": "-9.5",
+          "name": "Orlando Magic -9.5",
+          "outcome_id": 1715,
+          "price": 245,
+          "quantity": 26.5,
+          "strike": -9.5,
+          "strike_id": "561f096c337d0bc4ff23f4302c58f740",
+          "updated_at": 1796185026891190000,
+          "value": 10.82
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": 9.5,
+       "sub_type": "spread",
+       "total_filled_quantity": 0,
+       "type": "spread"
+      }
+     ],
+     "name": "Spread",
+     "status": "active",
+     "sub_type": "spread",
+     "total_filled_quantity": 0,
+     "total_quantity": 7596.08,
+     "type": "spread",
+     "updated_at": 1796172907619299000
+    },
+    {
+     "category_name": "Game Lines",
+     "id": 225,
+     "market_strikes": [
+      {
+       "category_name": "",
+       "id": 225,
+       "name": "Fixed total 205.5",
+       "selections": [
+        [
+         {
+          "display_name": "under 205.5",
+          "display_price": "+300",
+          "display_strike": "205.5",
+          "name": "under 205.5",
+          "outcome_id": 13,
+          "price": 300,
+          "quantity": 15.64,
+          "strike": 205.5,
+          "strike_id": "4ce3b01799598fca705881f56737f5fe",
+          "updated_at": 1796182693260394000,
+          "value": 5.21
+         },
+         {
+          "display_name": "under 205.5",
+          "display_price": "+245",
+          "display_strike": "205.5",
+          "name": "under 205.5",
+          "outcome_id": 13,
+          "price": 245,
+          "quantity": 30,
+          "strike": 205.5,
+          "strike_id": "4ce3b01799598fca705881f56737f5fe",
+          "updated_at": 1796182696686791000,
+          "value": 12.24
+         }
+        ],
+        [
+         {
+          "display_name": "over 205.5",
+          "display_price": "-405",
+          "display_strike": "205.5",
+          "name": "over 205.5",
+          "outcome_id": 12,
+          "price": -405,
+          "quantity": 4.13,
+          "strike": 205.5,
+          "strike_id": "eed627e4915140be152293efb14bfaa4",
+          "updated_at": 1796182883248680000,
+          "value": 16.73
+         },
+         {
+          "display_name": "over 205.5",
+          "display_price": "-410",
+          "display_strike": "205.5",
+          "name": "over 205.5",
+          "outcome_id": 12,
+          "price": -410,
+          "quantity": 6,
+          "strike": 205.5,
+          "strike_id": "eed627e4915140be152293efb14bfaa4",
+          "updated_at": 1796182684108101000,
+          "value": 24.6
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": 205.5,
+       "sub_type": "total",
+       "total_filled_quantity": 0,
+       "type": "total"
+      },
+      {
+       "category_name": "",
+       "id": 225,
+       "name": "Fixed total 208.5",
+       "selections": [
+        [
+         {
+          "display_name": "under 208.5",
+          "display_price": "+220",
+          "display_strike": "208.5",
+          "name": "under 208.5",
+          "outcome_id": 13,
+          "price": 220,
+          "quantity": 14.34,
+          "strike": 208.5,
+          "strike_id": "2079b525439c96a648d839bb3168f758",
+          "updated_at": 1796182677145091000,
+          "value": 6.52
+         },
+         {
+          "display_name": "under 208.5",
+          "display_price": "+205",
+          "display_strike": "208.5",
+          "name": "under 208.5",
+          "outcome_id": 13,
+          "price": 205,
+          "quantity": 30,
+          "strike": 208.5,
+          "strike_id": "2079b525439c96a648d839bb3168f758",
+          "updated_at": 1796182671407677000,
+          "value": 14.63
+         }
+        ],
+        [
+         {
+          "display_name": "over 208.5",
+          "display_price": "-280",
+          "display_strike": "208.5",
+          "name": "over 208.5",
+          "outcome_id": 12,
+          "price": -280,
+          "quantity": 6,
+          "strike": 208.5,
+          "strike_id": "8f1bd1a802f7de642ef1de9d0e0ce9c2",
+          "updated_at": 1796184794577875000,
+          "value": 16.8
+         },
+         {
+          "display_name": "over 208.5",
+          "display_price": "-285",
+          "display_strike": "208.5",
+          "name": "over 208.5",
+          "outcome_id": 12,
+          "price": -285,
+          "quantity": 5.42,
+          "strike": 208.5,
+          "strike_id": "8f1bd1a802f7de642ef1de9d0e0ce9c2",
+          "updated_at": 1796183713921170000,
+          "value": 15.45
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": 208.5,
+       "sub_type": "total",
+       "total_filled_quantity": 0,
+       "type": "total"
+      },
+      {
+       "category_name": "",
+       "id": 225,
+       "name": "Fixed total 211.5",
+       "selections": [
+        [
+         {
+          "display_name": "under 211.5",
+          "display_price": "+170",
+          "display_strike": "211.5",
+          "name": "under 211.5",
+          "outcome_id": 13,
+          "price": 170,
+          "quantity": 13.13,
+          "strike": 211.5,
+          "strike_id": "7f8f0d7b1cc807c5fb86e669eaa58f20",
+          "updated_at": 1796182685135879000,
+          "value": 7.72
+         },
+         {
+          "display_name": "under 211.5",
+          "display_price": "+142",
+          "display_strike": "211.5",
+          "name": "under 211.5",
+          "outcome_id": 13,
+          "price": 142,
+          "quantity": 30,
+          "strike": 211.5,
+          "strike_id": "7f8f0d7b1cc807c5fb86e669eaa58f20",
+          "updated_at": 1796182687020669000,
+          "value": 21.13
+         }
+        ],
+        [
+         {
+          "display_name": "over 211.5",
+          "display_price": "-215",
+          "display_strike": "211.5",
+          "name": "over 211.5",
+          "outcome_id": 12,
+          "price": -215,
+          "quantity": 6.62,
+          "strike": 211.5,
+          "strike_id": "c0ea27b6fada29d0a596ad4bd888b93e",
+          "updated_at": 1796182677147340000,
+          "value": 14.23
+         },
+         {
+          "display_name": "over 211.5",
+          "display_price": "-265",
+          "display_strike": "211.5",
+          "name": "over 211.5",
+          "outcome_id": 12,
+          "price": -265,
+          "quantity": 30,
+          "strike": 211.5,
+          "strike_id": "c0ea27b6fada29d0a596ad4bd888b93e",
+          "updated_at": 1796182671363313000,
+          "value": 79.5
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": 211.5,
+       "sub_type": "total",
+       "total_filled_quantity": 0,
+       "type": "total"
+      },
+      {
+       "category_name": "",
+       "id": 225,
+       "name": "Fixed total 214.5",
+       "selections": [
+        [
+         {
+          "display_name": "under 214.5",
+          "display_price": "+127",
+          "display_strike": "214.5",
+          "name": "under 214.5",
+          "outcome_id": 13,
+          "price": 127,
+          "quantity": 11.67,
+          "strike": 214.5,
+          "strike_id": "07a43a9a622102030701762e98a18877",
+          "updated_at": 1796182693261502000,
+          "value": 9.19
+         },
+         {
+          "display_name": "under 214.5",
+          "display_price": "+118",
+          "display_strike": "214.5",
+          "name": "under 214.5",
+          "outcome_id": 13,
+          "price": 118,
+          "quantity": 147.5,
+          "strike": 214.5,
+          "strike_id": "07a43a9a622102030701762e98a18877",
+          "updated_at": 1796184800754934000,
+          "value": 125
+         }
+        ],
+        [
+         {
+          "display_name": "over 214.5",
+          "display_price": "-154",
+          "display_strike": "214.5",
+          "name": "over 214.5",
+          "outcome_id": 12,
+          "price": -154,
+          "quantity": 9.91,
+          "strike": 214.5,
+          "strike_id": "e7f4c26f23d4f83cb22bffff9302a8b5",
+          "updated_at": 1796184700737842000,
+          "value": 15.26
+         },
+         {
+          "display_name": "over 214.5",
+          "display_price": "-156",
+          "display_strike": "214.5",
+          "name": "over 214.5",
+          "outcome_id": 12,
+          "price": -156,
+          "quantity": 80.13,
+          "strike": 214.5,
+          "strike_id": "e7f4c26f23d4f83cb22bffff9302a8b5",
+          "updated_at": 1796184812471456000,
+          "value": 125
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": 214.5,
+       "sub_type": "total",
+       "total_filled_quantity": 0,
+       "type": "total"
+      },
+      {
+       "category_name": "",
+       "id": 225,
+       "name": "Fixed total 217.5",
+       "selections": [
+        [
+         {
+          "display_name": "under 217.5",
+          "display_price": "+104",
+          "display_strike": "217.5",
+          "name": "under 217.5",
+          "outcome_id": 13,
+          "price": 104,
+          "quantity": 1138,
+          "strike": 217.5,
+          "strike_id": "6d5bbb44e228535cc7748ccdf1b6795a",
+          "updated_at": 1796183705932000000,
+          "value": 1094.23
+         },
+         {
+          "display_name": "under 217.5",
+          "display_price": "+103",
+          "display_strike": "217.5",
+          "name": "under 217.5",
+          "outcome_id": 13,
+          "price": 103,
+          "quantity": 30,
+          "strike": 217.5,
+          "strike_id": "6d5bbb44e228535cc7748ccdf1b6795a",
+          "updated_at": 1796183794561493000,
+          "value": 29.13
+         }
+        ],
+        [
+         {
+          "display_name": "over 217.5",
+          "display_price": "-111",
+          "display_strike": "217.5",
+          "name": "over 217.5",
+          "outcome_id": 12,
+          "price": -111,
+          "quantity": 940,
+          "strike": 217.5,
+          "strike_id": "b4fa38bb8ba8be9aa8642c685f1d270e",
+          "updated_at": 1796183705932810000,
+          "value": 1043.4
+         },
+         {
+          "display_name": "over 217.5",
+          "display_price": "-120",
+          "display_strike": "217.5",
+          "name": "over 217.5",
+          "outcome_id": 12,
+          "price": -120,
+          "quantity": 9.48,
+          "strike": 217.5,
+          "strike_id": "b4fa38bb8ba8be9aa8642c685f1d270e",
+          "updated_at": 1796183444491913000,
+          "value": 11.38
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": 217.5,
+       "sub_type": "total",
+       "total_filled_quantity": 0,
+       "type": "total"
+      },
+      {
+       "category_name": "",
+       "id": 225,
+       "name": "Fixed total 219",
+       "selections": [
+        [
+         {
+          "display_name": "under 219",
+          "display_price": "-109",
+          "display_strike": "219",
+          "name": "under 219",
+          "outcome_id": 13,
+          "price": -109,
+          "quantity": 25,
+          "strike": 219,
+          "strike_id": "7fd28fdda3ecd6d5c366e2016ac9049b",
+          "updated_at": 1796183707168383000,
+          "value": 27.25
+         },
+         {
+          "display_name": "under 219",
+          "display_price": "-110",
+          "display_strike": "219",
+          "name": "under 219",
+          "outcome_id": 13,
+          "price": -110,
+          "quantity": 637,
+          "strike": 219,
+          "strike_id": "7fd28fdda3ecd6d5c366e2016ac9049b",
+          "updated_at": 1796183705932522000,
+          "value": 700.7
+         }
+        ],
+        [
+         {
+          "display_name": "over 219",
+          "display_price": "+105",
+          "display_strike": "219",
+          "name": "over 219",
+          "outcome_id": 12,
+          "price": 105,
+          "quantity": 816.25,
+          "strike": 219,
+          "strike_id": "90c9dd18ea7ba77880a0c8347dffd65f",
+          "updated_at": 1796183710089436000,
+          "value": 777.38
+         },
+         {
+          "display_name": "over 219",
+          "display_price": "+104",
+          "display_strike": "219",
+          "name": "over 219",
+          "outcome_id": 12,
+          "price": 104,
+          "quantity": 1530,
+          "strike": 219,
+          "strike_id": "90c9dd18ea7ba77880a0c8347dffd65f",
+          "updated_at": 1796180615581006000,
+          "value": 1471.15
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": 219,
+       "sub_type": "total",
+       "total_filled_quantity": 0,
+       "type": "total"
+      },
+      {
+       "category_name": "",
+       "id": 225,
+       "name": "Fixed total 221.5",
+       "selections": [
+        [
+         {
+          "display_name": "under 221.5",
+          "display_price": "-152",
+          "display_strike": "221.5",
+          "name": "under 221.5",
+          "outcome_id": 13,
+          "price": -152,
+          "quantity": 6,
+          "strike": 221.5,
+          "strike_id": "dd423cbffb96e1c6d95714947151a865",
+          "updated_at": 1796184646378765000,
+          "value": 9.12
+         },
+         {
+          "display_name": "under 221.5",
+          "display_price": "-154",
+          "display_strike": "221.5",
+          "name": "under 221.5",
+          "outcome_id": 13,
+          "price": -154,
+          "quantity": 9.86,
+          "strike": 221.5,
+          "strike_id": "dd423cbffb96e1c6d95714947151a865",
+          "updated_at": 1796184641199075000,
+          "value": 15.18
+         }
+        ],
+        [
+         {
+          "display_name": "over 221.5",
+          "display_price": "+123",
+          "display_strike": "221.5",
+          "name": "over 221.5",
+          "outcome_id": 12,
+          "price": 123,
+          "quantity": 6,
+          "strike": 221.5,
+          "strike_id": "e38757a3eb95ec2f26442f8d0329bfb0",
+          "updated_at": 1796184938616180000,
+          "value": 4.88
+         },
+         {
+          "display_name": "over 221.5",
+          "display_price": "+122",
+          "display_strike": "221.5",
+          "name": "over 221.5",
+          "outcome_id": 12,
+          "price": 122,
+          "quantity": 13.77,
+          "strike": 221.5,
+          "strike_id": "e38757a3eb95ec2f26442f8d0329bfb0",
+          "updated_at": 1796184632861328000,
+          "value": 11.29
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": 221.5,
+       "sub_type": "total",
+       "total_filled_quantity": 0,
+       "type": "total"
+      },
+      {
+       "category_name": "",
+       "id": 225,
+       "name": "Fixed total 224.5",
+       "selections": [
+        [
+         {
+          "display_name": "under 224.5",
+          "display_price": "-200",
+          "display_strike": "224.5",
+          "name": "under 224.5",
+          "outcome_id": 13,
+          "price": -200,
+          "quantity": 8.37,
+          "strike": 224.5,
+          "strike_id": "3e87f7ca3bc8c04684371ed4de164d07",
+          "updated_at": 1796184683761174000,
+          "value": 16.74
+         },
+         {
+          "display_name": "under 224.5",
+          "display_price": "-205",
+          "display_strike": "224.5",
+          "name": "under 224.5",
+          "outcome_id": 13,
+          "price": -205,
+          "quantity": 30,
+          "strike": 224.5,
+          "strike_id": "3e87f7ca3bc8c04684371ed4de164d07",
+          "updated_at": 1796184668693337000,
+          "value": 61.5
+         }
+        ],
+        [
+         {
+          "display_name": "over 224.5",
+          "display_price": "+156",
+          "display_strike": "224.5",
+          "name": "over 224.5",
+          "outcome_id": 12,
+          "price": 156,
+          "quantity": 12.7,
+          "strike": 224.5,
+          "strike_id": "df66acbc967df268f2859b7909dc0675",
+          "updated_at": 1796182677097240000,
+          "value": 8.14
+         },
+         {
+          "display_name": "over 224.5",
+          "display_price": "+146",
+          "display_strike": "224.5",
+          "name": "over 224.5",
+          "outcome_id": 12,
+          "price": 146,
+          "quantity": 30,
+          "strike": 224.5,
+          "strike_id": "df66acbc967df268f2859b7909dc0675",
+          "updated_at": 1796182671363191000,
+          "value": 20.55
+         }
+        ]
+       ],
+       "status": "active",
+       "strike": 224.5,
+       "sub_type": "total",
+       "total_filled_quantity": 0,
+       "type": "total"
+      }
+     ],
+     "name": "Total Points",
+     "status": "active",
+     "sub_type": "total",
+     "total_filled_quantity": 3237.58,
+     "total_quantity": 41759.97,
+     "type": "total",
+     "updated_at": 1796172907619299000
+    }
+   ]
+  }
+ ]
+}

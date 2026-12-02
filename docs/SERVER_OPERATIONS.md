@@ -294,7 +294,12 @@ Off by default. To enable after deploying a release that contains them:
    research.board_census --polls 1 --owls-limit 6 --rest-limit 40 --max-minutes 5 --paper
    --venues novig --novig-limit 20 --best"`, then recreate the runner (Owls load unchanged).
 3. Novig opens paper positions only after `config/venue_fees.yaml` marks its fee schedule
-   verified and lists the leagues whose settlement rules are confirmed.
+   verified and lists the leagues whose settlement rules are confirmed (both done 2026-12-02).
+4. ProphetX: add `prophetx` to the **worker's** `--venues` (`--venues novig,prophetx`; not to
+   `runner-start`, which has no ProphetX budget line because the runner makes no ProphetX
+   request). It reads `derived/prophetx_snapshot.json`; without that file the census records
+   `snapshot missing or stale` and opens nothing on ProphetX
+   (`docs/VENUE_VERIFICATION_NOVIG_PROPHETX.md` §9).
 
 Load: up to 20 Novig public reads per cycle (7,200 per 6 h budget line); raw capture of
 matched events and books only, roughly 15 MB/hour before hourly gzip rotation (~1 MB/hour

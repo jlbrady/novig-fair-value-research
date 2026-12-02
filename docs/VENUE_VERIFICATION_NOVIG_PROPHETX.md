@@ -106,10 +106,8 @@ Event `status`: `OPEN_PREGAME`, `CLOSED_PREGAME`, `OPEN_INGAME`, `DELAYED`, `SET
 - Parlays/RFQ: separate formula, out of scope.
 
 ### Settlement rules by league
-**Not documented** in any page read. The Ludlow Rulebook (cited for fees, "Rule 3.6") was not
-found; novig.com returned HTTP 405. Overtime/extra innings/shootouts, soccer regulation time,
-tennis retirements and postponements are unconfirmed. Voids are FMV or PUSH per market (not
-`unresolved`).
+Confirmed 2026-12-02 from the exchange's CFTC contract certifications (§9). Voids are FMV or
+PUSH per market and are recorded as `unresolved`, never guessed.
 
 ### Trading surface (for the tripwire)
 `POST /v3/orders`, `POST /v3/orders/batch`, `DELETE /v3/orders/{id}`, `DELETE /v3/orders/batch`,
@@ -318,3 +316,53 @@ run from inside the executor container at <= 1 request/second. No order route wa
   available to all Users"; 2.5.8 bars users to "scrape, build databases or otherwise create
   permanent copies of any content derived from the Service", which bears on storing ProphetX
   prices in the research store.
+
+## 9. Settlement rules, API limits and paper status (2026-12-02)
+
+### Settlement rules, from the venues' CFTC filings
+
+| League | Novig (Ludlow Exchange) | ProphetX | Kalshi / `nfr.sports` |
+| --- | --- | --- | --- |
+| NFL | full game incl. OT; tie $0.50 each | incl. OT; tie voids the moneyline | INCLUDING_OVERTIME |
+| NBA | full game incl. OT | incl. OT | INCLUDING_OVERTIME |
+| NHL | incl. OT; shootout +1 goal to the winner (all contracts) | regulation, OT and shootout; +1 goal to the shootout winner | INCLUDING_OVERTIME |
+| NCAAF | full game incl. OT | incl. OT | INCLUDING_OVERTIME |
+| NCAAB | full game incl. OT (NCAAM-*-3.0) | incl. OT (NCAA D-I Men's Basketball) | INCLUDING_OVERTIME |
+| MLB | full game incl. extra innings | filing not read | INCLUDING_EXTRA_INNINGS |
+| ATP/WTA | retirement after the start: the advancing player wins | filing not read | MONEY only |
+| EPL/UCL | 90 min + stoppage; extra time and penalties excluded | 90 min + stoppage (soccer filing) | REGULATION_ONLY |
+
+Sources: Novig `https://ludlow-filings.s3.us-east-1.amazonaws.com/<LEAGUE>-{winner,spread,total}-anchor-*.pdf`;
+ProphetX `https://www.prophetx.co/lobby/t-c/filings`: NFL Mainline (Jul 14 2026), NBA Mainline
+(Jul 9), NHL Mainlines (Jun 12; moneyline/team-total amendment effective Nov 30), NCAA Football
+Moneyline/Spread/Total (Aug 13), NCAA D-I Men's Basketball Moneyline/Spread/Total (Oct 16),
+Soccer Mainlines (Jun 12). `config/venue_fees.yaml` lists the confirmed leagues per venue.
+ProphetX NFL moneyline is refused (a tie voids it, and the Kalshi contract it settles from
+cannot show a tie).
+
+### API limits
+
+- **Novig**: public catalog reads are served through CloudFront with `cache-control: public,
+  max-age=15`; no rate-limit headers and no published number. We cap ourselves at 20 reads per
+  cycle (7,200 per 6 h budget line), at most 4 events and 24 books per cycle.
+- **ProphetX**: 1 request/second per endpoint per key (measured `429`), batch disabled; next tier
+  10 RPS after 500+ sandbox orders and a review. A full pregame snapshot of NFL, NBA, NHL, CFB
+  and CBB is about 7-12 GETs (`get_sport_events` + `get_multiple_markets`, <= 50 events each),
+  i.e. 8-14 s at 1.1 s spacing; refreshing every 30 s stays well inside the limit.
+
+### ProphetX paper trading: what is built and what is waiting
+
+Built and tested (no network): payload normalization (`nfr.venues.prophetx.normalize_event`,
+real fixture `tests/fixtures/prophetx/nba_main_lines.json`), the snapshot file the census reads
+(`derived/prophetx_snapshot.json`, ignored after 90 s), exact matching and rows
+(`research.venue_census.prophetx_rows`), entry rules (both sides quoted, quote age <= 90 s, one
+equivalent Kalshi contract), and settlement from that Kalshi contract
+(`nfr.paper_best.settle_prophetx_best`: yes/no within 48 h of the start; scalar, late or missing
+results are `unresolved`; 2% commission on the realized net winnings).
+
+Waiting on the owner: the **reader** that logs in with the trading key and writes the snapshot.
+ProphetX serves no market data without a session, and the login is a `POST`, which
+`tests/test_safety.py` (one write call site: Kalshi create order) and the `auth/login` tripwire
+forbid. Changing that guard needs the owner's explicit approval (CLAUDE.md). Until then the
+census logs `snapshot missing or stale` and opens no ProphetX positions.
+
