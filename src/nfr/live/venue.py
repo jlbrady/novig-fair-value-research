@@ -230,6 +230,14 @@ class KalshiTrader:
         payload = await self._read("/portfolio/positions", {"limit": 1000})
         return list(payload.get("market_positions") or [])
 
+    async def orderbook(self, ticker: str) -> dict[str, Any]:
+        """The market's current bids (public GET): ``{"yes_dollars": [[price, size], ...],
+        "no_dollars": [...]}``, prices and sizes as fixed-point strings."""
+
+        payload = await self._read(f"/markets/{ticker}/orderbook", signed=False)
+        book = payload.get("orderbook_fp")
+        return book if isinstance(book, dict) else {}
+
     async def market(self, ticker: str) -> dict[str, Any]:
         payload = await self._read(f"/markets/{ticker}", signed=False)
         market = payload.get("market")
@@ -257,3 +265,31 @@ def _json_or_raise(response: httpx.Response, label: str) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise VenueError(f"{label}: unexpected response shape", status=None)
     return payload
+
+
+def executable_offer(
+    book: dict[str, Any], contract_side: str, limit: Decimal
+) -> tuple[Decimal | None, Decimal]:
+    """``(best price to buy contract_side, contracts available at or below limit)`` (pure).
+
+    Kalshi's book lists bids only. Buying YES at ``p`` is matched by NO bids at ``1 - p`` or
+    more, and buying NO at ``p`` by YES bids at ``1 - p`` or more. ``(None, 0)`` when the
+    opposite side has no bids or the book cannot be read.
+    """
+
+    opposite = {"yes": "no_dollars", "no": "yes_dollars"}.get(contract_side)
+    levels = book.get(opposite) if opposite else None
+    best: Decimal | None = None
+    size = Decimal(0)
+    for level in levels if isinstance(levels, list) else []:
+        try:
+            bid, quantity = Decimal(str(level[0])), Decimal(str(level[1]))
+        except (IndexError, TypeError, ValueError, InvalidOperation):
+            continue
+        if not Decimal(0) < bid < Decimal(1) or quantity <= 0:
+            continue
+        cost = Decimal(1) - bid
+        best = cost if best is None or cost < best else best
+        if cost <= limit:
+            size += quantity
+    return best, size

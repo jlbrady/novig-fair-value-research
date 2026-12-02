@@ -46,6 +46,7 @@ from nfr.budget import BudgetExceeded, RequestBudget
 from nfr.config import Risk, Settings, Strategy
 from nfr.fair_value import estimate
 from nfr.kalshi import KalshiClient, fee_per_contract
+from nfr.live import wakeup
 from nfr.owls import OwlsInsight
 from nfr.pipeline import persist_scan_rows
 from nfr.sports import PAPER_LEAGUE_PRIORITY, PROFILES, profile, proposals, settlement_policy
@@ -803,6 +804,74 @@ async def _read_market_page(client, budget, ticker, cursor, index, errors, retri
     return None
 
 
+def paper_candidate_rows(rows: list[dict]) -> list[int]:
+    """Indexes of the rows the taker paper strategy could open (2026-12-02 latency review).
+
+    ``nfr.paper_demo.assess_row`` rejects any row without a valid reference or with expected
+    profit <= 0, so these are a superset of its entries; the strategy ranks entries within a
+    scan by expected profit, so deciding them first yields the same positions, seconds sooner.
+    """
+
+    from nfr.paper_demo import expected_profit_per_contract
+
+    return [
+        i
+        for i, row in enumerate(rows)
+        if row.get("fair_valid") is True and (expected_profit_per_contract(row) or Decimal(0)) > 0
+    ]
+
+
+def remaining_scan(rows: list[dict], summary: dict, decided: set[int]) -> tuple[list[dict], dict]:
+    """The rows the fast path did not decide, with their aligned store outcomes."""
+
+    if not decided:
+        return rows, summary
+    keep = [i for i in range(len(rows)) if i not in decided]
+    outcomes = summary.get("outcomes") or []
+    if len(outcomes) != len(rows):
+        raise ValueError("scan summary outcomes do not align with the scan rows")
+    return [rows[i] for i in keep], {**summary, "outcomes": [outcomes[i] for i in keep]}
+
+
+async def _fast_paper_step(
+    rows: list[dict],
+    database_url: str | None,
+    now: datetime,
+    paper_entries: list,
+    errors: list,
+    index: int,
+) -> set[int]:
+    """Record and decide the few paper candidates before the bulk store, then wake the live
+    executor (``nfr.live.wakeup``). Returns the rows decided; on failure none (the full pass
+    decides every row as before, only later)."""
+
+    from nfr.paper_demo import process_scan_rows
+
+    chosen = paper_candidate_rows(rows)
+    if not chosen:
+        return set()
+    candidates = [rows[i] for i in chosen]
+    try:
+        summary = await asyncio.to_thread(persist_scan_rows, candidates, database_url=database_url)
+        result = await asyncio.to_thread(
+            process_scan_rows,
+            candidates,
+            scan_summary=summary,
+            database_url=database_url,
+            now=now,
+        )
+    except Exception as error:  # noqa: BLE001 - the full pass still decides these rows
+        errors.append(
+            {"poll": index, "step": "paper_fast", "error": f"{type(error).__name__}: {error}"[:200]}
+        )
+        return set()
+    result["fast_path"] = True
+    paper_entries.append(result)
+    if result.get("opened"):
+        wakeup.notify()
+    return set(chosen)
+
+
 async def _venue_and_best_step(
     http,
     store,
@@ -1031,6 +1100,11 @@ async def run(
                 row["poll_started_at"] = started.isoformat()
             all_rows += rows
             await asyncio.to_thread(append_rows, rows)
+            fast_rows: set[int] = set()
+            if persist and paper:
+                fast_rows = await _fast_paper_step(
+                    rows, database_url, scored_at, paper_entries, errors, index
+                )
             if persist:
                 # Each step has its own failure boundary (bug hunt H2): one failing step is
                 # recorded in ``step_errors`` (the runner counts the cycle as failed) and never
@@ -1069,15 +1143,21 @@ async def run(
 
                     if stored_summary is not None:
                         try:
-                            paper_entries.append(
-                                await asyncio.to_thread(
-                                    process_scan_rows,
-                                    rows,
-                                    scan_summary=stored_summary,
-                                    database_url=database_url,
-                                    now=scored_at,
-                                )
+                            # The fast path already decided its rows (all that could qualify);
+                            # the rest are decided here, so no row is counted twice.
+                            rest_rows, rest_summary = remaining_scan(
+                                rows, stored_summary, fast_rows
                             )
+                            full = await asyncio.to_thread(
+                                process_scan_rows,
+                                rest_rows,
+                                scan_summary=rest_summary,
+                                database_url=database_url,
+                                now=scored_at,
+                            )
+                            paper_entries.append(full)
+                            if full.get("opened"):
+                                wakeup.notify()
                         except Exception as error:  # noqa: BLE001
                             message = f"{type(error).__name__}: {str(error)[:160]}"
                             paper_entries.append({"error": message})

@@ -74,6 +74,22 @@ website ── password ──▶ /api/live/control ─▶ API POST /api/v1/live
    loaded. Turning it OFF needs nothing but a click (or `kalshi-research live-disarm` on the
    server).
 5. **Limits** above, checked against the database immediately before each order.
+6. **Book check** (live-mirror-1.1.0, 2026-12-02): the executor re-reads the market's public
+   order book (one GET, in parallel with the shard read) and sends only if the contract is still
+   offered at or below the paper price. Otherwise the signal is recorded as `skipped` with
+   "price moved: best NO ask is 0.51 now, above the paper price 0.49; not chased" (or "could
+   not re-read the order book", fail closed). The order stays an IOC limit at the paper price.
+
+### Latency (2026-12-02)
+
+The first order to reach Kalshi's book (SACPHX-222, 16:06Z) missed: its lone 0.51 YES bid was
+pulled in the ~6.4 s between scoring and sending (≈4 s runner store before the paper step,
+≈2.4 s executor poll). Now: the runner stores and decides the few paper candidates
+(`fair_valid` and expected profit > 0) before the bulk store
+(`research.board_census._fast_paper_step`), then touches `data/runner/live/new_paper_signal`;
+the executor checks that flag every 0.25 s (`nfr.live.wakeup`) instead of sleeping 5 s. Still
+upstream and unchanged: Kalshi pages are read ~1.1 s apart before scoring, and Pinnacle data
+arrives 15–25 s old. A websocket rebuild was judged not worth it while taker CLV is negative.
 
 ### Automatic disarm
 

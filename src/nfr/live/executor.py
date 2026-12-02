@@ -9,7 +9,10 @@ written and, when every gate is open, sends the same position to Kalshi:
 2. the arm switch is ON (``nfr.live.control``), re-read before every order;
 3. the signal is fresh: written within ``LIVE_MAX_SIGNAL_AGE_SECONDS`` and after arming,
    its scan within ``LIVE_MAX_QUOTE_AGE_SECONDS``, and the event has not started;
-4. ``nfr.live.limits.check_order`` allows it ($10, $100/day, 50 open, 1 per game, balance).
+4. ``nfr.live.limits.check_order`` allows it ($10, $100/day, 50 open, 1 per game, balance);
+5. the market's order book, re-read just before sending, still offers the contract at or
+   below the paper price (``book_check``). If the price moved, the signal is skipped with the
+   reason instead of sent and missed: the executor never chases a worse price.
 
 Each order is an immediate-or-cancel limit at the paper strategy's observed ask: it can only
 fill at that price or better, or not at all. A row is committed *before* sending, so a signal
@@ -36,7 +39,13 @@ from sqlalchemy import func, select
 from nfr.config import Strategy
 from nfr.kalshi import fee_per_contract
 from nfr.live import control, limits
-from nfr.live.venue import KalshiTrader, VenueError, dollars, order_for_contract
+from nfr.live.venue import (
+    KalshiTrader,
+    VenueError,
+    dollars,
+    executable_offer,
+    order_for_contract,
+)
 from nfr.paper_demo import (
     PAPER_STRATEGY_ID,
     PAPER_UNRESOLVED_AFTER,
@@ -53,7 +62,7 @@ from nfr.safety import live_execution_enabled
 logger = logging.getLogger(__name__)
 
 EXECUTOR_ACTOR = "executor"
-EXECUTOR_VERSION = "live-mirror-1.0.0"
+EXECUTOR_VERSION = "live-mirror-1.1.0"
 SETTLE_EVERY_SECONDS = 60
 # Paper-only Novig settlement inside the cycle (nfr.paper_best.settle_novig_best): at most this
 # many GETs per minute, and the network reads give up after this long so the cycle moves on to
@@ -420,12 +429,42 @@ class Executor:
             )
         return balance, None
 
+    async def book_check(self, signal: Signal, plan: Plan) -> str | None:
+        """Reason to skip if the book no longer offers the contract at the paper price.
+
+        One public GET of the order book just before sending (the paper signal priced a book
+        read seconds earlier). The order stays an immediate-or-cancel limit at the paper price,
+        so a better price fills better; a worse one is skipped, never chased. Unreadable book:
+        skip (fail closed).
+        """
+
+        try:
+            book = await self.trader.orderbook(signal.ticker)
+        except VenueError as error:
+            return f"could not re-read the order book before sending: {error}"
+        side = plan.contract_side or "yes"
+        best, size = executable_offer(book, side, signal.entry_price)
+        if size > 0:
+            return None
+        self._count("skipped_price_moved")
+        if best is None:
+            return f"price moved: the book offers no {side.upper()} contracts (paper {signal.entry_price})"
+        return (
+            f"price moved: best {side.upper()} ask is {best} now, above the paper price "
+            f"{signal.entry_price}; not chased"
+        )
+
     async def execute(self, signal: Signal, state: control.ControlState, now: datetime) -> dict:
         plan = plan_signal(signal, now)
         game_key = plan.game_key
-        balance, shard_reason = (
-            await self.shard_check(signal, plan) if plan.reason is None else (self.balance, None)
-        )
+        if plan.reason is None:
+            # Both reads at once: the book check must add as little delay as possible.
+            (balance, shard_reason), book_reason = await asyncio.gather(
+                self.shard_check(signal, plan), self.book_check(signal, plan)
+            )
+            shard_reason = shard_reason or book_reason
+        else:
+            balance, shard_reason = self.balance, None
         with self._session() as session:
             current = control.read_control(session)
             if not current.armed or current.armed_at != state.armed_at:
@@ -836,6 +875,24 @@ def orders_today(session, now: datetime) -> int:
     )
 
 
+async def wait_for_signal(interval: float, seen: int | None, data_dir=None) -> int | None:
+    """Sleep up to ``interval`` seconds, returning early when the runner flags a new paper
+    trade (``nfr.live.wakeup``). Returns the flag stamp now seen."""
+
+    from nfr.live import wakeup
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + interval
+    while True:
+        current = wakeup.stamp(data_dir)
+        if current != seen:
+            return current
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            return current
+        await asyncio.sleep(min(wakeup.WAKE_POLL_SECONDS, remaining))
+
+
 async def serve(
     interval: float = 5.0, *, database_url: str | None = None
 ) -> None:  # pragma: no cover
@@ -870,6 +927,9 @@ async def serve(
             asyncio.create_task(snapshot_loop(prophetx)) if prophetx is not None else None
         )
         logger.info("prophetx paper prices: %s", prophetx_problem or "reader started")
+        from nfr.live import wakeup
+
+        seen = wakeup.stamp(settings.data_dir)
         try:
             while True:
                 if prophetx_task is not None and prophetx_task.done():
@@ -881,7 +941,7 @@ async def serve(
                 except Exception:
                     logger.exception("live executor cycle failed")
                     executor.last_error = "cycle failed; see container logs"
-                await asyncio.sleep(interval)
+                seen = await wait_for_signal(interval, seen, settings.data_dir)
         finally:
             if prophetx_task is not None:
                 prophetx_task.cancel()
