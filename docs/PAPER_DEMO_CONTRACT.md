@@ -262,7 +262,8 @@ games including overtime) and settle in the runner from that contract's finalize
 within 48 h of the start; scalar, late or missing results are `unresolved`. ProphetX publishes
 no results, and Novig's public catalog drops a market once it settles (HTTP 404, checked
 2026-12-02); with the Novig key installed the executor also reads Novig's own record (WIN/LOSS
-settle, PUSH/fair-value voids are `unresolved`), and the first finalized result wins. NFL
+settle, PUSH/fair-value voids are `unresolved`) and goes first: a Novig position uses the Kalshi
+equivalent only 2 h after Kalshi finalized. The first finalized result wins. NFL
 moneylines are refused on both venues (a tie pays $0.50 on Novig and voids on ProphetX).
 ProphetX charges 2% of net winnings per market at settlement, rounded to the cent. ProphetX
 entries also need both sides quoted and a price snapshot <= 90 s old.

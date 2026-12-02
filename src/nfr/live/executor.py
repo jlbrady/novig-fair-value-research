@@ -56,7 +56,8 @@ EXECUTOR_ACTOR = "executor"
 EXECUTOR_VERSION = "live-mirror-1.0.0"
 SETTLE_EVERY_SECONDS = 60
 # Paper-only Novig settlement inside the cycle (nfr.paper_best.settle_novig_best): at most this
-# many GETs per minute, and never more than this long before the cycle moves on to trading.
+# many GETs per minute, and the network reads give up after this long so the cycle moves on to
+# trading (its few small SQLite reads/writes are synchronous and not covered by the cap).
 NOVIG_SETTLE_MAX_MARKETS = 5
 NOVIG_SETTLE_TIMEOUT_SECONDS = 15
 SETTLE_MAX_MARKETS = 10

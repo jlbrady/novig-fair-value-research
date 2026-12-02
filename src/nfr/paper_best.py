@@ -58,6 +58,10 @@ VENUE_QUOTE_MAX_AGE_SECONDS = Decimal(90)  # ProphetX snapshot prices older than
 # ProphetX settles from the equivalent Kalshi contract only if Kalshi finalized it within this
 # window of the scheduled start; a later result (a postponement) is left for review.
 PROPHETX_SETTLE_WINDOW = timedelta(hours=48)
+# A Novig position settles from the Kalshi equivalent only this long after Kalshi finalized,
+# so Novig's own record (read every minute by the executor when the Novig key is installed)
+# wins whenever it exists, including a Novig void the Kalshi contract cannot show.
+NOVIG_FALLBACK_DELAY = timedelta(hours=2)
 
 
 def row_venue(row: Mapping[str, Any]) -> str:
@@ -155,7 +159,10 @@ def assess_candidate(
         return no(f"{venue} settlement rules for {row.get('league')} are not confirmed")
     if row.get("mapping_ok") is False:
         if row.get("mapping_midpoint_gap") is None:
-            return no("mapping audit: the venue quoted only one side, so the line is unverified")
+            return no(
+                "mapping audit: unverified (the venue did not quote both sides, or the "
+                "reference fair is invalid)"
+            )
         return no(f"mapping audit: venue midpoint {row.get('mapping_midpoint_gap')} from the fair")
     venue_age = _decimal(row.get("venue_quote_age_seconds"))
     if venue == PROPHETX and (venue_age is None or venue_age > VENUE_QUOTE_MAX_AGE_SECONDS):
@@ -420,16 +427,25 @@ async def settle_novig_best(
         stuck = state == "pending" and now - started > PAPER_UNRESOLVED_AFTER
         try:
             state = _apply_novig(trade_id, market_id, state, payout, stuck, now, database_url)
-        except ValueError:  # settled meanwhile from the Kalshi equivalent (first result wins)
-            state = "settled_elsewhere"
+        except Exception:  # noqa: BLE001 - one bad record must not stop the pass
+            state = "errors"
         counts[state] = counts.get(state, 0) + 1
     return counts
+
+
+def _still_open(scoped, trade_id: str) -> bool:
+    from nfr.persistence.models import DemoTradeRow
+
+    trade = scoped.get(DemoTradeRow, trade_id)
+    return trade is not None and trade.status == "open"
 
 
 def _apply_novig(trade_id, market_id, state, payout, stuck, now, database_url) -> str:
     """Apply one Novig record to one position; returns the resulting state."""
 
     with db.session_scope(database_url) as scoped:
+        if not _still_open(scoped, trade_id):
+            return "settled_elsewhere"  # the Kalshi-equivalent reader finalized it first
         if stuck:
             trading.mark_demo_trade_unresolved(
                 trade_id,
@@ -499,6 +515,8 @@ async def settle_from_kalshi_equivalent(
             if event is None or event.scheduled_start > now:
                 continue
             ref = trade.venue_ref or {}
+            if trade.venue == NOVIG and not ref.get("settlement_ref_ticker"):
+                continue  # no Kalshi equivalent recorded: Novig's own record only
             pending.append(
                 {
                     "trade_id": trade.demo_trade_id,
@@ -556,8 +574,8 @@ async def settle_from_kalshi_equivalent(
                     fees_by_venue,
                     database_url,
                 )
-            except ValueError:  # settled meanwhile by the other reader (first result wins)
-                state = "settled_elsewhere"
+            except Exception:  # noqa: BLE001 - one bad record must not stop the pass
+                state = "errors"
             counts[state] = counts.get(state, 0) + 1
     return counts
 
@@ -572,6 +590,8 @@ def _apply_equivalent(
     venue = item["venue"]
     label = "ProphetX" if venue == PROPHETX else "Novig"
     with db.session_scope(database_url) as scoped:
+        if not _still_open(scoped, item["trade_id"]):
+            return "settled_elsewhere"  # the other reader finalized it first
         side = contract_side_for(item["selection"], item["yes_side"])
         if status == "finalized" and yes_payout is not None and settled_at and side:
             if settled_at - item["started_at"] > PROPHETX_SETTLE_WINDOW:
@@ -583,6 +603,8 @@ def _apply_equivalent(
                     session=scoped,
                 )
                 return "unresolved"
+            if venue == NOVIG and now - settled_at < NOVIG_FALLBACK_DELAY:
+                return "pending"  # Novig's own record (executor, with the key) goes first
             price = yes_payout if side == "yes" else Decimal(1) - yes_payout
             fee_total = None
             if venue == PROPHETX:

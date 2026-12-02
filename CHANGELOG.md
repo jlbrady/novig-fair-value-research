@@ -18,7 +18,8 @@ same version number when the two ship together.
   Kalshi contract with the 2% commission (rounded to the cent); the snapshot reader awaits the
   owner's approval. Novig positions also settle from the equivalent Kalshi contract (Novig's
   public catalog drops settled markets); the executor reads Novig's own record only with the
-  Novig key, under a 15 s cap per cycle.
+  Novig key (5 reads per cycle, network reads capped at 15 s); its record goes first, the
+  Kalshi equivalent is used 2 h after Kalshi finalizes.
 
 ### Fixed
 - Live: orders are judged by the balance on the market's exchange shard; an unfunded shard is

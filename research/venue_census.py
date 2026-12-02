@@ -256,8 +256,11 @@ def novig_rows(
                 )
                 raw_edge = fair.probability - ask.ask if ask else None
                 net_edge = robust - ask.ask - fee.per_contract if ask and fee else None
+                # One verdict per market: the first side's fair against the venue midpoint.
                 gap = (
-                    abs(fairs[first].probability - mid) if mid is not None and fair.valid else None
+                    abs(fairs[first].probability - mid)
+                    if mid is not None and fairs[first].valid
+                    else None
                 )
                 # Both sides must be priced to verify the mapping: a one-sided book (or an
                 # invalid fair) cannot show that the sides were not swapped.
@@ -508,7 +511,11 @@ def prophetx_rows(
             )
             raw_edge = fair.probability - ask.ask if ask else None
             net_edge = robust - ask.ask - fee.per_contract if ask and fee else None
-            gap = abs(fairs[first].probability - mid) if mid is not None and fair.valid else None
+            gap = (
+                abs(fairs[first].probability - mid)
+                if mid is not None and fairs[first].valid
+                else None
+            )
             # Both sides must be quoted: a lone, far-off maker offer on a thin alternate
             # line is not evidence of a correct mapping (unlike Novig's two-sided book).
             mapping_ok = gap is not None and gap <= MIDPOINT_REJECT

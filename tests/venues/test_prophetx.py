@@ -262,7 +262,7 @@ def test_prophetx_without_a_settlement_contract_refuses(store):
 def test_a_one_sided_venue_quote_is_named_as_such(store):
     row = venue("prophetx", "0.5100", mapping_ok=False, mapping_midpoint_gap=None)
     result = run_scan([row], store)
-    assert "quoted only one side" in result["decisions"][0]["reason"]
+    assert "did not quote both sides" in result["decisions"][0]["reason"]
 
 
 def test_the_position_records_its_settlement_contract(store):
@@ -457,3 +457,59 @@ async def test_the_first_finalized_result_wins_and_the_second_reader_skips(store
     counts = await settle_novig_best(NovigResults("SETTLED", "LOSS"), database_url=store, now=AFTER)
     assert counts == {"settled": 0, "unresolved": 0, "pending": 0, "errors": 0}
     assert best_trades(store)[0].net_pnl == won.net_pnl  # the first result stands
+
+
+async def test_novig_waits_two_hours_after_kalshi_so_novigs_own_record_goes_first(store):
+    from nfr.paper_best import settle_from_kalshi_equivalent
+
+    run_scan([venue("novig", "0.5200")], store)
+    early = datetime(2026, 10, 2, 3, 30, tzinfo=UTC)  # 1.5 h after Kalshi finalized
+    counts = await settle_from_kalshi_equivalent(KalshiResult(), database_url=store, now=early)
+    assert counts["pending"] == 1 and best_trades(store)[0].status == "open"
+    counts = await settle_from_kalshi_equivalent(KalshiResult(), database_url=store, now=AFTER)
+    assert counts["settled"] == 1  # 4 h after Kalshi finalized
+
+
+async def test_a_novig_position_without_a_kalshi_reference_is_left_to_novig(store):
+    from nfr.paper_best import settle_from_kalshi_equivalent
+
+    run_scan([venue("novig", "0.5200")], store)
+    from nfr.persistence import db as _db
+    from nfr.persistence.models import DemoTradeRow
+
+    with _db.session_scope(store) as session:
+        trade = session.query(DemoTradeRow).one()
+        trade.venue_ref = {k: v for k, v in trade.venue_ref.items() if k != "settlement_ref_ticker"}
+    client = KalshiResult()
+    counts = await settle_from_kalshi_equivalent(client, database_url=store, now=AFTER)
+    assert client.read == [] and counts["unresolved"] == 0
+    assert best_trades(store)[0].settlement_status != "unresolved"
+
+
+async def test_a_bad_record_is_an_error_not_a_silent_skip(store, monkeypatch):
+    from nfr import paper_best
+
+    run_scan([venue("prophetx", "0.5100")], store)
+
+    def broken(*args, **kwargs):
+        raise ValueError("settlement price must be a contract price in [0, 1]")
+
+    monkeypatch.setattr(paper_best.trading, "settle_demo_trade", broken)
+    counts = await settle_prophetx_best(KalshiResult(), database_url=store, now=AFTER)
+    assert counts["errors"] == 1 and "settled_elsewhere" not in counts
+
+
+def test_both_sides_of_a_market_share_one_mapping_verdict(monkeypatch):
+    import research.venue_census as census
+
+    real = census.estimate
+
+    def first_valid_only(quotes, side, now, risk):
+        fair = real(quotes, side, now, risk)
+        return fair if side == "OVER" else fair.model_copy(update={"valid": False})
+
+    monkeypatch.setattr(census, "estimate", first_valid_only)
+    rows = rows_for(canonical())
+    assert [r["side"] for r in rows] == ["OVER", "UNDER"]
+    assert rows[0]["mapping_ok"] is rows[1]["mapping_ok"] is True
+    assert rows[0]["mapping_midpoint_gap"] == rows[1]["mapping_midpoint_gap"]
