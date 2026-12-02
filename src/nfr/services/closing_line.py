@@ -47,6 +47,7 @@ from sqlalchemy import select
 
 from nfr.persistence import db
 from nfr.persistence.models import EventRow, MarketRow, ObservationRow, OpportunityRow
+from nfr.venues.filters import market_venue_clause, trade_strategy_clause, trade_venue_clause
 
 METHODOLOGY_VERSION = "clv-v2"
 PROPORTIONAL_METHODOLOGY_VERSION = "clv-v1"
@@ -344,8 +345,11 @@ def report(
     session=None,
     basis: str = "robust",
     memo: ReportMemo | None = None,
+    venue: str | None = None,
 ) -> dict[str, Any]:
     """CLV evaluation of fee-clearing candidates for events starting inside ``lookback``.
+
+    ``venue`` scopes candidates to one venue's markets (default Kalshi, as always).
 
     ``entered_after`` ignores entry observations before that instant, so the report can be
     restricted to data recorded after a pricing fix (close observations are unaffected).
@@ -370,6 +374,9 @@ def report(
         )
         if environment != "all":
             statement = statement.where(OpportunityRow.data_environment == environment)
+        venue_clause = market_venue_clause(scoped, venue)
+        if venue_clause is not None:
+            statement = statement.where(venue_clause)
         items: list[dict[str, Any]] = []
         state = memo or ReportMemo()
         final: dict[str, dict[str, Any] | None] = {}
@@ -620,6 +627,8 @@ def trade_report(
     now: datetime | None = None,
     close_window: timedelta = DEFAULT_CLOSE_WINDOW,
     session=None,
+    strategy_id: str | None = None,
+    venue: str | None = None,
 ) -> dict[str, Any]:
     """CLV of every paper trade, split by strategy version, entry audit and line source.
 
@@ -642,6 +651,12 @@ def trade_report(
         )
         if environment != "all":
             statement = statement.where(DemoTradeRow.data_environment == environment)
+        # Default: every strategy but the opt-in best-venue one (unchanged report); a
+        # ``strategy_id`` and/or ``venue`` scopes it (nfr.venues.filters).
+        statement = statement.where(trade_strategy_clause(strategy_id))
+        clause = trade_venue_clause(venue)
+        if clause is not None:
+            statement = statement.where(clause)
         items: list[dict[str, Any]] = []
         for trade, market, event in scoped.execute(statement).all():
             recent = (

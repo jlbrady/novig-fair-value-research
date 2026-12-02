@@ -4110,6 +4110,23 @@
               ],
               "title": "Entered After"
             }
+          },
+          {
+            "in": "query",
+            "name": "venue",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(kalshi|novig|prophetx|all)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Venue"
+            }
           }
         ],
         "responses": {
@@ -4168,6 +4185,39 @@
               "minimum": 1,
               "title": "Close Window Minutes",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "strategy_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Strategy Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "venue",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(kalshi|novig|prophetx|all)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Venue"
             }
           }
         ],
@@ -4716,6 +4766,23 @@
           },
           {
             "in": "query",
+            "name": "venue",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(kalshi|novig|prophetx|all)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Venue"
+            }
+          },
+          {
+            "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
@@ -4918,6 +4985,23 @@
           },
           {
             "in": "query",
+            "name": "venue",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(kalshi|novig|prophetx|all)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Venue"
+            }
+          },
+          {
+            "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
@@ -5089,6 +5173,55 @@
         "summary": "List Observations"
       }
     },
+    "/api/v1/paper/best/summary": {
+      "get": {
+        "description": "The $1 best-venue paper strategy (``ssd-paper-ev-best``), by venue.\n\nPer venue: entries won, open/settled counts, net P&L, and the average margin by which the\nchosen candidate's expected profit beat the best qualified alternative on another venue.\nClosing-line value by venue: ``/evaluation/closing-line/trades?strategy_id=ssd-paper-ev-best\n&venue=...``. Paper only; nothing here was ever sent to a venue.",
+        "operationId": "best_venue_summary_api_v1_paper_best_summary_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "environment",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Best Venue Summary Api V1 Paper Best Summary Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Best Venue Summary"
+      }
+    },
     "/api/v1/paper/maker/orders": {
       "get": {
         "description": "Simulated resting orders of ``ssd-paper-maker``: counts, fill rate and recent orders.",
@@ -5226,6 +5359,23 @@
               "title": "Bucket",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "venue",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(kalshi|novig|prophetx|all)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Venue"
+            }
           }
         ],
         "responses": {
@@ -5291,6 +5441,23 @@
                 }
               ],
               "title": "Environment"
+            }
+          },
+          {
+            "in": "query",
+            "name": "venue",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(kalshi|novig|prophetx|all)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Venue"
             }
           }
         ],
@@ -5457,6 +5624,23 @@
                 }
               ],
               "title": "Environment"
+            }
+          },
+          {
+            "in": "query",
+            "name": "venue",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(kalshi|novig|prophetx|all)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Venue"
             }
           },
           {

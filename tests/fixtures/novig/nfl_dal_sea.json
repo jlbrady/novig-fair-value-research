@@ -1,0 +1,454 @@
+{
+ "_source": "public GET https://api.novig.com/v3/public/catalog/{events,markets,markets/{id}/book}, 2026-12-01, no credentials",
+ "event": {
+  "eventId": "01a20f53-571a-7d93-8c50-fd05ffc7a189",
+  "description": "Dallas Cowboys @ Seattle Seahawks",
+  "sport": "FOOTBALL",
+  "league": "NFL",
+  "status": "OPEN_PREGAME",
+  "startsTs": 1796692500000,
+  "ids": {
+   "oo": "202612080E8A7EBD",
+   "sr": "sr:match:71516110"
+  }
+ },
+ "markets": [
+  {
+   "marketId": "01a20f53-57a2-7a60-a95d-5f8e50b298d4",
+   "description": "SEA",
+   "eventId": "01a20f53-571a-7d93-8c50-fd05ffc7a189",
+   "marketType": "MONEY",
+   "strike": "0",
+   "status": "OPEN",
+   "voids": "FMV",
+   "startsTs": 1796692500000,
+   "fee": {
+    "preGame": {
+     "coefficient": "0.03",
+     "makerCredit": "0"
+    },
+    "live": {
+     "coefficient": "0.06",
+     "makerCredit": "0.1"
+    },
+    "coefficient": "0.06",
+    "makerCredit": "0.1",
+    "charged": "WHEN_LIVE"
+   },
+   "outcomes": [
+    {
+     "outcomeId": "01a20f53-57a2-7a60-a95d-5f90848c62f3",
+     "name": "SEA",
+     "status": "TBD",
+     "subjectId": "3478e296-cd29-49c3-a878-f74455bf3e03",
+     "last": "0.725",
+     "bid": {
+      "price": "0.72",
+      "qty": 37900
+     }
+    },
+    {
+     "outcomeId": "01a20f53-57a2-7a60-a95d-5fadd3d631d3",
+     "name": "DAL",
+     "status": "TBD",
+     "subjectId": "8aaa4866-cc79-41eb-948c-3aa01715ddd2",
+     "last": "0.275",
+     "bid": {
+      "price": "0.27",
+      "qty": 33100
+     }
+    }
+   ],
+   "volume": 620036,
+   "openInterest": 404487
+  },
+  {
+   "marketId": "01a22f7e-2bcb-7881-9a15-d076ac9dc620",
+   "description": "SEA +7.5",
+   "eventId": "01a20f53-571a-7d93-8c50-fd05ffc7a189",
+   "marketType": "SPREAD",
+   "strike": "7.5",
+   "status": "OPEN",
+   "voids": "FMV",
+   "startsTs": 1796692500000,
+   "fee": {
+    "preGame": {
+     "coefficient": "0.03",
+     "makerCredit": "0"
+    },
+    "live": {
+     "coefficient": "0.06",
+     "makerCredit": "0.1"
+    },
+    "coefficient": "0.06",
+    "makerCredit": "0.1",
+    "charged": "WHEN_LIVE"
+   },
+   "outcomes": [
+    {
+     "outcomeId": "01a22f7e-2bcb-7881-9a15-d08366bfbcda",
+     "name": "SEA +7.5",
+     "status": "TBD",
+     "subjectId": "3478e296-cd29-49c3-a878-f74455bf3e03",
+     "bid": {
+      "price": "0.89",
+      "qty": 29800
+     }
+    },
+    {
+     "outcomeId": "01a22f7e-2bcb-7881-9a15-d09eda12c7ee",
+     "name": "DAL -7.5",
+     "status": "TBD",
+     "subjectId": "8aaa4866-cc79-41eb-948c-3aa01715ddd2",
+     "bid": {
+      "price": "0.055",
+      "qty": 34600
+     }
+    }
+   ],
+   "volume": 0,
+   "openInterest": 0
+  },
+  {
+   "marketId": "01a22f62-75c0-72f0-88e9-f1069189dcc3",
+   "description": "SEA -23.5",
+   "eventId": "01a20f53-571a-7d93-8c50-fd05ffc7a189",
+   "marketType": "SPREAD",
+   "strike": "-23.5",
+   "status": "OPEN",
+   "voids": "FMV",
+   "startsTs": 1796692500000,
+   "fee": {
+    "preGame": {
+     "coefficient": "0.03",
+     "makerCredit": "0"
+    },
+    "live": {
+     "coefficient": "0.06",
+     "makerCredit": "0.1"
+    },
+    "coefficient": "0.06",
+    "makerCredit": "0.1",
+    "charged": "WHEN_LIVE"
+   },
+   "outcomes": [
+    {
+     "outcomeId": "01a22f62-75c0-72f0-88e9-f11f092930f4",
+     "name": "SEA -23.5",
+     "status": "TBD",
+     "subjectId": "3478e296-cd29-49c3-a878-f74455bf3e03",
+     "bid": {
+      "price": "0.09",
+      "qty": 10100
+     }
+    },
+    {
+     "outcomeId": "01a22f62-75c0-72f0-88e9-f1254f5c20df",
+     "name": "DAL +23.5",
+     "status": "TBD",
+     "subjectId": "8aaa4866-cc79-41eb-948c-3aa01715ddd2",
+     "bid": {
+      "price": "0.88",
+      "qty": 29400
+     }
+    }
+   ],
+   "volume": 0,
+   "openInterest": 0
+  },
+  {
+   "marketId": "01a22f62-75c0-72f0-88e9-f0d61a9ac72a",
+   "description": "SEA +6.5",
+   "eventId": "01a20f53-571a-7d93-8c50-fd05ffc7a189",
+   "marketType": "SPREAD",
+   "strike": "6.5",
+   "status": "OPEN",
+   "voids": "FMV",
+   "startsTs": 1796692500000,
+   "fee": {
+    "preGame": {
+     "coefficient": "0.03",
+     "makerCredit": "0"
+    },
+    "live": {
+     "coefficient": "0.06",
+     "makerCredit": "0.1"
+    },
+    "coefficient": "0.06",
+    "makerCredit": "0.1",
+    "charged": "WHEN_LIVE"
+   },
+   "outcomes": [
+    {
+     "outcomeId": "01a22f62-75c0-72f0-88e9-f0eee51532f1",
+     "name": "SEA +6.5",
+     "status": "TBD",
+     "subjectId": "3478e296-cd29-49c3-a878-f74455bf3e03",
+     "bid": {
+      "price": "0.865",
+      "qty": 9240
+     }
+    },
+    {
+     "outcomeId": "01a22f62-75c0-72f0-88e9-f0f8a6a64c27",
+     "name": "DAL -6.5",
+     "status": "TBD",
+     "subjectId": "8aaa4866-cc79-41eb-948c-3aa01715ddd2",
+     "bid": {
+      "price": "0.08",
+      "qty": 76000
+     }
+    }
+   ],
+   "volume": 0,
+   "openInterest": 0
+  },
+  {
+   "marketId": "01a22f62-75c0-72f0-88e9-f0ad5490c2a1",
+   "description": "SEA -27.5",
+   "eventId": "01a20f53-571a-7d93-8c50-fd05ffc7a189",
+   "marketType": "SPREAD",
+   "strike": "-27.5",
+   "status": "OPEN",
+   "voids": "FMV",
+   "startsTs": 1796692500000,
+   "fee": {
+    "preGame": {
+     "coefficient": "0.03",
+     "makerCredit": "0"
+    },
+    "live": {
+     "coefficient": "0.06",
+     "makerCredit": "0.1"
+    },
+    "coefficient": "0.06",
+    "makerCredit": "0.1",
+    "charged": "WHEN_LIVE"
+   },
+   "outcomes": [
+    {
+     "outcomeId": "01a22f62-75c0-72f0-88e9-f0b78ae49036",
+     "name": "SEA -27.5",
+     "status": "TBD",
+     "subjectId": "3478e296-cd29-49c3-a878-f74455bf3e03",
+     "bid": {
+      "price": "0.032",
+      "qty": 30000
+     }
+    },
+    {
+     "outcomeId": "01a22f62-75c0-72f0-88e9-f0c2eb09305a",
+     "name": "DAL +27.5",
+     "status": "TBD",
+     "subjectId": "8aaa4866-cc79-41eb-948c-3aa01715ddd2",
+     "bid": {
+      "price": "0.92",
+      "qty": 30400
+     }
+    }
+   ],
+   "volume": 0,
+   "openInterest": 0
+  },
+  {
+   "marketId": "01a22f62-75c0-72f0-88e9-f22866281eb6",
+   "description": "DAL @ SEA t39.5",
+   "eventId": "01a20f53-571a-7d93-8c50-fd05ffc7a189",
+   "marketType": "TOTAL",
+   "strike": "39.5",
+   "status": "OPEN",
+   "voids": "FMV",
+   "startsTs": 1796692500000,
+   "fee": {
+    "preGame": {
+     "coefficient": "0.03",
+     "makerCredit": "0"
+    },
+    "live": {
+     "coefficient": "0.06",
+     "makerCredit": "0.1"
+    },
+    "coefficient": "0.06",
+    "makerCredit": "0.1",
+    "charged": "WHEN_LIVE"
+   },
+   "outcomes": [
+    {
+     "outcomeId": "01a22f62-75c0-72f0-88e9-f23b33f4fff7",
+     "name": "Over 39.5",
+     "status": "TBD",
+     "bid": {
+      "price": "0.81",
+      "qty": 25000
+     }
+    },
+    {
+     "outcomeId": "01a22f62-75c0-72f0-88e9-f240014f3aff",
+     "name": "Under 39.5",
+     "status": "TBD",
+     "bid": {
+      "price": "0.135",
+      "qty": 3660
+     }
+    }
+   ],
+   "volume": 0,
+   "openInterest": 0
+  },
+  {
+   "marketId": "01a22f62-75c0-72f0-88e9-f199d335ac5f",
+   "description": "DAL @ SEA t72.5",
+   "eventId": "01a20f53-571a-7d93-8c50-fd05ffc7a189",
+   "marketType": "TOTAL",
+   "strike": "72.5",
+   "status": "OPEN",
+   "voids": "FMV",
+   "startsTs": 1796692500000,
+   "fee": {
+    "preGame": {
+     "coefficient": "0.03",
+     "makerCredit": "0"
+    },
+    "live": {
+     "coefficient": "0.06",
+     "makerCredit": "0.1"
+    },
+    "coefficient": "0.06",
+    "makerCredit": "0.1",
+    "charged": "WHEN_LIVE"
+   },
+   "outcomes": [
+    {
+     "outcomeId": "01a22f62-75c0-72f0-88e9-f1afe0902610",
+     "name": "Over 72.5",
+     "status": "TBD",
+     "bid": {
+      "price": "0.002",
+      "qty": 30000
+     }
+    },
+    {
+     "outcomeId": "01a22f62-75c0-72f0-88e9-f1b953dfabb2",
+     "name": "Under 72.5",
+     "status": "TBD",
+     "bid": {
+      "price": "0.895",
+      "qty": 35000
+     }
+    }
+   ],
+   "volume": 0,
+   "openInterest": 0
+  },
+  {
+   "marketId": "01a22f62-75c0-72f0-88e9-f1663cea160c",
+   "description": "DAL @ SEA t63.5",
+   "eventId": "01a20f53-571a-7d93-8c50-fd05ffc7a189",
+   "marketType": "TOTAL",
+   "strike": "63.5",
+   "status": "OPEN",
+   "voids": "FMV",
+   "startsTs": 1796692500000,
+   "fee": {
+    "preGame": {
+     "coefficient": "0.03",
+     "makerCredit": "0"
+    },
+    "live": {
+     "coefficient": "0.06",
+     "makerCredit": "0.1"
+    },
+    "coefficient": "0.06",
+    "makerCredit": "0.1",
+    "charged": "WHEN_LIVE"
+   },
+   "outcomes": [
+    {
+     "outcomeId": "01a22f62-75c0-72f0-88e9-f17e21f1235e",
+     "name": "Over 63.5",
+     "status": "TBD",
+     "bid": {
+      "price": "0.16",
+      "qty": 12700
+     }
+    },
+    {
+     "outcomeId": "01a22f62-75c0-72f0-88e9-f18faceff7b6",
+     "name": "Under 63.5",
+     "status": "TBD",
+     "bid": {
+      "price": "0.76",
+      "qty": 30000
+     }
+    }
+   ],
+   "volume": 0,
+   "openInterest": 0
+  }
+ ],
+ "book": {
+  "marketId": "01a22f7e-2bcb-7881-9a15-d076ac9dc620",
+  "seq": 194,
+  "orders": {
+   "01a22f7e-2bcb-7881-9a15-d08366bfbcda": [
+    {
+     "orderId": "01a231c6-b651-7c91-8cad-190c1e8e4244",
+     "price": "0.89",
+     "qty": 25000
+    },
+    {
+     "orderId": "01a231c6-b661-7133-91fd-a7771c77747f",
+     "price": "0.89",
+     "qty": 4800
+    },
+    {
+     "orderId": "01a22fe6-88a1-7bc3-a2ba-77eebc0a8f9b",
+     "price": "0.88",
+     "qty": 25000
+    },
+    {
+     "orderId": "01a2311d-5d82-75c0-845c-0b4afc10df41",
+     "price": "0.88",
+     "qty": 10000
+    },
+    {
+     "orderId": "01a231c6-b679-7673-a272-b836ca7dc683",
+     "price": "0.87",
+     "qty": 18700
+    },
+    {
+     "orderId": "01a232c9-f0c8-7fb3-9f24-15a8f0119c5e",
+     "price": "0.87",
+     "qty": 28500
+    }
+   ],
+   "01a22f7e-2bcb-7881-9a15-d09eda12c7ee": [
+    {
+     "orderId": "01a231c6-ca48-7962-adc7-287f11e77179",
+     "price": "0.055",
+     "qty": 25000
+    },
+    {
+     "orderId": "01a231c6-dd74-7103-b595-32dd0e95a549",
+     "price": "0.055",
+     "qty": 9600
+    },
+    {
+     "orderId": "01a231c6-ca22-7572-836e-59ad5825835d",
+     "price": "0.05",
+     "qty": 25000
+    },
+    {
+     "orderId": "01a231d0-c4bf-74d0-bb7c-60d4023fbd9a",
+     "price": "0.05",
+     "qty": 2800
+    },
+    {
+     "orderId": "01a2329c-6a46-7e73-a41f-4344eeddb65d",
+     "price": "0.05",
+     "qty": 2700
+    }
+   ]
+  }
+ }
+}

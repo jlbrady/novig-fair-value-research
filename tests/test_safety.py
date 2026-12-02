@@ -39,8 +39,8 @@ NOVIG_TRADING_ROUTES = re.compile(
     r"|emm-token|/rfq/"
 )
 PROPHETX_TRADING_ROUTES = re.compile(
-    r"submit_order|submit_multiple_orders|cancel_(order|multiple_orders|all_orders|orders_by)"
-    r"|close_position|quote_close|auth/login|auth/refresh|mm/websocket|mm/pusher"
+    r"mm/(submit_order|submit_multiple_orders|cancel_\w+|close_position|quote_close\w*)"
+    r"|auth/login|auth/refresh|mm/websocket|mm/pusher"
 )
 # Order verbs of both venues' WebSockets (Novig place/cancel/cancel_all; ProphetX's private
 # order channel).

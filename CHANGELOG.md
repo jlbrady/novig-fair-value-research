@@ -4,6 +4,19 @@ Versions are git tags on `main` (`vX.Y.Z`) and GitHub Releases. The website
 ([`jlbrady/Sports-app-dash`](https://github.com/jlbrady/Sports-app-dash)) is released with the
 same version number when the two ship together.
 
+## Unreleased
+
+### Added
+- Paper-only venues Novig and ProphetX and the $1 best-venue paper strategy
+  `ssd-paper-ev-best` 1.0.0, all off by default (`--venues novig --novig-limit 20 --best`).
+  Default API responses are unchanged (new data behind `venue` / `strategy_id`);
+  `GET /api/v1/paper/best/summary`; venue mapping audit; Novig settlement in the executor (GET).
+  See `docs/VENUE_VERIFICATION_NOVIG_PROPHETX.md`.
+
+### Fixed
+- Live: orders are judged by the balance on the market's exchange shard; an unfunded shard is
+  skipped with a reason instead of sent and rejected (`insufficient_shard_balance`, #53).
+
 ## v1.0.0: Live Trading Release - (Kalshi Supported) (2026-12-01)
 
 The first clean live release: real-money trading on Kalshi alongside the paper strategy, gated

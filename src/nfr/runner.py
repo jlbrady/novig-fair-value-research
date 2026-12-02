@@ -39,8 +39,9 @@ from nfr.budget import BudgetExceeded
 AUTHORIZED_LIMITS: dict[str, int] = {"owls": 2_160, "kalshi_rest": 7_200, "websocket": 1}
 # Paper-only venues (docs/VENUE_VERIFICATION_NOVIG_PROPHETX.md): a budget line exists only when
 # the runner is started with ``--venues``, so a runner without it keeps exactly the lines above.
-# Novig public reads: 1,440 per 6 h window = 4 per minute, far under its edge limits.
-VENUE_LIMITS: dict[str, int] = {"novig_rest": 1_440}
+# Novig public reads: 7,200 per 6 h window = 20 per minute (about one read every 3 s; Novig
+# publishes no number for its public edge limit). Workers declare --novig-limit (e.g. 20).
+VENUE_LIMITS: dict[str, int] = {"novig_rest": 7_200}
 DEFAULT_INTERVAL_SECONDS = 60
 DEFAULT_WINDOW_SECONDS = 6 * 3600
 OWLS_MONTHLY_ALLOWANCE = 300_000

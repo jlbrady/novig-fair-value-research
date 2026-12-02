@@ -27,6 +27,7 @@ mirror of it: OFF by default, turned on from the website with the site password,
 | Net edge / EV | robust fair − ask − fee: the strict expected profit per $1-payout contract. The old 4¢ allowance stack is kept only as the `allowance_adjusted_edge` diagnostic. |
 | Maker paper strategy | **Retired 2026-11-15** (stale-reference defect; no edge once stale bids are cancelled, see `docs/PAPER_DEMO_CONTRACT.md`). `ssd-paper-maker` `1.0.0` was simulated resting bids one cent or more below the ask, filled only when a later snapshot shows a trade printed below the bid (or the ask through it), paying the maker fee. A frozen, pre-registered test of the offline maker result; see `docs/PAPER_DEMO_CONTRACT.md`. Orders: `GET /api/v1/paper/maker/orders`. |
 | Paper entry | `ssd-paper-ev` `2.5.0` (see `docs/PAPER_DEMO_CONTRACT.md`): enters whenever EV after the fee is above 0 on a fresh, liquid, settleable pregame market. It assumes a $10 taker fill at the observed ask. This is an **assumption, not a confirmed execution**. Limits: one position per game (the best line), 50 open. |
+| Best-venue paper (`ssd-paper-ev-best` 1.0.0) | Off by default. A $1 paper strategy across Kalshi, Novig and ProphetX, priced against the same Pinnacle fair: per event only the venue with the highest expected profit of the $1 position opens; the others are recorded as alternatives. Novig/ProphetX open nothing until their fees and settlement rules are confirmed (`config/venue_fees.yaml`). See `docs/PAPER_DEMO_CONTRACT.md`. |
 | Live order | When real money is ON, the executor sends the same position as a real Kalshi immediate-or-cancel limit at that ask: $1 per order (trial), only if expected profit is still positive at the live-size fee (`docs/LIVE_TRADING.md`). Recorded in `live_orders`, including skipped signals and why. |
 | Open position | A paper entry whose event has not received a finalized Kalshi result. |
 | Realized P&L | Settled paper trades only: `quantity × settlement price − stake − fees`. Settlement uses only Kalshi's finalized `yes`/`no` result. Anything else stays `unresolved`. |
@@ -195,7 +196,7 @@ taking a backup first.
 
 ## Further reading
 
-`CHANGELOG.md` (releases), `docs/LIVE_TRADING.md` (real money), `docs/SERVER_OPERATIONS.md`
+`CHANGELOG.md` (releases), `docs/VENUE_VERIFICATION_NOVIG_PROPHETX.md` (paper-only venues), `docs/LIVE_TRADING.md` (real money), `docs/SERVER_OPERATIONS.md`
 (server manual), `docs/SAFETY.md`, `docs/PAPER_DEMO_CONTRACT.md` (strategy rules),
 `docs/API_CONTRACT.md` (endpoints, units, CLV),
 `docs/ARCHITECTURE.md`, `docs/PERSISTENCE_AND_API_SPEC.md`, `docs/REMOTE_DEPLOYMENT.md`, and

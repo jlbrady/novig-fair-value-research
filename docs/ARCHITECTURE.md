@@ -1,5 +1,10 @@
 # Architecture
 
+> Paper-only venues (2026-12-01): `nfr.venues` (Novig public reads, ProphetX fixtures),
+> `research.venue_census` (matching and rows on the same Pinnacle quotes) and `nfr.paper_best`
+> (the $1 best-venue paper strategy) run only behind runner flags; see
+> `docs/VENUE_VERIFICATION_NOVIG_PROPHETX.md`.
+>
 > v1.0.0 adds a third process, the real-money executor (`nfr.live`, `executor` container): it mirrors fresh paper trades into Kalshi immediate-or-cancel orders behind the gates in `docs/LIVE_TRADING.md`. The research pipeline below is unchanged.
 
 One Python asyncio process, typed Pydantic models, deterministic Decimal arithmetic and single-writer fsynced JSONL. No infrastructure is provisioned.

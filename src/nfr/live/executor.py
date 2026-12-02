@@ -831,7 +831,6 @@ async def serve(
 
     from nfr.config import Settings
     from nfr.live.venue import load_trade_signer
-
     from nfr.storage import Store
     from nfr.venues.novig import NovigClient, load_novig_signer
 

@@ -278,11 +278,17 @@ def process_best(
             for c in members:
                 decisions.append(
                     {
+                        **c.summary(rows[c.index]),
                         "row": c.index,
                         "event_id": event_id,
                         "outcome": "opened" if c is chosen and blocked is None else "rejected",
-                        "reason": blocked if (c is chosen and blocked) else c.reason,
-                        **c.summary(rows[c.index]),
+                        "reason": (
+                            blocked
+                            if (c is chosen and blocked)
+                            else f"{chosen.venue} offered a more lucrative position on this event"
+                            if (c.qualified and chosen is not None and c is not chosen)
+                            else c.reason
+                        ),
                     }
                 )
             if chosen is None or blocked is not None:

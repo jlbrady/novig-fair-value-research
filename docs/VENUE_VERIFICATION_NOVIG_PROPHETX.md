@@ -210,7 +210,22 @@ not guessed"), no Novig or ProphetX league is eligible to open paper trades yet.
 | `src/nfr/fees.py`, `kalshi.fee_per_contract` | Kalshi quadratic fee and series/event multipliers |
 | `nfr.services.closing_line` | per-trade CLV is venue-agnostic (Pinnacle entry vs close), but joins via Kalshi markets |
 
-## 6. Proposed plan (awaiting approval)
+## 6. Owner decisions (2026-12-01) and what was built
+
+* Novig key: the Kalshi pattern, a dedicated Novig key held **only by the executor**, used for
+  GET reads of finalized results (`NovigSigner` refuses anything but GET).
+* ProphetX: fixtures only (conversions and sizing tested); not wired into the runner.
+* Kalshi at $1: whole contracts.
+* `EXECUTION_MODE` stays `gated-live`; only tripwires were added.
+* Discrepancies with the task brief: Novig's pregame taker fee is 0.03 since 2026-12-01 (not 0);
+  ProphetX's 2% commission is not on any official page (kept as an unverified config value);
+  in the brief's best-venue example ProphetX also has the best EV *per contract* (4.45c vs
+  4.0c), so per-contract ranking would pick the same venue there; position-profit ranking
+  differs where per-contract EVs tie (Kalshi $0.0800 vs Novig $0.0768 at 4.0c each), which is
+  what the tests pin. Novig's Q is rounded down to 0.01 contract (1.92 at 0.52, $0.0768, vs the
+  brief's unrounded $0.0769).
+
+## 7. Original proposed plan
 
 **Decisions needed from the owner first** (details in the chat summary):
 

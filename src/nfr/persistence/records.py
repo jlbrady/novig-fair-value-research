@@ -164,6 +164,8 @@ class OpportunityFilters(Model):
     detected_after: datetime | None = None
     detected_before: datetime | None = None
     environment: Environment | Literal["all"] = "live"
+    # Paper-only venues (nfr.venues.filters): Kalshi unless asked.
+    venue: str = "kalshi"
 
 
 class TradeFilters(Model):
@@ -174,3 +176,4 @@ class TradeFilters(Model):
     opened_before: datetime | None = None
     strategy_id: str | None = None
     environment: Environment | Literal["all"] = "live"
+    venue: str | None = None

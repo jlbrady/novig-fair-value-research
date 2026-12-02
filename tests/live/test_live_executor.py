@@ -905,3 +905,12 @@ async def test_without_a_breakdown_the_total_balance_is_used(live_store, trader)
     await executor(live_store, trader).cycle(NOW)
     assert len(trader.created) == 1
     assert not any(read[0] == "shard" for read in trader.reads)
+
+
+async def test_the_best_venue_paper_strategy_is_never_mirrored(live_store, trader):
+    """ssd-paper-ev-best is paper only on every venue: the executor ignores its trades."""
+
+    arm(live_store)
+    seed_signal(live_store, strategy_id="ssd-paper-ev-best")
+    await executor(live_store, trader).cycle(NOW)
+    assert trader.created == [] and orders(live_store) == []

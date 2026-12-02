@@ -1,0 +1,47 @@
+"""Default API scoping: existing endpoints keep returning exactly what they did (Kalshi rows,
+no best-venue strategy) unless a caller asks for a ``venue`` or ``strategy_id`` explicitly.
+
+While the store holds no non-Kalshi market (venues disabled), every listing keeps its original
+query unchanged, including its cost: the venue clause is added only once a venue row exists.
+"""
+
+from __future__ import annotations
+
+from sqlalchemy import func, select
+
+from nfr.persistence.models import DemoTradeRow, MarketRow
+
+DEFAULT_VENUE = "kalshi"
+VENUES = ("kalshi", "novig", "prophetx", "all")
+# Strategies hidden from default trade, performance and CLV views (opt in by strategy_id).
+OPT_IN_STRATEGIES = ("ssd-paper-ev-best",)
+
+
+def other_venues_present(session) -> bool:
+    return (
+        session.scalar(select(MarketRow.market_id).where(MarketRow.venue != DEFAULT_VENUE).limit(1))
+        is not None
+    )
+
+
+def market_venue_clause(session, venue: str | None):
+    """A ``MarketRow.venue`` filter, or None when it would not change the result."""
+
+    venue = (venue or DEFAULT_VENUE).lower()
+    if venue == "all":
+        return None
+    if venue == DEFAULT_VENUE and not other_venues_present(session):
+        return None
+    return MarketRow.venue == venue
+
+
+def trade_strategy_clause(strategy_id: str | None):
+    if strategy_id:
+        return DemoTradeRow.strategy_id == strategy_id
+    return DemoTradeRow.strategy_id.not_in(OPT_IN_STRATEGIES)
+
+
+def trade_venue_clause(venue: str | None):
+    if not venue or venue == "all":
+        return None
+    return func.coalesce(DemoTradeRow.venue, DEFAULT_VENUE) == venue.lower()

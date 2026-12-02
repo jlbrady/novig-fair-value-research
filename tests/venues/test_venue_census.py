@@ -1,0 +1,147 @@
+"""Venue census: exact matching and Novig rows on the real public fixture."""
+
+import json
+from datetime import timedelta
+from decimal import Decimal
+from pathlib import Path
+
+from nfr.config import Risk
+from nfr.domain import Event, Market
+from nfr.venues.fees import load_venue_fees
+from nfr.venues.novig import event_start
+from research.venue_census import MIDPOINT_REJECT, match_events, match_market, novig_rows
+from tests.regression.kalshi_snapshot import _quote
+
+D = Decimal
+FIXTURE = json.loads(
+    (Path(__file__).resolve().parents[1] / "fixtures" / "novig" / "nfl_dal_sea.json").read_text()
+)
+START = event_start(FIXTURE["event"])
+NOW = START - timedelta(hours=3)
+
+
+SPREAD_LINE = D("7.5")
+
+
+def canonical(market_type="SPREAD", strike=SPREAD_LINE, start=START, home="Seattle Seahawks"):
+    event = Event(league="NFL", scheduled_start=start, home_team=home, away_team="Dallas Cowboys")
+    return Market(event=event, market_type=market_type, strike=strike)
+
+
+def pairs_for(market, home_odds=-1150, away_odds=900):
+    sides = ("OVER", "UNDER") if market.market_type == "TOTAL" else ("HOME", "AWAY")
+    return {
+        market.key: [
+            _quote(market, sides[0], home_odds, NOW),
+            _quote(market, sides[1], away_odds, NOW),
+        ]
+    }
+
+
+def collected(market):
+    return [
+        {
+            "event_id": market.event.canonical_event_id,
+            "event": FIXTURE["event"],
+            "markets": FIXTURE["markets"],
+            "books": {FIXTURE["book"]["marketId"]: FIXTURE["book"]},
+        }
+    ]
+
+
+def test_exact_event_match_by_teams_league_and_start():
+    market = canonical()
+    assert list(match_events({market.key: market}, [FIXTURE["event"]])) == [
+        market.event.canonical_event_id
+    ]
+
+
+def test_no_match_when_teams_league_or_start_differ():
+    assert match_events({"k": canonical(home="Seattle")}, [FIXTURE["event"]]) == {}
+    far = canonical(start=START + timedelta(hours=3))
+    assert match_events({"k": far}, [FIXTURE["event"]]) == {}
+    other_league = {**FIXTURE["event"], "league": "NCAAF"}
+    assert match_events({"k": canonical()}, [other_league]) == {}
+
+
+def test_a_doubleheader_pairing_is_dropped():
+    twin = {
+        **FIXTURE["event"],
+        "eventId": "twin",
+        "startsTs": FIXTURE["event"]["startsTs"] + 3600_000,
+    }
+    assert match_events({"k": canonical()}, [FIXTURE["event"], twin]) == {}
+
+
+def test_market_match_needs_the_exact_type_and_line():
+    assert match_market(canonical(), FIXTURE["markets"])["strike"] == "7.5"
+    assert match_market(canonical(strike=D("8.5")), FIXTURE["markets"]) is None
+    assert match_market(canonical("TOTAL", D("39.5")), FIXTURE["markets"])["marketType"] == "TOTAL"
+    assert match_market(canonical("MONEY", None), FIXTURE["markets"])["marketType"] == "MONEY"
+
+
+def test_novig_rows_price_both_sides_from_the_bids_only_book():
+    market = canonical()
+    rows = novig_rows(
+        pairs_for(market),
+        collected(market),
+        NOW,
+        Risk(reference_max_age_seconds=120),
+        load_venue_fees()["novig"],
+    )
+    assert [r["side"] for r in rows] == ["AWAY", "HOME"]
+    home = next(r for r in rows if r["side"] == "HOME")
+    assert home["venue"] == "novig" and home["venue_ticker"] == FIXTURE["book"]["marketId"]
+    assert D(home["ask"]) == D(1) - D("0.055")  # 1 - best DAL bid
+    assert home["scoring_version"] == "v3-robust-devig"
+    assert home["mapping_ok"] is True and D(home["mapping_midpoint_gap"]) < MIDPOINT_REJECT
+    assert home["fee_verified"] is False  # committed config: Novig not yet confirmed
+    assert home["settlement_supported"] is False and "not confirmed" in home["settlement_gap"]
+    assert D(home["evaluated_quantity"]) == D(1) / D(home["ask"])
+    assert "kalshi_ticker" not in home
+
+
+def test_an_inverted_mapping_is_flagged_not_traded():
+    market = canonical()
+    rows = novig_rows(
+        pairs_for(market, home_odds=900, away_odds=-1150),
+        collected(market),
+        NOW,
+        Risk(reference_max_age_seconds=120),
+        load_venue_fees()["novig"],
+    )
+    assert rows and all(r["mapping_ok"] is False for r in rows)
+    assert all(D(r["mapping_midpoint_gap"]) > D("0.5") for r in rows)
+
+
+def test_markets_without_a_book_produce_no_rows():
+    market = canonical("TOTAL", D("39.5"))
+    rows = novig_rows(
+        pairs_for(market),
+        collected(market),
+        NOW,
+        Risk(reference_max_age_seconds=120),
+        load_venue_fees()["novig"],
+    )
+    assert rows == []
+
+
+def test_the_mapping_audit_re_derives_novig_sides_independently():
+    from research.mapping_audit import check_venue_row
+
+    market = next(m for m in FIXTURE["markets"] if m["marketId"] == FIXTURE["book"]["marketId"])
+    rows = novig_rows(
+        pairs_for(canonical()),
+        collected(canonical()),
+        NOW,
+        Risk(reference_max_age_seconds=120),
+        load_venue_fees()["novig"],
+    )
+    for row in rows:
+        assert check_venue_row(row, market) == []
+    swapped = {**rows[0], "side": "HOME" if rows[0]["side"] == "AWAY" else "AWAY"}
+    assert [c for c, _ in check_venue_row(swapped, market)] == ["VSIDE"]
+    wrong_line = {**rows[0], "strike": "8.5"}
+    assert [c for c, _ in check_venue_row(wrong_line, market)] == ["VLINE"]
+    far = {**rows[0], "mapping_midpoint_gap": "0.40"}
+    assert [c for c, _ in check_venue_row(far, None)] == ["VMID"]

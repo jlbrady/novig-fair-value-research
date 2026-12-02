@@ -219,6 +219,57 @@ pages the runner already fetches.
   fill (adverse selection), realized P&L (not evidence before ~100 settled trades), and the
   frozen rule re-run offline with `research/maker_simulation.py --placed-after <deploy time>`.
 
+## Strategy `ssd-paper-ev-best` (version `1.0.0`, 2026-12-01; paper only, off by default)
+
+A $1 best-venue proof of concept across **Kalshi, Novig and ProphetX**, priced against the
+same Pinnacle robust fair value as `ssd-paper-ev`, which keeps running unchanged ($10, Kalshi
+only) as the control. Code: `nfr.paper_best`; venues: `nfr.venues`, `research.venue_census`;
+evidence: `docs/VENUE_VERIFICATION_NOVIG_PROPHETX.md`. Never mirrored to real money: the live
+executor mirrors only `ssd-paper-ev`.
+
+**Entry rules.** Exactly 2.5.0's qualification (`market_eligibility` and
+`reference_eligibility`, unchanged: scoring `v3-robust-devig`, pregame, valid reference
+<= 120 s old and scored after receipt, supported lifecycle, half-point lines), plus:
+
+* **$1.00 stake.** Kalshi: whole contracts, `Q = floor(1 / ask)` (fractional trading is a
+  per-market feature Kalshi does not flag), so the recorded stake is `Q x ask` <= $1. Novig and
+  ProphetX: `Q = 1 / ask` rounded down to 0.01 contract. No venue trades more than $1.
+* **Fee at the real `Q`** (`nfr.venues.fees`, `config/venue_fees.yaml`): Kalshi's quadratic fee
+  with the series multiplier, debit rounded up to the cent (2.0c per contract at `Q` = 2 and
+  0.50, vs 1.75c at $10; the census keeps its $10 value); Novig `c x P x (1 - P) x N` rounded up
+  to $0.00001 (0.03 pregame since 2026-12-01); ProphetX expected commission
+  `r x q x (1 - P)` at the robust `q`, actual commission `r x max(0, payout - stake)` at
+  settlement (rate unpublished; `fee_basis` records which basis priced the entry).
+* **Robust fair - ask - fee per contract > 0**, displayed size >= `Q`, the venue's fee schedule
+  `fee_verified`, the league in the venue's `settlement_confirmed_leagues`, and the venue
+  midpoint within 10c of the fair (`mapping_ok`; a larger gap is a mapping error, not an edge).
+
+**Best venue per event.** All qualifying candidates on an event (any venue, side, market type,
+line) are ranked by the **expected profit of the $1 position**, `Q x EV per contract`; ties by
+displayed liquidity, then Kalshi > Novig > ProphetX. Only the first opens. Every other
+candidate on the event is stored in `entry_alternatives` with its ask, fee and expected profit.
+
+**Caps (this strategy's own, all venues together).** One open position per event, matched by
+the Pinnacle `event_id` **or** any venue game key held (Kalshi ticker stem, `NOVIG:<eventId>`),
+so a provider start-time change cannot reopen a game through another venue; 50 open. A later,
+better price on another venue never adds a position or switches venue. 2.5.0's caps and this
+strategy's are independent; both may hold the same Kalshi contract.
+
+**Settlement.** Kalshi positions settle in the runner from Kalshi's finalized result (the same
+reader as 2.5.0, Kalshi markets only). Novig positions settle in the executor from Novig's
+finalized market record (signed GET with the executor-only Novig key, else the public catalog):
+only WIN/LOSS on a SETTLED market settle; PUSH and fair-market-value voids become
+`unresolved`. ProphetX has no results source (fixtures only).
+
+**Enabling (owner).** Runner command flags: `--venues novig --novig-limit 20 --best` on the
+census worker and `--venues novig` on `runner-start`; Novig opens nothing until its fees are
+verified and leagues confirmed in `config/venue_fees.yaml`.
+
+**Evidence.** `GET /api/v1/paper/best/summary` (entries won per venue, margin over the next
+best), `GET /api/v1/evaluation/closing-line/trades?strategy_id=ssd-paper-ev-best&venue=...`,
+`GET /api/v1/trades?strategy_id=ssd-paper-ev-best`. Default endpoints exclude this strategy
+and non-Kalshi rows (unchanged responses; `nfr.venues.filters`).
+
 ## Durable trade fields
 
 `GET /api/v1/trades` and `GET /api/v1/trades/{demo_trade_id}` add these optional fields:

@@ -27,6 +27,7 @@ from nfr.persistence.records import (
     TradeFilters,
     TradeSettlement,
 )
+from nfr.venues.filters import market_venue_clause, trade_strategy_clause
 
 
 def _get_by_identity(session: Session, row_class, identity_key: str):
@@ -256,6 +257,9 @@ class OpportunityRepository:
             statement = statement.where(OpportunityRow.first_detected_at >= filters.detected_after)
         if filters.detected_before:
             statement = statement.where(OpportunityRow.first_detected_at <= filters.detected_before)
+        venue_clause = market_venue_clause(self.session, filters.venue)
+        if venue_clause is not None:
+            statement = statement.where(venue_clause)
         total = self.session.scalar(select(func.count()).select_from(statement.subquery()))
         rows = self.session.execute(
             # Immutable sort key with a unique tiebreaker (bug hunt H9): last_detected_at
@@ -330,7 +334,11 @@ class OpportunityRepository:
             result[opportunity_id]["best_observed_at"] = best_at
         for opportunity_id, trades in self.session.execute(
             select(DemoTradeRow.opportunity_id, func.count())
-            .where(DemoTradeRow.opportunity_id.in_(opportunity_ids))
+            .where(
+                DemoTradeRow.opportunity_id.in_(opportunity_ids),
+                # Default views exclude opt-in strategies (nfr.venues.filters).
+                trade_strategy_clause(None),
+            )
             .group_by(DemoTradeRow.opportunity_id)
         ):
             result[opportunity_id]["trade_count"] = int(trades)
@@ -444,6 +452,7 @@ class ObservationRepository:
         environment: str = "live",
         observed_after: datetime | None = None,
         observed_before: datetime | None = None,
+        venue: str | None = None,
         limit: int,
         offset: int,
     ):
@@ -473,6 +482,9 @@ class ObservationRepository:
             event_filters.append(EventRow.sport == sport)
         if league:
             event_filters.append(EventRow.league == league)
+        venue_clause = market_venue_clause(self.session, venue)
+        if venue_clause is not None:
+            event_filters.append(venue_clause)  # needs the market join, like sport/league
 
         statement = (
             select(ObservationRow, MarketRow, EventRow)
@@ -588,8 +600,9 @@ class TradeRepository:
             statement = statement.where(EventRow.sport == filters.sport)
         if filters.event_id:
             statement = statement.where(DemoTradeRow.event_id == filters.event_id)
-        if filters.strategy_id:
-            statement = statement.where(DemoTradeRow.strategy_id == filters.strategy_id)
+        statement = statement.where(trade_strategy_clause(filters.strategy_id))
+        if filters.venue and filters.venue != "all":
+            statement = statement.where(MarketRow.venue == filters.venue.lower())
         if filters.opened_after:
             statement = statement.where(DemoTradeRow.opened_at >= filters.opened_after)
         if filters.opened_before:

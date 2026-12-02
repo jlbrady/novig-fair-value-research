@@ -21,6 +21,25 @@
 Paper trades are rows in SQLite. `nfr.paper_demo` imports no venue client and makes no
 network call to open a position; settlement only *reads* `/markets/{ticker}`.
 
+## Paper-only venues: Novig and ProphetX (2026-12-01)
+
+Novig and ProphetX are **paper only**. `EXECUTION_MODE` and the signer allow-list are unchanged
+(only Kalshi's one create-order route can be signed). Added guards:
+
+* `tests/test_safety.py` fails the build if any code references a Novig order, key, account,
+  echo, NBX `emm/*` or RFQ route, any ProphetX `/mm/` order, cancel, close-position, auth or
+  WebSocket-registration route, or sends a WebSocket `place` / `cancel` / `cancel_all` verb or
+  subscribes to ProphetX's private order channel.
+* `nfr.venues.novig.NovigSigner` calls `nfr.safety.assert_read_only` before signing (GET only,
+  no query string); tested like the Kalshi signer.
+* Credentials: Novig pre-trade data is public (no key). The owner chose (2026-12-01) to give a
+  Novig key to the **executor only**, the Kalshi pattern (`NOVIG_KEY_ID` in `.env`, the key in
+  `secrets/live/novig.pem`), used solely for signed GET reads of finalized results. The API
+  and runner blank `NOVIG_KEY_ID`, `NOVIG_KEY_PATH` and `PROPHETX_API_KEY`; ProphetX has no key
+  anywhere. `credential_exposure`, the host agent and the System "Trading safety" check report
+  them (allowed only in the executor).
+* The best-venue strategy is never mirrored by the live executor (test-pinned).
+
 ## Credentials on the server
 
 - `/opt/sillysportsdash/.env`: Owls key (used by the runner), Odds API key (unused), Kalshi key
