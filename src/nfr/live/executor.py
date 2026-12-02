@@ -34,7 +34,7 @@ from decimal import Decimal
 from hashlib import sha256
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from nfr.config import Strategy
 from nfr.kalshi import fee_per_contract
@@ -71,7 +71,12 @@ NOVIG_SETTLE_MAX_MARKETS = 5
 NOVIG_SETTLE_TIMEOUT_SECONDS = 15
 SETTLE_MAX_MARKETS = 10
 UNKNOWN_GIVE_UP_SECONDS = 120
-OPEN_STATUSES = ("pending_submit", "unknown")
+# "acknowledged": a Novig/ProphetX order the venue accepted whose outcome is still being read
+# (nfr.live.multi_venue). Every open status blocks the next order, on every venue.
+OPEN_STATUSES = ("pending_submit", "unknown", "acknowledged")
+# Rows this (Kalshi) executor reconciles and settles: NULL venue = Kalshi (every order before
+# multi-venue trading). Novig/ProphetX rows belong to nfr.live.multi_venue.
+KALSHI_ROWS = or_(LiveOrderRow.venue.is_(None), LiveOrderRow.venue == "kalshi")
 
 
 @dataclass(frozen=True)
@@ -616,6 +621,7 @@ class Executor:
                 (row.live_order_id, row.venue_order_id, row.status, row.venue_ticker)
                 for row in session.scalars(
                     select(LiveOrderRow).where(
+                        KALSHI_ROWS,
                         LiveOrderRow.fills_reconciled.is_(False),
                         LiveOrderRow.status.in_(("filled", "partial", "unknown")),
                     )
@@ -718,6 +724,7 @@ class Executor:
                 for row in session.scalars(
                     select(LiveOrderRow)
                     .where(
+                        KALSHI_ROWS,
                         LiveOrderRow.position_status == "open",
                         LiveOrderRow.scheduled_start <= now,
                     )

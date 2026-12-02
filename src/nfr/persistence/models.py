@@ -351,6 +351,10 @@ class LiveOrderRow(TimestampMixin, Base):
     payout: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
     net_pnl: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
     settled_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True, index=True)
+    # Multi-venue live trading (docs/LIVE_MULTI_VENUE.md; additive). NULL = Kalshi, as every
+    # order before it. ``venue_outcome_id``: Novig outcomeId / ProphetX strike_id.
+    venue: Mapped[str | None] = mapped_column(String(16), nullable=True, index=True)
+    venue_outcome_id: Mapped[str | None] = mapped_column(String(96), nullable=True)
 
 
 class LiveStateRow(Base):

@@ -122,6 +122,11 @@ class Candidate:
                 "side": row.get("side"),
                 "market_type": row.get("market_type"),
                 "strike": row.get("strike"),
+                # What a live order on this venue needs (nfr.live.multi_venue); data only.
+                "outcome_id": row.get("venue_outcome_id"),
+                "ask_american": row.get("ask_american"),
+                "yes_side": row.get("yes_side"),
+                "settlement_ref_ticker": row.get("settlement_ref_ticker"),
             }
         )
         return data

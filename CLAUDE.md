@@ -7,8 +7,10 @@ Read `docs/SAFETY.md` and `docs/LIVE_TRADING.md` first; server procedures are in
 - Never place, amend or cancel an order on Kalshi or any venue yourself: not in scripts, curl,
   a REPL or a test against the real API, and never by setting `LIVE_EXECUTION_ENABLED`, arming
   the switch, or creating or installing a trade key. Real money moves only when the owner arms it.
-- The only venue write in code is `nfr.live.venue.KalshiTrader.create_order`. The one other
-  non-GET call is the ProphetX session login of the paper price reader (`nfr.venues.prophetx`,
+- The venue writes in code are `nfr.live.venue.KalshiTrader.create_order` and, built but not
+  live (owner request 2026-12-02, `docs/LIVE_MULTI_VENUE.md`), the IOC / fill-or-kill
+  `create_order` of `nfr.live.novig_trader.NovigTrader` and
+  `nfr.live.prophetx_trader.ProphetXTrader`. The one other non-GET call is the ProphetX session login of the paper price reader (`nfr.venues.prophetx`,
   owner-approved 2026-12-02; it places nothing). Never add funds on any venue (owner rule
   2026-12-02: "Strictly prohibit adding funds"). Never add another
   write call, route (cancel, amend, transfer, withdrawal, keys, subaccounts) or signer

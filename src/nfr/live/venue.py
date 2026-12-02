@@ -59,6 +59,20 @@ class VenueError(RuntimeError):
         return self.status in {401, 403}
 
 
+class VenueRefusal(VenueError):
+    """The venue answered that it placed nothing (an explicit refusal code): never ambiguous,
+    whatever the HTTP status (Novig answers MARKET_CLOSED with 409, which on Kalshi would
+    mean a duplicate)."""
+
+    @property
+    def ambiguous(self) -> bool:
+        return False
+
+    @property
+    def auth(self) -> bool:
+        return self.code in {"SCOPE_INSUFFICIENT", "KYC_REQUIRED"} or super().auth
+
+
 @dataclass(frozen=True)
 class VenueOrder:
     """The YES-leg order that buys ``count`` contracts of ``contract_side`` at most at

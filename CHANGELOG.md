@@ -6,6 +6,14 @@ same version number when the two ship together.
 
 ## Unreleased
 
+### Added (built, not live)
+- Multi-venue real-money trading for Kalshi + Novig + ProphetX (`nfr.live.multi_venue`,
+  `nfr.live.novig_trader`, `nfr.live.prophetx_trader`): mirrors `ssd-paper-ev-best`, sends each
+  signal to the enabled venue with the best expected profit at the live $1 size, falls back
+  when the price moved, one risk book across venues. IOC / fill-or-kill only, one write per
+  venue, `LIVE_VENUES` defaults to Kalshi. Not wired into `serve`; settlement and wiring are
+  go-live blockers (docs/LIVE_MULTI_VENUE.md).
+
 ### Changed
 - Live executor `live-mirror-1.1.0`: re-reads the order book just before each order and skips
   (never chases) when the paper price is gone; wakes within 0.25 s of a new paper trade instead

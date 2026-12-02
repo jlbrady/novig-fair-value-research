@@ -120,7 +120,7 @@ def test_read_only_assertion_still_refuses_writes():
             safety.assert_read_only(method)
 
 
-def test_exactly_one_write_call_site_in_the_codebase():
+def test_only_the_allow_listed_write_call_sites_exist_in_the_codebase():
     # Route decorators (``@router.post``) declare our own API, not a venue call.
     offenders = [
         (path, number, line.strip())
@@ -129,6 +129,16 @@ def test_exactly_one_write_call_site_in_the_codebase():
         if WRITE_CALL.search(line) and not line.strip().startswith("@")
     ]
     assert sorted((p.relative_to(ROOT).as_posix(), line) for p, _n, line in offenders) == [
+        # Multi-venue live trading (owner request 2026-12-02, docs/LIVE_MULTI_VENUE.md): one
+        # order-create call per venue, each inside its trader's create_order (pinned below).
+        (
+            "src/nfr/live/novig_trader.py",
+            "response = await self.http.post(self.api_base + path, content=body, headers=headers)",
+        ),
+        (
+            "src/nfr/live/prophetx_trader.py",
+            "response = await self.http.post(",
+        ),
         (
             "src/nfr/live/venue.py",
             "response = await self.http.post(url, json=body, headers=headers)",
@@ -179,13 +189,54 @@ def test_websocket_commands_are_subscriptions_only():
 
 
 def test_no_code_references_a_novig_or_prophetx_trading_route():
+    # Only the two order-create constants of multi-venue live trading (owner request
+    # 2026-12-02); the traders derive their paths from them. Cancel, batch, key, subaccount,
+    # close-position, refresh and websocket routes stay forbidden everywhere.
     offenders = [
         f"{path.relative_to(ROOT)}: {line.strip()}"
         for path in CODE
         for line in path.read_text().splitlines()
         if (NOVIG_TRADING_ROUTES.search(line) or PROPHETX_TRADING_ROUTES.search(line))
     ]
-    assert offenders == []
+    assert offenders == [
+        'src/nfr/safety.py: NOVIG_ORDER_CREATE_PATH = "/v3/orders"',
+        'src/nfr/safety.py: PROPHETX_ORDER_CREATE_PATH = "/partner/v4/mm/submit_order"',
+    ]
+
+
+def test_each_multi_venue_write_is_its_create_order_with_no_resting_time_in_force():
+    for module, tif in (
+        ("src/nfr/live/novig_trader.py", 'TIME_IN_FORCE = "IOC"'),
+        ("src/nfr/live/prophetx_trader.py", 'ORDER_STRATEGY = "fillOrKill"'),
+    ):
+        source = (ROOT / module).read_text()
+        assert tif in source, module
+        create = source[source.index("    async def create_order") :]
+        create = create[: create.index("\n    async def ", 1)]
+        assert create.count("self.http.post(") == 1, module
+        assert source.count("self.http.post(") == 1, module
+        assert source.count(".post(") == 1, module
+    novig = (ROOT / "src/nfr/live/novig_trader.py").read_text()
+    assert 'assert_venue_write("novig", method, path)' in novig
+    prophetx = (ROOT / "src/nfr/live/prophetx_trader.py").read_text()
+    assert 'assert_venue_write("prophetx", "POST", urlsplit(url).path)' in prophetx
+
+
+def test_the_multi_venue_write_allow_list_is_exactly_two_order_creates_and_off_by_default():
+    assert safety.VENUE_ORDER_WRITES == {
+        "novig": ("POST", "/v3/orders"),
+        "prophetx": ("POST", "/partner/v4/mm/submit_order"),
+    }
+    assert safety.KNOWN_LIVE_VENUES == {"kalshi", "novig", "prophetx"}
+    assert safety.live_venues({}) == {"kalshi"}
+    for method, path in [
+        ("DELETE", "/v3/orders"),
+        ("POST", "/v3/orders/batch"),
+        ("POST", "/partner/v4/mm/cancel_order"),
+    ]:
+        for venue in ("novig", "prophetx", "kalshi"):
+            with pytest.raises(safety.LiveTradingDisabled):
+                safety.assert_venue_write(venue, method, path)
 
 
 def test_the_prophetx_login_route_appears_only_as_the_reader_constant():
