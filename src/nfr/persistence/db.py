@@ -130,6 +130,11 @@ def _migrate_paper_trade_provenance(engine: Engine) -> None:
         "entry_line_source": "VARCHAR(16)",
         "entry_observation_id": "VARCHAR(64)",
         "entry_audit": "VARCHAR(48)",
+        # Best-venue paper strategy (additive; NULL on earlier trades).
+        "venue": "VARCHAR(16)",
+        "fee_basis": "VARCHAR(48)",
+        "venue_ref": "TEXT",
+        "entry_alternatives": "TEXT",
     }
     existing = {column["name"] for column in inspect(engine).get_columns("demo_trades")}
     with engine.begin() as connection:

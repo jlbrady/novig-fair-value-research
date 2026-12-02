@@ -126,7 +126,11 @@ def record_row(
 ) -> RowOutcome:
     """Persist one finished scan row; return what happened to it."""
     version = model_version or DEFAULT_MODEL_VERSION
-    ticker = _text(row, "kalshi_ticker")
+    # Kalshi rows (no "venue" key) take exactly the path they always have. Paper-only venues
+    # (docs/VENUE_VERIFICATION_NOVIG_PROPHETX.md) carry "venue" and "venue_ticker".
+    venue = (_text(row, "venue") or "kalshi").lower()
+    is_kalshi = venue == "kalshi"
+    ticker = _text(row, "kalshi_ticker") if is_kalshi else _text(row, "venue_ticker")
     home = _text(row, "home_team")
     away = _text(row, "away_team")
     start = _aware(row.get("scheduled_start"))
@@ -191,14 +195,19 @@ def record_row(
             state="scheduled" if start > ingested_at else "live",
             provider_refs={
                 key: value
-                for key, value in {
-                    "kalshi_event_ticker": _text(row, "kalshi_event_ticker"),
-                    "kalshi_series_ticker": _text(row, "series_ticker"),
-                    "event_rules": _text(row, "event_rules"),
-                    "settlement_supported": row.get("settlement_supported"),
-                    "settlement_policy": _text(row, "settlement_policy"),
-                    "settlement_gap": _text(row, "settlement_gap"),
-                }.items()
+                for key, value in (
+                    {
+                        "kalshi_event_ticker": _text(row, "kalshi_event_ticker"),
+                        "kalshi_series_ticker": _text(row, "series_ticker"),
+                        "event_rules": _text(row, "event_rules"),
+                        "settlement_supported": row.get("settlement_supported"),
+                        "settlement_policy": _text(row, "settlement_policy"),
+                        "settlement_gap": _text(row, "settlement_gap"),
+                    }
+                    if is_kalshi
+                    # A venue row shares the event with Kalshi; it only adds its own reference.
+                    else {f"{venue}_event_id": _text(row, "venue_event_ticker")}
+                ).items()
                 if value is not None
             },
             data_environment=environment,
@@ -211,9 +220,11 @@ def record_row(
             period=period,
             strike=strike,
             is_live=bool(row.get("is_live", False)),
-            venue="kalshi",
+            venue=venue,
             venue_ticker=ticker,
-            venue_event_ticker=_text(row, "kalshi_event_ticker"),
+            venue_event_ticker=_text(
+                row, "kalshi_event_ticker" if is_kalshi else "venue_event_ticker"
+            ),
             yes_side=_text(row, "yes_side"),
             outcome=(
                 (_text(row, "yes_side") or "").upper() or None
@@ -318,7 +329,7 @@ def record_row(
             research_decision=_text(row, "research_decision"),
             quote_age_seconds=_decimal(row, "source_age_seconds"),
             book_state=_text(row, "book_state"),
-            source_market_id=_text(row, "kalshi_ticker"),
+            source_market_id=ticker,
             raw_record_id=_raw_record_id(row),
             data_environment=environment,
         )

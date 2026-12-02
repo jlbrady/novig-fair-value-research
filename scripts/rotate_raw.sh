@@ -28,7 +28,7 @@ set -euo pipefail
 DATA="${1:-/opt/sillysportsdash/data}"
 MIN_BYTES="${MIN_BYTES:-100000000}"
 FREE_RESERVE_BYTES="${FREE_RESERVE_BYTES:-1000000000}"
-EXTRA=(normalized/quotes.jsonl normalized/rejections.jsonl derived/board_census_rows.jsonl)
+EXTRA=(normalized/quotes.jsonl normalized/rejections.jsonl derived/board_census_rows.jsonl derived/venue_census_rows.jsonl)
 STAMP='-[0-9]{8}T[0-9]{6}Z'
 
 exec 9>/tmp/sillysportsdash-rotate.lock

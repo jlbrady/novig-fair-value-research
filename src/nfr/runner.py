@@ -37,6 +37,10 @@ from typing import Any
 from nfr.budget import BudgetExceeded
 
 AUTHORIZED_LIMITS: dict[str, int] = {"owls": 2_160, "kalshi_rest": 7_200, "websocket": 1}
+# Paper-only venues (docs/VENUE_VERIFICATION_NOVIG_PROPHETX.md): a budget line exists only when
+# the runner is started with ``--venues``, so a runner without it keeps exactly the lines above.
+# Novig public reads: 1,440 per 6 h window = 4 per minute, far under its edge limits.
+VENUE_LIMITS: dict[str, int] = {"novig_rest": 1_440}
 DEFAULT_INTERVAL_SECONDS = 60
 DEFAULT_WINDOW_SECONDS = 6 * 3600
 OWLS_MONTHLY_ALLOWANCE = 300_000
@@ -86,10 +90,18 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
-def load_limits(config_path: Path) -> dict[str, int]:
-    """Return the authorized attempt limits, optionally lowered by configuration."""
+def load_limits(config_path: Path, venues: Sequence[str] = ()) -> dict[str, int]:
+    """Return the authorized attempt limits, optionally lowered by configuration.
+
+    ``venues`` adds each paper-only venue's own line (``<venue>_rest``) from ``VENUE_LIMITS``.
+    """
 
     limits = dict(AUTHORIZED_LIMITS)
+    for venue in venues:
+        key = f"{venue}_rest"
+        if key not in VENUE_LIMITS:
+            raise ValueError(f"unknown venue {venue!r}")
+        limits[key] = VENUE_LIMITS[key]
     if not Path(config_path).exists():
         return limits
     import yaml
@@ -98,8 +110,9 @@ def load_limits(config_path: Path) -> dict[str, int]:
     for key, value in (raw.get("limits") or {}).items():
         if key not in limits:
             raise ValueError(f"unknown budget line {key!r}")
-        if int(value) > AUTHORIZED_LIMITS[key]:
-            raise ValueError(f"{key} limit {value} exceeds the authorized {AUTHORIZED_LIMITS[key]}")
+        ceiling = {**AUTHORIZED_LIMITS, **VENUE_LIMITS}[key]
+        if int(value) > ceiling:
+            raise ValueError(f"{key} limit {value} exceeds the authorized {ceiling}")
         limits[key] = max(0, int(value))
     return limits
 
@@ -576,6 +589,7 @@ class Runner:
         for provider, flag in (
             ("owls", "--owls-limit"),
             ("kalshi_rest", "--rest-limit"),
+            ("novig_rest", "--novig-limit"),
         ):
             for index, value in enumerate(argv):
                 if value == flag and index + 1 < len(argv):
@@ -604,7 +618,7 @@ class Runner:
             counts = payload.get(key)
             if isinstance(counts, dict):
                 for provider, value in counts.items():
-                    if provider in AUTHORIZED_LIMITS:
+                    if provider in AUTHORIZED_LIMITS or provider in VENUE_LIMITS:
                         attempts[provider] = int(value)
         return attempts or None
 

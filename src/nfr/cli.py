@@ -53,6 +53,11 @@ def main():
     )
     rs.add_argument("--cycle-timeout", type=float, default=3600.0)
     rs.add_argument(
+        "--venues",
+        default="",
+        help="paper-only venues whose request budget line to add, e.g. novig (default none)",
+    )
+    rs.add_argument(
         "--supervise",
         action="store_true",
         help="wait for the next persistent budget window instead of exiting when exhausted",
@@ -115,7 +120,8 @@ def main():
         return
     elif args.command == "runner-start":
         settings = Settings()
-        limits = load_limits(Path("config") / "runner.yaml")
+        venues = tuple(v for v in (args.venues or "").split(",") if v)
+        limits = load_limits(Path("config") / "runner.yaml", venues)
         if args.dry_run:
             runner = Runner(
                 settings.data_dir,

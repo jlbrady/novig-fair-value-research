@@ -496,7 +496,14 @@ async def settle_open_paper_trades(
         for trade in rows:
             event = scoped.get(EventRow, trade.event_id)
             market = scoped.get(MarketRow, trade.market_id)
-            if event is not None and market is not None and event.scheduled_start <= now:
+            # Kalshi markets only: other venues settle from their own results
+            # (nfr.paper_best). Every market before the best-venue strategy is Kalshi.
+            if (
+                event is not None
+                and market is not None
+                and (market.venue or "kalshi") == "kalshi"
+                and event.scheduled_start <= now
+            ):
                 pending.append(
                     {
                         "trade_id": trade.demo_trade_id,

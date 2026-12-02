@@ -22,6 +22,9 @@ services:
       KALSHI_TRADE_KEY_ID: ""
       KALSHI_TRADE_KEY_PATH: ""
       LIVE_EXECUTION_ENABLED: ""
+      NOVIG_KEY_ID: ""
+      NOVIG_KEY_PATH: ""
+      PROPHETX_API_KEY: ""
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
@@ -46,6 +49,10 @@ services:
       KALSHI_TRADE_KEY_PATH: ""
       LIVE_EXECUTION_ENABLED: ""
       LIVE_CONTROL_TOKEN: ""
+      # Paper-only venues: Novig reads are public (no key); ProphetX is fixtures only.
+      NOVIG_KEY_ID: ""
+      NOVIG_KEY_PATH: ""
+      PROPHETX_API_KEY: ""
     volumes:
       - ./data:/data
     command:
@@ -71,6 +78,10 @@ services:
       DATA_DIR: /data
       DATABASE_URL: sqlite:////data/research.db
       KALSHI_TRADE_KEY_PATH: /run/secrets/live/kalshi-trade.pem
+      # Novig key (owner decision 2026-12-01, the Kalshi pattern): executor only, used for
+      # GET reads of Novig results to settle paper positions; the signer refuses anything else.
+      NOVIG_KEY_PATH: /run/secrets/live/novig.pem
+      PROPHETX_API_KEY: ""
       OWLS_INSIGHT_API_KEY: ""
       ODDS_API_KEY: ""
       KALSHI_API_KEY_ID: ""

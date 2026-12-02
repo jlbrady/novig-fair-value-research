@@ -1,0 +1,36 @@
+# Per-venue fee schedules and settlement confirmations for the best-venue paper strategy
+# (ssd-paper-ev-best). Read 2026-12-01; see docs/VENUE_VERIFICATION_NOVIG_PROPHETX.md.
+#
+# An unverified fee schedule (fee_verified: false) or a league missing from
+# settlement_confirmed_leagues refuses paper entries on that venue: the venue still records
+# observations. Only the owner flips these after reviewing the sources.
+
+kalshi:
+  model: kalshi_quadratic          # nfr.kalshi.fee_per_contract with the series multiplier
+  fee_verified: true
+  fee_reviewed_on: 2026-12-01
+  source: https://docs.kalshi.com/getting_started/fee_rounding.md
+  schedule_version: kalshi-quadratic-0.07-cent-aligned
+  whole_contracts: true            # fractional trading is per-market and undocumented
+  settlement_confirmed_leagues: all  # nfr.sports.SETTLEMENT_POLICIES (reviewed)
+
+novig:
+  model: quadratic_taker           # c × P × (1 − P) × N per fill, rounded up to $0.00001
+  coefficient: "0.03"              # single-game pregame, effective 2026-12-01 (was 0)
+  rounding: "0.00001"
+  fee_verified: false              # pending owner review: new Dec 1 schedule, rounding conflict
+  fee_reviewed_on: 2026-12-01
+  source: https://docs.novig.com/fees
+  schedule_version: novig-2026-12-01
+  whole_contracts: false           # one qty unit = $0.01 of payout
+  settlement_confirmed_leagues: [] # OT/soccer/tennis/void rules not published (Ludlow Rulebook)
+
+prophetx:
+  model: commission_on_net_winnings  # task assumption; NOT on any official page
+  rate: "0.02"
+  fee_verified: false              # no rate published; "no endpoint to query your current rate"
+  fee_reviewed_on: 2026-12-01
+  source: https://docs.prophetx.co/docs/fees.md
+  schedule_version: prophetx-unpublished
+  whole_contracts: false
+  settlement_confirmed_leagues: []

@@ -929,8 +929,11 @@ def _safety_checks(c: _Checks, host: dict | None, live: dict | None = None) -> N
             for name, present in (row.get("credentials") or {}).items():
                 if not present:
                     continue
-                if service == TRADE_KEY_CONTAINER and name == "KALSHI_TRADE_KEY_ID":
-                    continue  # expected: the executor is the trade key's only holder
+                if service == TRADE_KEY_CONTAINER and name in {
+                    "KALSHI_TRADE_KEY_ID",
+                    "NOVIG_KEY_ID",
+                }:
+                    continue  # expected: the executor is the only holder of venue keys
                 exposed.append(f"{service}:{name}")
             if row.get("secrets_mounted") and service != TRADE_KEY_CONTAINER:
                 exposed.append(f"{service}:secrets mounted")

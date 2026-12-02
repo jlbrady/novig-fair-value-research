@@ -546,6 +546,10 @@ class TradeRepository:
                 entry_observation_id=record.entry_observation_id,
                 entry_audit=record.entry_audit,
                 settlement_status=record.settlement_status,
+                venue=record.venue,
+                fee_basis=record.fee_basis,
+                venue_ref=record.venue_ref,
+                entry_alternatives=record.entry_alternatives,
                 is_simulated=True,
                 data_environment=record.data_environment,
             )

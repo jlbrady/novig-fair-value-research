@@ -282,6 +282,10 @@ class Executor:
     balance: Decimal | None = None
     shard_balances: dict[int, Decimal] = field(default_factory=dict)
     counters: dict[str, int] = field(default_factory=dict)
+    # Paper-only Novig results reader (GET; nfr.venues.novig). Settles open Novig positions
+    # of the best-venue paper strategy; never trades. None when no Novig client is wired.
+    novig: Any = None
+    last_novig_settle_at: datetime | None = None
 
     def _session(self):
         return db.session_scope(self.database_url)
@@ -308,6 +312,19 @@ class Executor:
             ):
                 summary["settled"] = await self.settle(now)
                 self.last_settle_at = now
+        if self.novig is not None and (
+            self.last_novig_settle_at is None
+            or (now - self.last_novig_settle_at).total_seconds() >= SETTLE_EVERY_SECONDS
+        ):
+            from nfr.paper_best import settle_novig_best
+
+            try:
+                summary["novig_paper_settlement"] = await settle_novig_best(
+                    self.novig, database_url=self.database_url, now=now
+                )
+            except Exception as error:  # noqa: BLE001 - paper bookkeeping never stops trading
+                self.last_error = f"novig paper settlement: {type(error).__name__}"
+            self.last_novig_settle_at = now
         if not enabled:
             status = "disabled"
         elif self.trader is None:
@@ -815,11 +832,20 @@ async def serve(
     from nfr.config import Settings
     from nfr.live.venue import load_trade_signer
 
+    from nfr.storage import Store
+    from nfr.venues.novig import NovigClient, load_novig_signer
+
     settings = Settings()
     signer, problem = load_trade_signer()
+    novig_signer, _novig_problem = load_novig_signer()
     async with httpx.AsyncClient(timeout=10) as http:
         trader = KalshiTrader(http, signer, settings.kalshi_api_base) if signer else None
-        executor = Executor(trader=trader, database_url=database_url, key_problem=problem)
+        # Novig results for paper settlement: signed GET with the executor-only Novig key if
+        # present, else the public catalog (nfr.venues.novig.NovigClient.settled_market).
+        novig = NovigClient(http, Store(settings.data_dir), novig_signer)
+        executor = Executor(
+            trader=trader, database_url=database_url, key_problem=problem, novig=novig
+        )
         logger.info("live executor started: key loaded=%s", signer is not None)
         while True:
             try:
