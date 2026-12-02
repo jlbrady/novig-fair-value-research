@@ -280,6 +280,7 @@ class Executor:
     last_error: str | None = None
     venue_positions: int | None = None
     balance: Decimal | None = None
+    shard_balances: dict[int, Decimal] = field(default_factory=dict)
     counters: dict[str, int] = field(default_factory=dict)
 
     def _session(self):
@@ -339,7 +340,7 @@ class Executor:
             summary["deferred"] = len(signals)
             return
         try:
-            self.balance = await self.trader.balance()
+            self.balance, self.shard_balances = await self.trader.balances()
         except VenueError as error:
             if error.auth:
                 self._disarm(f"trade key refused by Kalshi reading the balance: {error}", now)
@@ -359,14 +360,46 @@ class Executor:
             if outcome.get("stop") or outcome.get("status") in {"filled", "unknown"}:
                 break  # wait for confirmation before anything else is sent
 
+    async def shard_check(self, signal: Signal, plan: Plan) -> tuple[Decimal | None, str | None]:
+        """``(balance to judge the order by, reason to skip)`` for the market's shard.
+
+        Without a reported breakdown the total balance is used, as before. With one, the
+        order is judged by its market's shard only: Kalshi does not fund an API order from
+        other shards (404 ``insufficient_shard_balance``), so such a signal is skipped with
+        the reason instead of sent and rejected.
+        """
+
+        if not self.shard_balances:
+            return self.balance, None
+        try:
+            index = await self.trader.market_exchange_index(signal.ticker)
+        except VenueError as error:
+            return None, f"could not read the market's exchange shard: {error}"
+        if index is None:
+            return None, "the market reports no exchange shard (exchange_index)"
+        balance = self.shard_balances.get(index, Decimal(0))
+        cost = plan.count * signal.entry_price
+        # Room for the fee, which Kalshi debits from the same shard (at most ~2c per contract).
+        needed = cost + max(Decimal("0.01"), cost * Decimal("0.02"))
+        if balance < needed:
+            return balance, (
+                f"Kalshi exchange shard {index} holds ${balance}, below this order's "
+                f"${cost} plus fee; API orders are not funded from other shards "
+                f"(move funds at kalshi.com/account/exchange-indexes)"
+            )
+        return balance, None
+
     async def execute(self, signal: Signal, state: control.ControlState, now: datetime) -> dict:
         plan = plan_signal(signal, now)
         game_key = plan.game_key
+        balance, shard_reason = (
+            await self.shard_check(signal, plan) if plan.reason is None else (self.balance, None)
+        )
         with self._session() as session:
             current = control.read_control(session)
             if not current.armed or current.armed_at != state.armed_at:
                 return {"demo_trade_id": signal.demo_trade_id, "reason": "disarmed", "stop": True}
-            reason = plan.reason
+            reason = plan.reason or shard_reason
             if reason is None:
                 order_request = limits.OrderRequest(
                     ticker=signal.ticker,
@@ -374,9 +407,7 @@ class Executor:
                     contract_price=signal.entry_price,
                     count=plan.count,
                 )
-                reason = limits.check_order(
-                    risk_snapshot(session, now, self.balance), order_request
-                )
+                reason = limits.check_order(risk_snapshot(session, now, balance), order_request)
             row = self._row(signal, plan, now, status="skipped" if reason else "pending_submit")
             row.error = reason
             session.add(row)
@@ -665,6 +696,10 @@ class Executor:
                         "realized_pnl_today": str(snapshot.realized_pnl_today),
                         "venue_open_positions": self.venue_positions,
                         "balance": str(self.balance) if self.balance is not None else None,
+                        "balances_by_shard": {
+                            str(index): str(amount)
+                            for index, amount in sorted(self.shard_balances.items())
+                        },
                         "consecutive_errors": self.consecutive_errors,
                         "last_error": self.last_error,
                         "last_cycle": {

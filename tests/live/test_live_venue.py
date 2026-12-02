@@ -318,3 +318,35 @@ def test_an_unusable_trade_key_is_reported_not_raised(tmp_path, content):
         {"KALSHI_TRADE_KEY_ID": "k", "KALSHI_TRADE_KEY_PATH": str(pem)}
     )
     assert signer is None and "unreadable" in reason
+
+
+async def test_balances_split_by_exchange_shard(signer):
+    payload = {
+        "balance": 2500,
+        "balance_dollars": "25.0000",
+        "balance_breakdown": [
+            {"balance": "25.0000", "exchange_index": 0},
+            {"balance": "0.0000", "exchange_index": 3},
+            {"balance": "x", "exchange_index": 2},
+            {"balance": "1.00", "exchange_index": "1"},
+        ],
+    }
+    trader = trader_with(lambda r: httpx.Response(200, json=payload), signer)
+    total, shards = await trader.balances()
+    assert total == D("25.0000")
+    assert shards == {0: D("25.0000"), 3: D("0.0000")}  # malformed entries ignored
+    assert await trader.balance() == D("25.0000")
+
+
+async def test_a_balance_without_breakdown_has_no_shards(signer):
+    trader = trader_with(lambda r: httpx.Response(200, json={"balance": 500}), signer)
+    assert await trader.balances() == (D("5.00"), {})
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [(3, 3), (0, 0), (None, None), ("3", None), (True, None)]
+)
+async def test_market_exchange_index(signer, value, expected):
+    market = {"market": {"ticker": "T", **({} if value is None else {"exchange_index": value})}}
+    trader = trader_with(lambda r: httpx.Response(200, json=market), signer)
+    assert await trader.market_exchange_index("T") == expected

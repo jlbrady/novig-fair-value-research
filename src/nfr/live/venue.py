@@ -198,11 +198,33 @@ class KalshiTrader:
         return list(payload.get("fills") or [])
 
     async def balance(self) -> Decimal | None:
+        return (await self.balances())[0]
+
+    async def balances(self) -> tuple[Decimal | None, dict[int, Decimal]]:
+        """``(total, {exchange_index: balance})``.
+
+        Kalshi keeps a balance per exchange shard, and an API order spends only the balance on
+        its market's shard ("an order sent through the API is not funded from your other
+        balances", docs.kalshi.com/getting_started/balances). ``balance_breakdown`` lists
+        every shard; an empty dict means the venue did not report one.
+        """
+
         payload = await self._read("/portfolio/balance")
-        value = dollars(payload.get("balance_dollars"))
-        if value is None and isinstance(payload.get("balance"), int):
-            value = Decimal(payload["balance"]) / 100
-        return value
+        total = dollars(payload.get("balance_dollars"))
+        if total is None and isinstance(payload.get("balance"), int):
+            total = Decimal(payload["balance"]) / 100
+        shards: dict[int, Decimal] = {}
+        for item in payload.get("balance_breakdown") or []:
+            index, amount = item.get("exchange_index"), dollars(item.get("balance"))
+            if isinstance(index, int) and amount is not None:
+                shards[index] = amount
+        return total, shards
+
+    async def market_exchange_index(self, ticker: str) -> int | None:
+        """The exchange shard a market trades on (``exchange_index``), or None."""
+
+        index = (await self.market(ticker)).get("exchange_index")
+        return index if isinstance(index, int) and not isinstance(index, bool) else None
 
     async def positions(self) -> list[dict[str, Any]]:
         payload = await self._read("/portfolio/positions", {"limit": 1000})
