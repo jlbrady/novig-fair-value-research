@@ -742,8 +742,9 @@ class MultiVenueExecutor:
         if reason is None and chosen.option.venue == KALSHI:
             balance, reason = await self._kalshi_funds(signal, chosen, now)
         elif reason is None and chosen.option.venue == PROPHETX:
-            # Novig: no balance read is signable (nfr.safety forbids subaccount routes); a
-            # refusal for insufficient balance pauses Novig instead (_send_exchange).
+            # Novig: the trading path reads no balance (the subaccount's is read for the Live
+            # page only, nfr.live.balances); a refusal for insufficient balance pauses Novig
+            # instead (_send_exchange).
             balance, reason = await self._prophetx_funds(now)
         with self._session() as session:
             current = control.read_control(session)

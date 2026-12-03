@@ -41,7 +41,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from nfr.live.venue import VenueError, VenueRefusal
-from nfr.safety import NOVIG_ORDER_CREATE_PATH, assert_venue_write
+from nfr.safety import NOVIG_ORDER_CREATE_PATH, assert_novig_read, assert_venue_write
 
 API_BASE = "https://api.novig.com"
 TIME_IN_FORCE = "IOC"
@@ -197,6 +197,8 @@ class NovigTradeSigner:
                 raise ValueError("the order create takes no query string")
         elif body:
             raise ValueError("a GET has no body")
+        else:
+            assert_novig_read(method, path)  # no subaccount route but one balance read
         if "?" in path:
             raise ValueError("pass the query separately, not in the path")
         stamp = str(timestamp_ms if timestamp_ms is not None else int(time() * 1000))

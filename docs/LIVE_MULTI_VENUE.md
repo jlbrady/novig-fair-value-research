@@ -69,9 +69,9 @@ paper trade:
    - One order in flight on any venue.
 
    Kalshi also keeps its balance and exchange-shard check; ProphetX's balance is read before
-   sending. Novig has no balance read the safety guard allows (it forbids subaccount routes),
-   so a Novig refusal for insufficient balance pauses Novig for 30 min instead (shown on the
-   Live page) and is not counted as an order error.
+   sending. Novig's trading path reads no balance (the subaccount's balance is read for the
+   Live page only, below), so a Novig refusal for insufficient balance pauses Novig for 30 min
+   instead (shown on the Live page) and is not counted as an order error.
 5. **One order, no resting.**
 
    | Venue | Order | Time in force | Answer |
@@ -125,6 +125,13 @@ paper trade:
     only.
   - All other guards are unchanged: no funds routes, no websocket order verbs, the Kalshi
     signer's single write, and the ProphetX reader's login + three reads.
+- **One subaccount read (owner request 2026-12-03).** `nfr.safety.NOVIG_SUBACCOUNT_BALANCE_PATH`
+  is the only Novig subaccount route the build can sign: a `GET` of one subaccount's balance,
+  addressed by `NOVIG_TRADE_KEY_ID` (a lowercase UUID). The executor's balance task reads it
+  once a minute with the management key (Novig: "any" key may read it) for the Live page's
+  Novig card. Both Novig signers refuse any other subaccount path (list, open, label, keys,
+  fund, transfer) and any percent-encoded path (`assert_novig_read`); `tests/test_safety.py`
+  pins the route, the guard and its one caller, `NovigClient.subaccount_balance`.
 - `limits.check_stake_order`: ProphetX takes a USD stake, not whole contracts, so it gets the
   same caps as `check_order` (stake ≤ $1, positions, per game, daily loss, balance). No
   existing limit changed.

@@ -6,6 +6,16 @@ same version number when the two ship together.
 
 ## Unreleased
 
+### Added (Novig trading subaccount balance, owner-requested safety change, 2026-12-03)
+
+- Live page, Novig card: the trading subaccount's balance next to the main wallet. One
+  read-only route is allow-listed, `GET /v3/account/subaccounts/{keyId}/balance`
+  (`nfr.safety.NOVIG_SUBACCOUNT_BALANCE_PATH`), read once a minute by the executor's balance
+  task with the management key, for `NOVIG_TRADE_KEY_ID`. Both Novig signers now refuse every
+  other subaccount path and percent-encoded paths; `tests/test_safety.py` pins the route, the
+  guard and its single caller. Nothing that creates, funds, transfers, labels or keys a
+  subaccount can be signed. The trading path is unchanged (it still reads no Novig balance).
+
 ### Changed (deploys show as deploys, 2026-12-03)
 
 - `scripts/deploy.sh` records each deploy in `data/ops/deploy.json` (+ `deploys.jsonl`), turns

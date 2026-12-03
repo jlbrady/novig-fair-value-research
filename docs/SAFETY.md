@@ -39,6 +39,10 @@ Novig and ProphetX are **paper only**. `EXECUTION_MODE` and the signer allow-lis
   anywhere. `credential_exposure`, the host agent and the System "Trading safety" check report
   them (allowed only in the executor).
 * The best-venue strategy is never mirrored by the live executor (test-pinned).
+* One Novig subaccount read (owner request 2026-12-03): `GET
+  /v3/account/subaccounts/{NOVIG_TRADE_KEY_ID}/balance` for the Live page, the only subaccount
+  route either Novig signer accepts (`nfr.safety.assert_novig_read`; GET only, a UUID key ID,
+  no encoded paths). No subaccount create, label, key, fund or transfer route can be signed.
 
 ## Credentials on the server
 

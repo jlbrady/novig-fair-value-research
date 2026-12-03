@@ -200,10 +200,94 @@ def test_no_code_references_a_novig_or_prophetx_trading_route():
         for line in path.read_text().splitlines()
         if (NOVIG_TRADING_ROUTES.search(line) or PROPHETX_TRADING_ROUTES.search(line))
     ]
+    # Plus one read (owner request 2026-12-03): the Novig subaccount balance route, pinned below.
     assert offenders == [
         'src/nfr/safety.py: NOVIG_ORDER_CREATE_PATH = "/v3/orders"',
         'src/nfr/safety.py: PROPHETX_ORDER_CREATE_PATH = "/partner/v4/mm/submit_order"',
+        'src/nfr/safety.py: NOVIG_SUBACCOUNT_BALANCE_PATH = "/v3/account/subaccounts/{key_id}/balance"',
     ]
+
+
+# -- the one Novig subaccount read (owner request 2026-12-03, Live page) ---------------------
+
+SUBACCOUNT_KEY = "8f14e45f-ceea-467a-9575-6f2a5c4f0b1d"
+
+
+def test_the_only_novig_subaccount_route_is_one_balance_get():
+    assert safety.NOVIG_SUBACCOUNT_BALANCE_PATH == "/v3/account/subaccounts/{key_id}/balance"
+    path = f"/v3/account/subaccounts/{SUBACCOUNT_KEY}/balance"
+    assert safety.novig_subaccount_balance_path(SUBACCOUNT_KEY) == path
+    assert safety.novig_subaccount_balance_path(f" {SUBACCOUNT_KEY.upper()} ") == path
+    safety.assert_novig_read("GET", path)
+    safety.assert_novig_read("get", path)
+    safety.assert_novig_read("GET", "/v3/history/markets/abc")  # other reads unchanged
+    for method in ("POST", "PUT", "PATCH", "DELETE"):
+        with pytest.raises(safety.LiveTradingDisabled):
+            safety.assert_novig_read(method, path)
+
+
+@pytest.mark.parametrize(
+    "key_id",
+    ["", "abc", "x/fund", "../keys", SUBACCOUNT_KEY + "/fund", SUBACCOUNT_KEY + "x", "{key_id}"],
+)
+def test_the_subaccount_balance_path_takes_only_a_uuid(key_id):
+    with pytest.raises(safety.LiveTradingDisabled):
+        safety.novig_subaccount_balance_path(key_id)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/v3/account/subaccounts",  # the list
+        "/v3/account/subaccounts/",
+        f"/v3/account/subaccounts/{SUBACCOUNT_KEY}",  # label (PATCH) / read
+        f"/v3/account/subaccounts/{SUBACCOUNT_KEY}/fund",
+        f"/v3/account/subaccounts/{SUBACCOUNT_KEY}/transfer",
+        f"/v3/account/subaccounts/{SUBACCOUNT_KEY}/keys",
+        f"/v3/account/subaccounts/{SUBACCOUNT_KEY}/balance/",
+        f"/v3/account/subaccounts/{SUBACCOUNT_KEY}/balance/../fund",
+        f"/v3/account/subaccounts/{SUBACCOUNT_KEY}/../{SUBACCOUNT_KEY}/balance",
+        f"/v3/account/subaccounts/{SUBACCOUNT_KEY.upper()}/balance",
+        f"/v3/account/Subaccounts/{SUBACCOUNT_KEY}/balance",
+        "/v3/account/subaccounts/abc/x/balance",
+        f"/v3/account/subaccounts/{SUBACCOUNT_KEY}%2Ffund/balance",
+        f"/v3/history/%2e%2e/account/subaccounts/{SUBACCOUNT_KEY}/fund",
+        f"/v3/subaccounts/{SUBACCOUNT_KEY}/balance",
+        f"/v4/account/subaccounts/{SUBACCOUNT_KEY}/balance",
+    ],
+)
+def test_both_novig_signers_refuse_every_other_subaccount_route(path):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from nfr.live.novig_trader import NovigTradeSigner
+    from nfr.venues.novig import NovigSigner
+
+    allowed = f"/v3/account/subaccounts/{SUBACCOUNT_KEY}/balance"
+    for signer in (
+        NovigSigner("key-id", Ed25519PrivateKey.generate()),
+        NovigTradeSigner("key-id", Ed25519PrivateKey.generate()),
+    ):
+        assert "Novig-Signature" in signer.headers("GET", allowed)
+        with pytest.raises(safety.LiveTradingDisabled):
+            signer.headers("GET", path)
+        for method in ("POST", "PATCH", "DELETE"):
+            with pytest.raises(safety.LiveTradingDisabled):
+                signer.headers(method, allowed)
+
+
+def test_the_subaccount_balance_is_read_in_one_place_with_the_read_only_client():
+    callers = [
+        f"{path.relative_to(ROOT)}: {line.strip()}"
+        for path in CODE
+        for line in path.read_text().splitlines()
+        if "novig_subaccount_balance_path(" in line and "def " not in line
+    ]
+    assert callers == ["src/nfr/venues/novig.py: path = novig_subaccount_balance_path(key_id)"]
+    source = (ROOT / "src/nfr/venues/novig.py").read_text()
+    read = source[source.index("    async def subaccount_balance") :]
+    read = read[: read.index("\n    async def ", 1)]
+    assert "await self.get(path, signed=True, record=False)" in read
+    assert "assert_novig_read(method, path)" in source  # NovigSigner, GET only
 
 
 def test_each_multi_venue_write_is_its_create_order_with_no_resting_time_in_force():
