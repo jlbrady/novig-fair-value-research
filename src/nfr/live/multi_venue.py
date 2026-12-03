@@ -157,28 +157,20 @@ def _game_key(venue: str, ticker: str | None, settlement_ref: str | None) -> str
     return venue_game_key(ticker if venue == KALSHI else settlement_ref)
 
 
-def _same_line(a: Any, b: Any) -> bool:
-    """Two market lines (strikes) are the same line; both absent counts (moneyline)."""
-
-    if a in (None, "") and b in (None, ""):
-        return True
-    left, right = _dec(a), _dec(b)
-    return left is not None and right is not None and left == right
-
-
 def option_from_summary(
     summary: dict,
     *,
     selection: str,
     yes_side: str | None,
     market_type: str | None = None,
-    strike: Any = None,
 ) -> VenueOption | None:
     """A qualified paper alternative (``Candidate.summary``) as a venue option, or None.
 
-    Only the SAME bet as the paper trade counts: same side, same market type and same line.
-    The paper strategy records every candidate on the event (moneyline, spreads and totals at
-    every line); an Under 219.5 is not an Under 221.5 and must never be bought in its place.
+    Only the same BET TYPE as the paper trade counts (owner decision 2026-12-03): the same
+    market type and the same side, at any line. The paper strategy records every candidate on
+    the event; an Under 219.5 may replace an Under 221.5 when it is the better +EV opportunity
+    (each is priced and settled on its own market), but a spread never replaces a moneyline and
+    an Over never replaces an Under.
     """
 
     if not summary.get("qualified"):
@@ -192,8 +184,6 @@ def option_from_summary(
         return None  # a different outcome of the event: not this signal's position
     if str(summary.get("market_type") or "").upper() != str(market_type or "").upper():
         return None  # a spread or total is not the moneyline (and vice versa)
-    if not _same_line(summary.get("strike"), strike):
-        return None  # same market type at another line: a different bet
     return VenueOption(
         venue=venue,
         ticker=str(ticker),
@@ -400,7 +390,6 @@ def trade_options(trade, market) -> list[VenueOption]:
             selection=trade.selection,
             yes_side=market.yes_side,
             market_type=market.market_type,
-            strike=market.strike,
         )
         if option is not None and option.venue != venue:
             options.append(option)

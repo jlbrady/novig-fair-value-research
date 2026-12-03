@@ -936,16 +936,16 @@ def _summary(**over):
     ("over", "same"),
     [
         ({}, True),
-        ({"strike": "221.50"}, True),  # the same line, written differently
-        ({"strike": "219.5"}, False),  # Under 219.5 is not Under 221.5
+        ({"strike": "219.5"}, True),  # owner: a better line of the same bet type counts
+        ({"strike": "224.5"}, True),
         ({"market_type": "SPREAD"}, False),
         ({"market_type": "MONEY", "strike": None}, False),
         ({"side": "OVER"}, False),
     ],
 )
-def test_an_alternative_must_be_the_same_bet(over, same):
+def test_an_alternative_must_be_the_same_bet_type(over, same):
     option = multi_venue.option_from_summary(
-        _summary(**over), selection="UNDER", yes_side=None, market_type="TOTAL", strike="221.5"
+        _summary(**over), selection="UNDER", yes_side=None, market_type="TOTAL"
     )
     assert (option is not None) is same
 
@@ -954,13 +954,13 @@ def test_a_moneyline_never_takes_a_spread_with_the_same_side():
     spread = _summary(side="HOME", market_type="SPREAD", strike="-3.5")
     assert (
         multi_venue.option_from_summary(
-            spread, selection="HOME", yes_side="HOME", market_type="MONEY", strike=None
+            spread, selection="HOME", yes_side="HOME", market_type="MONEY"
         )
         is None
     )
     money = _summary(side="HOME", market_type="MONEY", strike=None)
     assert multi_venue.option_from_summary(
-        money, selection="HOME", yes_side="HOME", market_type="MONEY", strike=None
+        money, selection="HOME", yes_side="HOME", market_type="MONEY"
     )
 
 
@@ -1139,3 +1139,35 @@ async def test_a_failing_lookup_is_noted_on_the_unclear_order(live_store):
     await eng.reconcile(NOW + timedelta(seconds=20))
     row = _row(live_store)
     assert row.status == "unknown" and row.error.count("lookup failing") == 1
+
+
+async def test_a_better_line_of_the_same_bet_type_on_another_book_wins(live_store):
+    """Paper: Kalshi total Under at one line. Novig offers the Under at another line with a
+    higher live expected profit: real money buys Novig's line, recorded on Novig's own
+    outcome so it settles on that market."""
+
+    arm(live_store)
+    trade_id = seed_best(
+        live_store,
+        venue="kalshi",
+        ask="0.50",
+        ev="0.01",
+        fee="0.0175",
+        alternatives=[
+            _summary(side="HOME", market_type="TOTAL", strike="219.5", ev_per_contract="0.06"),
+            _summary(side="HOME", market_type="SPREAD", strike="-3.5", ev_per_contract="0.20"),
+        ],
+    )
+    with db.session_scope(live_store) as session:
+        market = session.get(MarketRow, session.get(DemoTradeRow, trade_id).market_id)
+        market.market_type, market.strike = "TOTAL", "221.5"
+    novig, kalshi = FakeNovig(), FakeTrader()
+    summary = await run(engine(live_store, novig=novig, kalshi=kalshi), live_store)
+    assert len(novig.created) == 1 and kalshi.created == []
+    assert summary["orders"][0]["venue"] == "novig"
+    [row] = live_rows(live_store)
+    assert row["outcome"] == OUTCOME and row["ticker"] == "nv-market-1"
+    # The higher-EV spread was never an option: only the paper line and Novig's total line.
+    considered = summary["orders"][0]["considered"]
+    assert len(considered) == 2
+    assert {c["venue"] for c in considered} == {"kalshi", "novig"}
