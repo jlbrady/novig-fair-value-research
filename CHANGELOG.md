@@ -7,8 +7,8 @@ same version number when the two ship together.
 ## Unreleased
 
 ### Fixed (code review 2026-12-03; engine live-best-0.3.0)
-- Real money only takes an alternative of the **same bet type** (market type and side, any
-  line: owner decision); side alone let a spread stand in for a moneyline.
+- Real money only takes an alternative venue for the **same bet** (side, market type and
+  line); side alone let a spread or another total line stand in for the paper trade.
 - ProphetX alternatives record their quote age, so ProphetX can win as an alternative.
 - Live page: orders still being confirmed (`acknowledged`) count as open positions.
 - ProphetX login failures before sending are refusals (nothing sent), and a read crash while

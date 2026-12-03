@@ -42,13 +42,11 @@ compares Kalshi, Novig and ProphetX for each signal. `nfr.live.multi_venue` hand
 paper trade:
 
 1. **Options.** It takes the paper trade's venue plus the other venues' qualified candidates
-   for the **same bet type** (`entry_alternatives`, which record the outcome id, American
-   price, Kalshi equivalent and quote age each venue needs). Same bet type means the same
-   market type and the same side, at any line (owner decision 2026-12-03): an Under 219.5 may
-   replace an Under 221.5 when it is the better +EV opportunity, each priced on its own market
-   and settled on its own market (Kalshi ticker, Novig outcome, ProphetX order). A spread never
-   replaces a moneyline and an Over never replaces an Under (before the review fix, side alone
-   was compared, so a spread could replace a moneyline).
+   for the **same bet** (`entry_alternatives`, which record the outcome id, American price,
+   Kalshi equivalent and quote age each venue needs). Same bet means the same side, the same
+   market type and the same line: an Under 219.5 never stands in for an Under 221.5, and a
+   spread never stands in for a moneyline (review fix 2026-12-03; before it, side alone was
+   compared).
 2. **Best +EV at the live size.** It re-prices every option at $1 (`limits.LIVE_STAKE`), using
    that venue's fee at that size:
    - Kalshi: whole contracts, with the fee rounded up to the cent per order.
