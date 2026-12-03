@@ -133,12 +133,35 @@ def match_market(market, novig_markets: list[dict]) -> dict | None:
     return found[0] if len(found) == 1 else None
 
 
-async def collect_novig(client, budget, pairs: dict[str, list], errors: list) -> list[dict]:
-    """Read the Novig data needed for this cycle's matched markets (GET only, capped)."""
+def game_identity(league, home_team, away_team, scheduled_start) -> tuple:
+    """One game, the same on every venue's rows: league, participants and start (ISO)."""
+
+    start = (
+        scheduled_start.isoformat() if hasattr(scheduled_start, "isoformat") else scheduled_start
+    )
+    return (str(league), str(home_team), str(away_team), str(start))
+
+
+def row_game(row: dict) -> tuple:
+    return game_identity(
+        row.get("league"), row.get("home_team"), row.get("away_team"), row.get("scheduled_start")
+    )
+
+
+def event_game(event) -> tuple:
+    return game_identity(event.league, event.home_team, event.away_team, event.scheduled_start)
+
+
+async def novig_listing(client, budget, pairs: dict[str, list], errors: list) -> dict:
+    """List Novig's events for this cycle's leagues (one GET per league) and match them.
+
+    Returns ``{"markets_by_key", "matched", "stopped", "read"}``; ``stopped`` means no more
+    Novig reads this cycle (rate limited or out of budget)."""
 
     markets_by_key = {key: quotes[0].market for key, quotes in pairs.items() if quotes}
     leagues = sorted({m.event.league for m in markets_by_key.values()} & set(NOVIG_LEAGUES))
     events: list[dict] = []
+    state = {"markets_by_key": markets_by_key, "matched": {}, "stopped": False, "read": []}
     for league in leagues:
         try:
             budget.reserve("novig_rest")
@@ -147,12 +170,33 @@ async def collect_novig(client, budget, pairs: dict[str, list], errors: list) ->
             break
         except NovigRateLimited as error:
             errors.append({"venue": NOVIG, "league": league, "error": str(error)[:80]})
-            return []  # rate limited: no more Novig reads this cycle
+            state["stopped"] = True
+            return state  # rate limited: no more Novig reads this cycle
         except NovigReadError as error:
             errors.append({"venue": NOVIG, "league": league, "error": str(error)[:80]})
-    matched = match_events(markets_by_key, events)
-    collected = []
-    for event_id, venue_event in list(matched.items())[:NOVIG_MAX_EVENTS_PER_CYCLE]:
+    state["matched"] = match_events(markets_by_key, events)
+    return state
+
+
+async def novig_read_events(client, budget, state: dict, errors: list, games=None) -> list[dict]:
+    """Read the markets of matched Novig events (GET, paced by the client), at most
+    ``NOVIG_MAX_EVENTS_PER_CYCLE`` events per cycle across calls. ``games``: only events of
+    these games (``game_identity``); None = every matched event not yet read. Events already
+    read (``state["read"]``) are never read twice."""
+
+    collected: list[dict] = []
+    if state["stopped"]:
+        return collected
+    markets_by_key = state["markets_by_key"]
+    events_by_id = {m.event.canonical_event_id: m.event for m in markets_by_key.values() if m.event}
+    for event_id, venue_event in state["matched"].items():
+        if len(state["read"]) >= NOVIG_MAX_EVENTS_PER_CYCLE:
+            break
+        if event_id in state["read"]:
+            continue
+        if games is not None and event_game(events_by_id[event_id]) not in games:
+            continue
+        state["read"].append(event_id)
         venue_markets: list[dict] = []
         exhausted = False
         try:
@@ -165,6 +209,7 @@ async def collect_novig(client, budget, pairs: dict[str, list], errors: list) ->
             errors.append(
                 {"venue": NOVIG, "event": venue_event["eventId"], "error": str(error)[:80]}
             )
+            state["stopped"] = True
             break  # rate limited: no more Novig reads this cycle
         except NovigReadError as error:
             errors.append(
@@ -185,8 +230,16 @@ async def collect_novig(client, budget, pairs: dict[str, list], errors: list) ->
             {"event_id": event_id, "event": venue_event, "markets": venue_markets, "books": books}
         )
         if exhausted:
+            state["stopped"] = True
             break
     return collected
+
+
+async def collect_novig(client, budget, pairs: dict[str, list], errors: list) -> list[dict]:
+    """Read the Novig data needed for this cycle's matched markets (GET only, capped)."""
+
+    state = await novig_listing(client, budget, pairs, errors)
+    return await novig_read_events(client, budget, state, errors)
 
 
 def listing_book(venue_market: dict) -> dict:

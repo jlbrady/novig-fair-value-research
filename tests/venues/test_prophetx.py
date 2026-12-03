@@ -408,7 +408,7 @@ async def test_the_census_reads_prophetx_from_the_snapshot_without_a_request(
         tmp_path, monkeypatch, store, with_snapshot=True
     )
     assert step_errors == [] and errors == []
-    assert venue_runs == [{"rows": 2, "persisted": 2}]
+    assert venue_runs == [{"rows": 2, "persisted": 2, "candidate_games": 1}]
     written = (tmp_path / "venue_census_rows.jsonl").read_text().splitlines()
     assert [json.loads(line)["venue"] for line in written] == ["prophetx", "prophetx"]
 
