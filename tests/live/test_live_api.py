@@ -304,3 +304,87 @@ def test_kalshi_is_reported_as_not_allowed_when_live_venues_excludes_it(api):
     kalshi = api.get("/api/v1/live/status").json()["multi_venue"]["venues"]["kalshi"]
     assert kalshi["in_live_venues"] is False and kalshi["trading"] is False
     assert "LIVE_VENUES" in kalshi["problem"]
+
+
+def _live_order(url, trade_id, *, status="filled", filled="2", ev="0.0100", venue="prophetx"):
+    from decimal import Decimal
+
+    from nfr.persistence.models import DemoTradeRow, LiveOrderRow
+
+    with db.session_scope(url) as session:
+        trade = session.get(DemoTradeRow, trade_id)
+        session.add(
+            LiveOrderRow(
+                live_order_id=f"lo_{trade_id}",
+                client_order_id=f"c_{trade_id}",
+                demo_trade_id=trade_id,
+                strategy_id=trade.strategy_id,
+                strategy_version="1.1.0",
+                venue_ticker="1704800355:219:ML",
+                event_id=trade.event_id,
+                market_id=trade.market_id,
+                selection=trade.selection,
+                contract_side="outcome",
+                book_side="ask",
+                order_price=Decimal("0.5"),
+                contract_price=Decimal("0.5"),
+                requested_count=Decimal(filled),
+                max_cost=Decimal(1),
+                expected_profit_per_contract=Decimal(ev),
+                scheduled_start=datetime.now(UTC) + timedelta(hours=3),
+                signal_opened_at=datetime.now(UTC),
+                signal_age_seconds=Decimal(1),
+                status=status,
+                submitted_at=datetime.now(UTC),
+                filled_count=Decimal(filled if status == "filled" else 0),
+                fill_cost=Decimal(1 if status == "filled" else 0),
+                fees=Decimal(0),
+                error="price moved on every qualifying venue; not chased"
+                if status == "skipped"
+                else None,
+                position_status="open" if status == "filled" else "none",
+                venue=None if status == "skipped" else venue,
+            )
+        )
+
+
+def test_positions_name_the_bet_and_carry_expected_pnl(api):
+    from tests.live.conftest import seed_signal
+
+    now = datetime.now(UTC)
+    held = seed_signal(api.url, created_at=now - timedelta(minutes=10), selection="AWAY")
+    _live_order(api.url, held, filled="2", ev="0.0125")
+    body = api.get("/api/v1/live/status").json()
+    [position] = body["positions"]
+    assert position["ticker"] == "1704800355:219:ML"  # the venue id stays available
+    assert position["bet_label"].endswith("moneyline") and position["bet_label"].startswith("Away")
+    assert position["event_name"] and position["league"] == "NBA"
+    assert position["market_type"] == "MONEY"
+    assert position["expected_pnl"] == "0.0250"
+    assert body["exposure"]["open_expected_pnl"] == "0.02"  # to the cent (half-even)
+    assert api.get("/api/v1/live/orders").json()["items"][0]["bet_label"] == position["bet_label"]
+
+
+def test_paper_parity_explains_every_signal(api):
+    from tests.live.conftest import seed_signal
+
+    now = datetime.now(UTC)
+    best = "ssd-paper-ev-best"
+    before = seed_signal(api.url, created_at=now - timedelta(hours=3), strategy_id=best)
+    with db.session_scope(api.url) as session:
+        control.arm(session, actor="website", now=now - timedelta(hours=2))
+        control.write_heartbeat(session, {"mirror_strategy": best}, now=now)
+    sent = seed_signal(api.url, created_at=now - timedelta(minutes=50), strategy_id=best)
+    _live_order(api.url, sent)
+    skipped = seed_signal(api.url, created_at=now - timedelta(minutes=40), strategy_id=best)
+    _live_order(api.url, skipped, status="skipped")
+    missed = seed_signal(api.url, created_at=now - timedelta(minutes=30), strategy_id=best)
+    seed_signal(api.url, created_at=now - timedelta(minutes=20))  # the Kalshi control: not mirrored
+    parity = api.get("/api/v1/live/status").json()["paper_parity"]
+    assert parity["strategy_id"] == best
+    assert parity["counts"] == {"signals": 4, "ordered": 1, "skipped": 1, "not_considered": 2}
+    by_id = {item["demo_trade_id"]: item for item in parity["items"]}
+    assert "real money was off" in by_id[before]["reason"]
+    assert by_id[sent]["outcome"] == "ordered" and by_id[sent]["live_venue"] == "prophetx"
+    assert "price moved" in by_id[skipped]["reason"]
+    assert "not picked up" in by_id[missed]["reason"]

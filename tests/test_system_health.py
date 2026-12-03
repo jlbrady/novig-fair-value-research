@@ -227,6 +227,43 @@ def test_pipeline_and_budget_checks(tmp_path):
     )
     assert checks["provider_errors"].status == "warn"
     assert checks["budget_owls"].status == "ok"
+    assert checks["prophetx_reader"].status == "unknown"  # no snapshot written yet
+
+
+def test_prophetx_reader_check_and_live_parity(tmp_path):
+    write_host(tmp_path, host_snapshot())
+    derived = tmp_path / "derived"
+    derived.mkdir()
+    snap = {
+        "fetched_at": iso(NOW - timedelta(seconds=40)),
+        "errors": [],
+        "requests": 1234,
+        "leagues": {"NBA": [{}, {}], "NHL": [{}]},
+    }
+    (derived / "prophetx_snapshot.json").write_text(json.dumps(snap))
+    audit = {
+        "generated_at": iso(NOW - timedelta(hours=1)),
+        "problems": {},
+        "settled_trades": {"settled": 4, "problems": []},
+        "live": {"checked": 9, "problems": {"MISSING": {"count": 1, "examples": []}}},
+    }
+    (derived / "mapping_audit.json").write_text(json.dumps(audit))
+    checks = by_id(build(tmp_path))
+    px = checks["prophetx_reader"]
+    assert px.status == "ok" and "3 events" in px.summary and "1,234 requests" in px.summary
+    assert checks["mapping_audit"].status == "ok"
+    assert (
+        checks["live_parity"].status == "warn"
+        and "1 signals never" in checks["live_parity"].summary
+    )
+
+    snap["fetched_at"] = iso(NOW - timedelta(hours=1))
+    (derived / "prophetx_snapshot.json").write_text(json.dumps(snap))
+    audit["live"]["problems"] = {"RESULT": {"count": 1, "examples": []}}
+    (derived / "mapping_audit.json").write_text(json.dumps(audit))
+    checks = by_id(build(tmp_path))
+    assert checks["prophetx_reader"].status == "warn"
+    assert checks["live_parity"].status == "critical"
 
 
 def test_disk_forecast_and_series():
