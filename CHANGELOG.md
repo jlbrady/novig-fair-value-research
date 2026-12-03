@@ -11,6 +11,8 @@ same version number when the two ship together.
   with an empty feed on every poll (Pinnacle files college basketball as `NCAA`), so no NCAAB
   game had ever been stored. Pinnacle's abbreviated school names map to Kalshi's through a
   reviewed table (8 entries) plus the "St" -> "St." rule (`nfr.sports.alias`).
+  Novig and ProphetX get their own NCAAB names (`nfr.venues.team_names.NCAAB_*`, Pinnacle
+  "X St" -> "X State"): all 6 pregame games of 2026-12-02 match on all three venues.
 - Live executor `live-mirror-1.1.0`: re-reads the order book just before each order and skips
   (never chases) when the paper price is gone; wakes within 0.25 s of a new paper trade instead
   of polling every 5 s. Runner decides paper candidates before the bulk store. Scoring-to-order

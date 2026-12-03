@@ -82,3 +82,17 @@ def test_unlisted_abbreviation_is_a_missed_game_not_a_wrong_one():
     start = NOW + timedelta(hours=2)
     markets = _kalshi("KXNCAAMBGAME-26DEC02XY", "Northern Kentucky", "Wright St.", start)
     assert proposals(_quotes("Wright St", "N Kentucky", start), markets) == []
+
+
+def test_ncaab_names_reach_novig_and_prophetx_school_names():
+    from research.venue_census import _prophetx_same_team, same_team
+
+    assert same_team("Mississippi St", "Mississippi State", "NCAAB")
+    assert same_team("Miami", "Miami Florida", "NCAAB")
+    assert not same_team("Miami", "Miami Ohio", "NCAAB")
+    assert same_team("Southern Miss", "Southern Mississippi", "NCAAB")
+    assert _prophetx_same_team("Murray St", "Murray State", "NCAAB")
+    assert _prophetx_same_team("UNLV", "UNLV", "NCAAB")
+    # the St rule is NCAAB-only; football still needs the reviewed mascot table
+    assert not same_team("Murray St", "Murray State", "NCAAF")
+    assert not same_team("Ohio", "Ohio State", "NCAAB")

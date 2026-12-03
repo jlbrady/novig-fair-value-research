@@ -37,7 +37,7 @@ from nfr.venues.novig import (
     outcome_sides,
 )
 from nfr.venues.prophetx import selection_ask as prophetx_selection_ask
-from nfr.venues.team_names import venue_aliases
+from nfr.venues.team_names import venue_aliases, venue_name
 
 SCORING_VERSION = "v3-robust-devig"  # same fair-value path as the Kalshi census
 POSITION_STAKE = Decimal("10.00")  # rows price the fee at the real $10 position size
@@ -71,7 +71,7 @@ def _norm(name: str) -> str:
 
 
 def same_team(pinnacle: str, novig: str, league: str) -> bool:
-    alias = NOVIG_ALIASES.get(league, {}).get(pinnacle)
+    alias = venue_name(league, pinnacle, NOVIG_ALIASES)
     return _norm(pinnacle) == _norm(novig) or (alias is not None and _norm(alias) == _norm(novig))
 
 
@@ -363,7 +363,7 @@ PROPHETX_ALIASES: dict[str, dict[str, str]] = venue_aliases()  # same school nam
 
 
 def _prophetx_same_team(pinnacle: str, venue: str, league: str) -> bool:
-    alias = PROPHETX_ALIASES.get(league, {}).get(pinnacle)
+    alias = venue_name(league, pinnacle, PROPHETX_ALIASES)
     return _norm(pinnacle) == _norm(venue) or (alias is not None and _norm(alias) == _norm(venue))
 
 
