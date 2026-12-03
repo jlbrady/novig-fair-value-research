@@ -76,7 +76,9 @@ PROFILES = {
         "americanfootball",
         "INCLUDING_OVERTIME",
         "NCAA",
-        None,
+        # Exact: Pinnacle's FBS label. Football and basketball are also told apart by
+        # sport_key (americanfootball_ncaaf vs basketball_ncaab); women's games never pass.
+        "NCAA",
         ("h2h", "spreads", "totals"),
         "KXNCAAFGAME",
     ),
@@ -88,7 +90,9 @@ PROFILES = {
         # Owls/Pinnacle file college basketball under league "NCAA" (as football); a
         # league=NCAAB filter returns an empty feed (available: false) on every poll.
         "NCAA",
-        None,
+        # Exact, so a women's game ("NCAA Women", "NCAAW", ...) can never be priced against
+        # Kalshi's men's KXNCAAMB* contracts; sport_key keeps football out.
+        "NCAA",
         ("h2h", "spreads", "totals"),
         "KXNCAAMBGAME",
     ),

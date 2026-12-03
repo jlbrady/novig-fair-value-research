@@ -7,6 +7,8 @@ feed on every poll, so no NCAAB game was ever stored (found 2026-12-02).
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
+import pytest
+
 from nfr.domain import Event, Market, Quote
 from nfr.sports import PROFILES, alias, profile, proposals
 
@@ -96,3 +98,84 @@ def test_ncaab_names_reach_novig_and_prophetx_school_names():
     # the St rule is NCAAB-only; football still needs the reviewed mascot table
     assert not same_team("Murray St", "Murray State", "NCAAF")
     assert not same_team("Ohio", "Ohio State", "NCAAB")
+
+
+def _owls_event(league, sport_key):
+    return {
+        "id": "1",
+        "sport_key": sport_key,
+        "commence_time": "2026-12-03T03:00:00Z",
+        "home_team": "Nevada",
+        "away_team": "Pacific",
+        "league": league,
+        "bookmakers": [
+            {
+                "key": "pinnacle",
+                "last_update": "2026-12-03T01:59:37Z",
+                "markets": [
+                    {
+                        "key": "h2h",
+                        "last_update": "2026-12-03T01:59:37Z",
+                        "last_seen": "2026-12-03T01:59:37Z",
+                        "outcomes": [
+                            {"name": "Nevada", "price": -200},
+                            {"name": "Pacific", "price": 170},
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    ("league", "event_league", "sport_key", "kept"),
+    [
+        ("NCAAB", "NCAA", "basketball_ncaab", True),
+        ("NCAAB", "NCAA Women", "basketball_ncaab", False),
+        ("NCAAB", "NCAAW", "basketball_ncaab", False),
+        ("NCAAB", "NCAA", "basketball_wncaab", False),
+        ("NCAAB", "NCAA", "americanfootball_ncaaf", False),
+        ("NCAAF", "NCAA", "basketball_ncaab", False),
+        ("NCAAF", "NCAA", "americanfootball_ncaaf", True),
+    ],
+)
+def test_college_football_mens_and_womens_basketball_never_mix(
+    league, event_league, sport_key, kept
+):
+    from nfr.providers import normalize
+
+    now = datetime(2026, 12, 3, 2, 0, tzinfo=UTC)
+    quotes, _ = normalize(
+        [_owls_event(event_league, sport_key)],
+        now,
+        now,
+        "raw",
+        profile(league),
+        provider="owls_insight",
+        odds_format="american",
+    )
+    assert bool(quotes) is kept
+    assert all(q.market.event.league == league for q in quotes)
+
+
+def test_kalshi_series_and_game_keys_keep_the_three_apart():
+    from nfr.paper_demo import venue_game_key
+    from research.board_census import SERIES_BY_LEAGUE
+
+    assert SERIES_BY_LEAGUE["NCAAB"] == ("KXNCAAMBGAME", "KXNCAAMBSPREAD", "KXNCAAMBTOTAL")
+    assert not any("NCAAW" in s for series in SERIES_BY_LEAGUE.values() for s in series)
+    football = venue_game_key("KXNCAAFGAME-26DEC05ALAMIA-ALA")
+    basketball = venue_game_key("KXNCAAMBGAME-26DEC05ALAMIA-ALA")
+    womens = venue_game_key("KXNCAAWBGAME-26DEC05ALAMIA-ALA")
+    assert len({football, basketball, womens}) == 3
+
+
+def test_novig_and_prophetx_leagues_are_mens_basketball_only():
+    from nfr.venues.prophetx import PROPHETX_TOURNAMENTS, is_womens
+    from research.venue_census import NOVIG_LEAGUES
+
+    assert NOVIG_LEAGUES["NCAAB"] == "NCAAB"  # Novig's women's league is NCAAWB
+    assert NOVIG_LEAGUES["NCAAF"] == "NCAAF"
+    assert PROPHETX_TOURNAMENTS["NCAAB"] == "College Basketball"
+    assert is_womens({"name": "Alabama (W) @ Miami Florida (W)"})
