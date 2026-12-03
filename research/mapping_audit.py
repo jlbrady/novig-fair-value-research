@@ -40,7 +40,7 @@ import json
 import re
 import sqlite3
 from collections import Counter, defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -309,18 +309,42 @@ def audit_trades(db_path: Path) -> dict:
     rows = connection.execute(
         """
         select t.demo_trade_id, t.selection, t.status, t.settlement_note, m.yes_side,
-               m.venue_ticker, t.strategy_version
+               m.venue_ticker, t.strategy_version, t.settlement_source, t.venue_ref
         from demo_trades t join markets m on m.market_id = t.market_id
         where t.settlement_status = 'resolved'
         """
     ).fetchall()
     problems, counted = [], Counter()
-    for trade_id, selection, status, note, yes_side, ticker, version in rows:
+    for trade_id, selection, status, note, yes_side, ticker, version, source, ref in rows:
         m = re.search(r"result=(\w+)", note or "")
         result = m.group(1) if m else None
         counted[result] += 1
         if result not in ("yes", "no"):
             continue
+        if source == "kalshi_equivalent_contract_result":
+            # A Novig/ProphetX position settled from the equivalent Kalshi contract: the
+            # note's result is that contract's, so judge it by that contract's YES side, not
+            # by the venue market's own orientation (often the opposite team).
+            try:
+                ref = json.loads(ref) if isinstance(ref, str) else (ref or {})
+            except ValueError:
+                ref = {}
+            yes_side = ref.get("settlement_ref_yes_side")
+            ticker = ref.get("settlement_ref_ticker") or ticker
+            if not yes_side:
+                problems.append(
+                    {
+                        "trade": trade_id,
+                        "ticker": ticker,
+                        "selection": selection,
+                        "yes_side": None,
+                        "result": result,
+                        "status": status,
+                        "version": version,
+                        "problem": "no Kalshi reference side recorded",
+                    }
+                )
+                continue
         holds_yes = str(selection).upper() == str(yes_side).upper()
         expected = "won" if holds_yes == (result == "yes") else "lost"
         if status != expected:
@@ -336,6 +360,134 @@ def audit_trades(db_path: Path) -> dict:
                 }
             )
     return {"settled": len(rows), "by_result": dict(counted), "problems": problems}
+
+
+LIVE_PICKUP_GRACE_SECONDS = 300  # a paper signal while armed must have a live row by then
+LIVE_SETTLE_LAG_HOURS = 12  # paper settled, live still open this long after: flag
+
+
+def _ts(value) -> datetime | None:
+    if not value:
+        return None
+    moment = datetime.fromisoformat(str(value))
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+def armed_at(events: list[tuple], moment: datetime) -> bool:
+    """Whether real money was switched on at ``moment``, from the ordered control log."""
+
+    state = False
+    for at, action in events:
+        if at > moment:
+            break
+        if action == "arm":
+            state = True
+        elif action in ("disarm", "auto_disarm"):
+            state = False
+    return state
+
+
+def audit_live(db_path: Path, now: datetime | None = None, days: int = 7) -> dict:
+    """Paper ↔ real-money parity for the mirrored strategy (read-only).
+
+    * MISSING: a paper signal opened while real money was ON has no live record (neither an
+      order nor a recorded skip) after the pickup grace.
+    * RESULT: the live position and its paper trade (the same exact bet) settled opposite ways.
+    * LAG: the paper trade settled more than LIVE_SETTLE_LAG_HOURS ago, the live one is open.
+    """
+
+    now = now or datetime.now(UTC)
+    connection = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    tables = {r[0] for r in connection.execute("select name from sqlite_master")}
+    if "live_orders" not in tables or "live_control_events" not in tables:
+        return {"checked": 0, "problems": {}}
+    events = [
+        (_ts(at), action)
+        for at, action in connection.execute(
+            "select at, action from live_control_events order by at, event_id"
+        )
+        if action in ("arm", "disarm", "auto_disarm")
+    ]
+    since = (now - timedelta(days=days)).isoformat()
+    paper = connection.execute(
+        """
+        select t.demo_trade_id, t.strategy_id, t.created_at, t.status, t.closed_at,
+               o.live_order_id, o.status, o.position_status, o.payout, o.filled_count,
+               o.venue_ticker, o.strategy_id
+        from demo_trades t left join live_orders o on o.demo_trade_id = t.demo_trade_id
+        where t.strategy_id in ('ssd-paper-ev', 'ssd-paper-ev-best')
+          and t.data_environment = 'live' and t.entry_audit is null and t.created_at >= ?
+        """,
+        (since,),
+    ).fetchall()
+    # The mirrored strategy at any moment is whichever one the live rows of that period name;
+    # only rows of a strategy that has ever been mirrored are checked for MISSING.
+    mirrored = {r[11] for r in paper if r[11]}
+    problems: dict[str, list] = defaultdict(list)
+    counts = Counter()
+    for (
+        trade_id,
+        strategy,
+        created,
+        status,
+        closed,
+        live_id,
+        live_status,
+        position,
+        payout,
+        filled,
+        ticker,
+        _,
+    ) in paper:
+        created_at = _ts(created)
+        if live_id is None:
+            if (
+                strategy in mirrored
+                and created_at is not None
+                and (now - created_at).total_seconds() > LIVE_PICKUP_GRACE_SECONDS
+                and armed_at(events, created_at)
+                # the newest live row's strategy is the one being mirrored now
+                and strategy == _mirrored_at(connection, created_at)
+            ):
+                problems["MISSING"].append({"trade": trade_id, "opened": created})
+            counts["not_mirrored"] += 1
+            continue
+        counts[live_status] += 1
+        if position == "settled" and status in ("won", "lost") and filled:
+            payout_d, filled_d = Decimal(payout or 0), Decimal(filled)
+            live_won = payout_d >= filled_d * Decimal("0.99")
+            live_lost = payout_d == 0
+            if (live_won and status == "lost") or (live_lost and status == "won"):
+                problems["RESULT"].append(
+                    {"trade": trade_id, "live": live_id, "ticker": ticker, "paper": status}
+                )
+        if position == "open" and status in ("won", "lost") and closed:
+            closed_at = _ts(closed)
+            if closed_at and now - closed_at > timedelta(hours=LIVE_SETTLE_LAG_HOURS):
+                problems["LAG"].append({"trade": trade_id, "live": live_id, "ticker": ticker})
+    return {
+        "checked": len(paper),
+        "by_live_status": dict(counts),
+        "problems": {k: {"count": len(v), "examples": v[:10]} for k, v in sorted(problems.items())},
+    }
+
+
+def _mirrored_at(connection, moment: datetime) -> str | None:
+    """The strategy real money mirrored around ``moment``: the nearest live row's strategy."""
+
+    before = connection.execute(
+        "select strategy_id from live_orders where submitted_at <= ? "
+        "order by submitted_at desc limit 1",
+        (moment.isoformat(),),
+    ).fetchone()
+    after = connection.execute(
+        "select strategy_id from live_orders where submitted_at > ? order by submitted_at limit 1",
+        (moment.isoformat(),),
+    ).fetchone()
+    if before and after and before[0] != after[0]:
+        return None  # the mirrored strategy changed around here: don't guess
+    row = before or after
+    return row[0] if row else None
 
 
 def audit_db_markets(db_path: Path, contracts: dict[str, dict]) -> dict:
@@ -455,6 +607,7 @@ def main(argv=None) -> int:
         report["venues"] = venues
     if args.db:
         report["settled_trades"] = audit_trades(args.db)
+        report["live"] = audit_live(args.db)
         if args.db_markets:
             report["stored_markets"] = audit_db_markets(args.db, contracts)
     out = args.data_dir / "derived" / "mapping_audit.json"
@@ -462,6 +615,7 @@ def main(argv=None) -> int:
     print(json.dumps(report, indent=1, default=str))
     failed = any(c != "PRICE" for c in problems)
     failed |= bool((report.get("settled_trades") or {}).get("problems"))
+    failed |= bool((report.get("live") or {}).get("problems"))
     failed |= bool((report.get("stored_markets") or {}).get("problems"))
     failed |= bool((report.get("venues") or {}).get("problems"))
     return 1 if failed else 0

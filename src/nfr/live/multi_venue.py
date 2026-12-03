@@ -731,7 +731,13 @@ class MultiVenueExecutor:
                     break
                 result.setdefault("price_moved", []).append({size.option.venue: moved})
             if chosen is None:
-                reason = "price moved on every qualifying venue; not chased"
+                # Keep what each book showed, so the skip explains itself on the Live page.
+                moves = "; ".join(
+                    f"{venue}: {why}"
+                    for item in result["price_moved"]
+                    for venue, why in item.items()
+                )
+                reason = f"price moved on every qualifying venue; not chased ({moves})"
         balance = None
         if reason is None and chosen.option.venue == KALSHI:
             balance, reason = await self._kalshi_funds(signal, chosen, now)

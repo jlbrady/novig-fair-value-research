@@ -371,6 +371,8 @@ async def test_nothing_is_sent_when_no_venue_qualifies(live_store):
     assert novig.created == []
     assert "price moved on every qualifying venue" in summary["skipped"][0]["reason"]
     assert live_rows(live_store)[0]["status"] == "skipped"
+    # what each book showed is kept on the record, not only in the cycle summary
+    assert "novig: best ask" in live_rows(live_store)[0]["error"]
 
 
 @pytest.mark.parametrize(

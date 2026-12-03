@@ -80,3 +80,39 @@ def test_tennis_rules_name_players_by_surname():
     tennis = row(league="ATP", home_team="Daniil Medvedev", away_team="Flavio Cobolli")
     text = "If Daniil Medvedev wins the Medvedev vs Cobolli professional tennis match"
     assert checks(tennis, rule(text)) == set()
+
+
+def test_settled_trades_use_the_kalshi_reference_side(tmp_path):
+    """A ProphetX/Novig position settled from the equivalent Kalshi contract is judged by that
+    contract's YES side (2026-12-03: four correct ProphetX settlements were flagged because the
+    venue market's own YES side is often the other team)."""
+
+    import json
+    import sqlite3
+
+    from research.mapping_audit import audit_trades
+
+    path = tmp_path / "a.db"
+    c = sqlite3.connect(path)
+    c.execute("create table markets (market_id, yes_side, venue_ticker)")
+    c.execute(
+        "create table demo_trades (demo_trade_id, market_id, selection, status, settlement_note,"
+        " strategy_version, settlement_status, settlement_source, venue_ref)"
+    )
+    c.execute("insert into markets values ('m1', 'AWAY', '1704785879:219:ML')")
+    ref = json.dumps({"settlement_ref_ticker": "KX-ATL", "settlement_ref_yes_side": "HOME"})
+    note = "ProphetX position settled from Kalshi KX-ATL result=no (same game, type and line)"
+    rows = [
+        ("ok", "lost", ref),  # HOME held, Kalshi HOME-yes result no -> lost: correct
+        ("bad", "won", ref),  # same facts, recorded as won: a real mismatch
+        ("noref", "lost", "{}"),
+    ]
+    for trade, status, venue_ref in rows:
+        c.execute(
+            "insert into demo_trades values (?, 'm1', 'HOME', ?, ?, '1.1.0', 'resolved',"
+            " 'kalshi_equivalent_contract_result', ?)",
+            (trade, status, note, venue_ref),
+        )
+    c.commit()
+    problems = {p["trade"] for p in audit_trades(path)["problems"]}
+    assert problems == {"bad", "noref"}

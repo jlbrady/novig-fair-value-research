@@ -983,6 +983,7 @@ def _budget_checks(c: _Checks, data_dir: Path, runner: dict, now: datetime) -> d
             f"The runner throttles Owls below {OWLS_MONTHLY_RESERVE:,} left. "
             f"Per-minute headroom: {per_minute if per_minute is not None else 'unknown'}.",
         )
+    _prophetx_check(c, data_dir, now)
     return {
         "windows": windows,
         "window_seconds": seconds,
@@ -992,6 +993,47 @@ def _budget_checks(c: _Checks, data_dir: Path, runner: dict, now: datetime) -> d
         "owls_minute_remaining": per_minute,
         "owls_throttled": bool(guard.get("throttled")),
     }
+
+
+PROPHETX_FRESH_SECONDS = 180  # the executor's reader refreshes every ~30-50 s
+PROPHETX_STALE_SECONDS = 900
+
+
+def _prophetx_check(c: _Checks, data_dir: Path, now: datetime) -> None:
+    """ProphetX has no request quota to spend (no monthly or windowed allowance): its limit
+    is a rate, 1 request/s per endpoint, which the executor's reader stays under by pacing
+    itself 1.1 s apart. So the useful check is the reader's health: fresh, no errors."""
+
+    snap = _read_json(data_dir / "derived" / "prophetx_snapshot.json")
+    if not isinstance(snap, dict):
+        c.add(
+            "prophetx_reader",
+            "Request budget",
+            "ProphetX reader (rate-paced)",
+            "unknown",
+            "No ProphetX snapshot yet",
+        )
+        return
+    age = _age(snap.get("fetched_at"), now)
+    errors = snap.get("errors") or []
+    events = sum(len(v or []) for v in (snap.get("leagues") or {}).values())
+    status = (
+        "warn"
+        if age is None or age > PROPHETX_STALE_SECONDS
+        else "warn"
+        if errors or age > PROPHETX_FRESH_SECONDS
+        else "ok"
+    )
+    c.add(
+        "prophetx_reader",
+        "Request budget",
+        "ProphetX reader (rate-paced)",
+        status,
+        f"Snapshot {_duration(age)} old · {events} events · "
+        f"{len(errors)} errors · {int(snap.get('requests') or 0):,} requests since start",
+        "No quota: ProphetX allows 1 request/s per endpoint and the reader paces 1.1 s apart. "
+        "Stale means the reader stopped (PROPHETX_PAPER_PRICES=0, login or 429 back-off).",
+    )
 
 
 MAPPING_AUDIT_WARN_SECONDS = 36 * 3600  # it runs daily at 06:30 UTC
@@ -1030,6 +1072,22 @@ def _mapping_check(c: _Checks, data_dir: Path, now: datetime) -> None:
         summary + f" · {_duration(age)} ago",
         f"{price} sides priced >20c from Kalshi's mid (possible mis-map)" if price else None,
     )
+    live = report.get("live")
+    if isinstance(live, dict):
+        found = {k: (v or {}).get("count", 0) for k, v in (live.get("problems") or {}).items()}
+        result, missing, lag = (found.get(k, 0) for k in ("RESULT", "MISSING", "LAG"))
+        c.add(
+            "live_parity",
+            "Trading safety",
+            "Paper ↔ real-money audit",
+            "critical" if result else "warn" if missing or lag else "ok",
+            f"{result} opposite results, {missing} signals never picked up, "
+            f"{lag} live positions settling late"
+            if result or missing or lag
+            else f"{live.get('checked', 0):,} paper signals (7 days) consistent with real money",
+            "Daily: every paper signal while real money was on has a live order or a recorded "
+            "skip reason, and each settled live bet agrees with its paper twin.",
+        )
 
 
 def _safety_checks(c: _Checks, host: dict | None, live: dict | None = None) -> None:
