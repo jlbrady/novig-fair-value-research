@@ -245,7 +245,14 @@ def seed_best(
     return trade_id
 
 
-def engine(url, *, environ=ALL, kalshi=None, novig=None, prophetx=None):
+def set_books(url, *on):
+    with db.session_scope(url) as session:
+        for book in control.BOOKS:
+            control.set_book(session, book, book in on, actor="test")
+
+
+def engine(url, *, environ=ALL, kalshi=None, novig=None, prophetx=None, books=control.BOOKS):
+    set_books(url, *books)
     base = Executor(trader=kalshi or FakeTrader(), database_url=url, environ=environ)
     return multi_venue.MultiVenueExecutor(
         kalshi=base,
@@ -633,6 +640,7 @@ def test_the_novig_trading_key_loader_reports_why_it_is_absent(tmp_path):
 async def test_a_wired_executor_cycle_trades_through_the_multi_venue_engine(live_store):
     arm(live_store)
     seed_best(live_store)
+    set_books(live_store, *control.BOOKS)
     kalshi = FakeTrader()
     base = Executor(trader=kalshi, database_url=live_store, environ=ALL)
     novig = FakeNovig()
@@ -803,3 +811,92 @@ async def test_a_regraded_novig_market_is_recorded_as_a_correction(live_store):
     assert await eng.recheck_settled(later + timedelta(hours=7)) == 0
     novig.markets["nv-market-1"] = market("WIN")
     assert await eng.recheck_settled(later + timedelta(days=8)) == 0
+
+
+# -- book switches (owner request 2026-12-03) ------------------------------------------------
+
+
+def test_books_default_to_kalshi_fail_safe_when_unreadable_and_are_audited(live_store):
+    from nfr.persistence.models import LiveStateRow
+
+    with db.session_scope(live_store) as session:
+        assert control.read_books(session) == {"kalshi"}
+        assert control.set_book(session, "novig", True, actor="website") == {"kalshi", "novig"}
+        assert control.set_book(session, "kalshi", False, actor="website") == {"novig"}
+        with pytest.raises(ValueError):
+            control.set_book(session, "draftkings", True, actor="website")
+        actions = [(e["action"], e["note"]) for e in control.recent_events(session)[:2]]
+        assert actions == [("book_off", "kalshi"), ("book_on", "novig")]
+        session.get(LiveStateRow, control.BOOKS_KEY).value = {"on": "everything"}
+    with db.session_scope(live_store) as session:
+        assert control.read_books(session) == frozenset()
+
+
+async def test_arming_and_disarming_never_change_the_books(live_store):
+    set_books(live_store, "novig")
+    arm(live_store)
+    with db.session_scope(live_store) as session:
+        control.disarm(session, actor="website", reason="x")
+        assert control.read_books(session) == {"novig"}
+
+
+async def test_only_switched_on_books_compete_for_the_signal(live_store):
+    arm(live_store)
+    kalshi_alt = {
+        "qualified": True,
+        "venue": "kalshi",
+        "ask": "0.49",
+        "ev_per_contract": "0.0225",
+        "fee_per_contract": "0.0175",
+        "ticker": "KXNBAGAME-26DEC05ALT-HOM",
+        "side": "HOME",
+        "yes_side": "HOME",
+        "liquidity": "500",
+    }
+    seed_best(live_store, alternatives=[kalshi_alt])
+    novig, kalshi = FakeNovig(), FakeTrader()
+    # Novig pays more, but only Kalshi is switched on: Kalshi gets it.
+    summary = await run(
+        engine(live_store, novig=novig, kalshi=kalshi, books=("kalshi",)), live_store
+    )
+    assert novig.created == [] and len(kalshi.created) == 1
+    assert summary["orders"][0]["venue"] == "kalshi"
+
+
+async def test_no_book_switched_on_sends_nothing(live_store):
+    arm(live_store)
+    seed_best(live_store)
+    novig = FakeNovig()
+    summary = await run(engine(live_store, novig=novig, books=()), live_store)
+    assert novig.created == []
+    assert "no enabled venue" in summary["skipped"][0]["reason"]
+
+
+async def test_a_book_switched_off_mid_cycle_gets_nothing(live_store):
+    arm(live_store)
+    seed_best(live_store)
+    novig = FakeNovig()
+    eng = engine(live_store, novig=novig)
+    original = eng.book_check
+
+    async def switch_off_then_check(size):
+        set_books(live_store, "kalshi", "prophetx")  # owner turns Novig off meanwhile
+        return await original(size)
+
+    eng.book_check = switch_off_then_check
+    summary = await run(eng, live_store)
+    assert novig.created == []
+    assert "novig book was switched off" in summary["skipped"][0]["reason"]
+
+
+async def test_kalshi_only_executor_respects_the_kalshi_switch(live_store):
+    arm(live_store)
+    seed_signal(live_store)
+    kalshi = FakeTrader()
+    base = Executor(trader=kalshi, database_url=live_store, environ=ENABLED)
+    set_books(live_store, "novig")
+    summary = await base.cycle(NOW)
+    assert kalshi.created == [] and summary["books"] == "the Kalshi book is switched off"
+    set_books(live_store, "kalshi")
+    await base.cycle(NOW)
+    assert len(kalshi.created) == 1

@@ -220,4 +220,55 @@ def test_status_passes_the_engines_venue_report_through(api):
         )
     multi = api.get("/api/v1/live/status").json()["multi_venue"]
     assert multi["active"] is True and multi["mirror_strategy"] == "ssd-paper-ev-best"
-    assert multi["venues"] == venues and multi["counters"] == {"orders_filled": 3}
+    assert multi["counters"] == {"orders_filled": 3}
+    got = multi["venues"]
+    # Default books: Kalshi only.
+    assert {v: got[v]["switched_on"] for v in got} == {
+        "kalshi": True,
+        "novig": False,
+        "prophetx": False,
+    }
+    assert got["kalshi"]["trading"] is True and got["kalshi"]["can_switch_on"] is True
+    assert got["novig"]["can_switch_on"] is True and "open the Novig app" in got["novig"]["problem"]
+    assert got["prophetx"]["can_switch_on"] is False
+    assert "LIVE_VENUES" in got["prophetx"]["problem"]
+    # Switching Novig on: allowed and ready, but paused, so not trading yet.
+    post_book(api, "novig", True)
+    got = api.get("/api/v1/live/status").json()["multi_venue"]["venues"]
+    assert got["novig"]["switched_on"] is True and got["novig"]["trading"] is False
+
+
+def post_book(api, book, on, token=TOKEN):
+    headers = {"x-live-control-token": token} if token is not None else {}
+    return api.post("/api/v1/live/control", json={"book": book, "on": on}, headers=headers)
+
+
+def test_book_switches_need_the_token_and_are_audited(api):
+    assert post_book(api, "novig", True, token=None).status_code == 401
+    assert post_book(api, "novig", True, token="x" * 40).status_code == 401
+    body = post_book(api, "novig", True).json()
+    assert body["multi_venue"]["venues"]["novig"]["switched_on"] is True
+    assert body["control"]["armed"] is False  # a book switch never arms
+    body = post_book(api, "kalshi", False).json()
+    assert body["multi_venue"]["venues"]["kalshi"]["switched_on"] is False
+    actions = [(e["action"], e["note"]) for e in body["events"][:2]]
+    assert actions == [("book_off", "kalshi"), ("book_on", "novig")]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"book": "novig"},
+        {"on": True},
+        {"book": "novig", "on": "yes"},
+        {"book": "novig", "on": 1},
+        {"book": "draftkings", "on": True},
+        {"armed": False, "book": "novig", "on": False},
+        {},
+    ],
+)
+def test_bad_book_switch_bodies_are_refused(api, payload):
+    response = api.post(
+        "/api/v1/live/control", json=payload, headers={"x-live-control-token": TOKEN}
+    )
+    assert response.status_code == 422

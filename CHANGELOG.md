@@ -6,6 +6,11 @@ same version number when the two ship together.
 
 ## Unreleased
 
+### Added
+- Book switches: one real-money switch per book (Kalshi, Novig, ProphetX) on the Live page,
+  through the existing control route (`{"book", "on"}`); real money goes to the best +EV book
+  among those switched on, allowed in `LIVE_VENUES` and with a key. Default: Kalshi only.
+
 ### Added (built, not live)
 - Multi-venue live `live-best-0.2.0`: unclear Novig/ProphetX orders are found by our own id
   (Novig order list/fills, ProphetX order history) or concluded unplaced after 120/300 s;

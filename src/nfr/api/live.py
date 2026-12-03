@@ -3,12 +3,14 @@
 * ``GET /api/v1/live/status``: switches, executor heartbeat, limits and today's use, open
   positions, recent orders and the control audit log. Read-only.
 * ``GET /api/v1/live/orders``: the live order record, newest first. Read-only.
-* ``POST /api/v1/live/control``: ``{"armed": true|false}``. The only write route of the API.
+* ``POST /api/v1/live/control``: ``{"armed": true|false}``, or one book switch
+  ``{"book": "kalshi"|"novig"|"prophetx", "on": true|false}``. The only write route of the API.
   It requires ``X-Live-Control-Token`` equal to the server's ``LIVE_CONTROL_TOKEN`` (at least
   32 characters; the route answers 503 until one is set). Only the website's server sends it,
   and only after the owner re-entered the site password to arm. Arming also requires a live
   executor that reports the server switch on and the trade key loaded. Disarming is always
-  accepted.
+  accepted. A book switch changes where real money may go; the website asks for the site
+  password to switch one ON (like arming) and never to switch one OFF.
 """
 
 from __future__ import annotations
@@ -17,10 +19,10 @@ import hmac
 import os
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Header, HTTPException, Query
-from pydantic import BaseModel, Field, StrictBool
+from pydantic import BaseModel, Field, StrictBool, model_validator
 from sqlalchemy import select
 
 from nfr.live import control, limits
@@ -37,9 +39,23 @@ EXECUTOR_FRESH_SECONDS = 60
 
 
 class ControlRequest(BaseModel):
-    armed: StrictBool  # only a JSON true/false; "yes" or 1 never arms
+    # Exactly one action: the arm switch, or one book switch. Only JSON true/false count;
+    # "yes" or 1 never arms and never switches a book on.
+    armed: StrictBool | None = None
+    book: Literal["kalshi", "novig", "prophetx"] | None = None
+    on: StrictBool | None = None
     actor: str = Field(default="website", max_length=64)
     note: str | None = Field(default=None, max_length=300)
+
+    @model_validator(mode="after")
+    def one_action(self):
+        arm_switch = self.armed is not None
+        book_switch = self.book is not None or self.on is not None
+        if arm_switch == book_switch:
+            raise ValueError('send either "armed" or "book" with "on"')
+        if book_switch and (self.book is None or self.on is None):
+            raise ValueError('a book switch needs both "book" and "on"')
+        return self
 
 
 def _iso(moment: datetime | None) -> str | None:
@@ -106,31 +122,42 @@ def executor_readiness(heartbeat: dict | None, now: datetime) -> tuple[bool, str
     return True, "ready"
 
 
-def multi_venue_status(heartbeat: dict | None) -> dict[str, Any]:
-    """Which venues real money would use, from the executor's heartbeat (read-only)."""
+def multi_venue_status(heartbeat: dict | None, books: frozenset[str]) -> dict[str, Any]:
+    """Each book: the owner's switch (authoritative, from the database) and whether the
+    executor can trade it (from its heartbeat). ``trading``: real money goes there when armed."""
 
     beat = heartbeat or {}
     multi = beat.get("multi_venue")
     if multi and multi.get("venues"):
-        venues = multi["venues"]
+        reported = multi["venues"]
     else:
-        off = "multi-venue engine off: LIVE_MIRROR_STRATEGY is not ssd-paper-ev-best"
-        venues = {
+        off = "needs the three-book engine: LIVE_MIRROR_STRATEGY=ssd-paper-ev-best on the server"
+        reported = {
             "kalshi": {
                 "in_live_venues": True,
                 "client_ready": bool(beat.get("trade_key_loaded")),
-                "trading": bool(beat.get("trade_key_loaded")),
                 "problem": None if beat.get("trade_key_loaded") else beat.get("trade_key_problem"),
             },
             **{
-                venue: {
-                    "in_live_venues": False,
-                    "client_ready": False,
-                    "trading": False,
-                    "problem": off,
-                }
+                venue: {"in_live_venues": False, "client_ready": False, "problem": off}
                 for venue in ("novig", "prophetx")
             },
+        }
+    venues = {}
+    for venue in VENUES:
+        report = dict(reported.get(venue) or {})
+        allowed = bool(report.get("in_live_venues"))
+        ready = bool(report.get("client_ready"))
+        paused = str(report.get("problem") or "").startswith("paused")
+        problem = report.get("problem")
+        if problem is None and not allowed:
+            problem = f"not allowed on the server: add {venue} to LIVE_VENUES"
+        venues[venue] = {
+            **report,
+            "switched_on": venue in books,
+            "can_switch_on": allowed and ready,
+            "trading": venue in books and allowed and ready and not paused,
+            "problem": problem,
         }
     return {
         "active": bool(multi),
@@ -283,7 +310,7 @@ def live_status(session, now: datetime | None = None) -> dict[str, Any]:
             "net_pnl": _money(sum((Decimal(v) for v in settled if v is not None), Decimal(0))),
             "by_venue": by_venue(venue_rows),
         },
-        "multi_venue": multi_venue_status(heartbeat),
+        "multi_venue": multi_venue_status(heartbeat, control.read_books(session)),
         "positions": [order_dto(row) for row in open_rows],
         "recent_orders": [order_dto(row) for row in recent],
         "events": control.recent_events(session, 20),
@@ -331,6 +358,11 @@ def post_live_control(
     require_control_token(x_live_control_token)
     now = datetime.now(UTC)
     with db.session_scope() as session:
+        if request.book is not None:
+            control.set_book(
+                session, request.book, request.on, actor=request.actor, note=request.note, now=now
+            )
+            return live_status(session, now)
         if request.armed:
             ready, reason = executor_readiness(control.read_heartbeat(session), now)
             if not ready:
