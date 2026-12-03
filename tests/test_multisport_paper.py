@@ -69,7 +69,8 @@ def test_ncaab_source_payload_normalizes_with_overtime_semantics():
     event = copy.deepcopy(
         json.loads(Path("tests/fixtures/owls_response.json").read_text())["data"][0]
     )
-    event.update(sport_key="basketball_ncaab", league="NCAAB")
+    # Pinnacle labels men's college basketball "NCAA" (observed 2026-12-02), not "NCAAB".
+    event.update(sport_key="basketball_ncaab", league="NCAA")
 
     quotes, failures = normalize(
         [event],

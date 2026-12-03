@@ -283,6 +283,25 @@ INFERRED: dict[str, str] = {
     "Wisconsin Badgers": "Wisconsin",
 }
 
+# NCAAB: Pinnacle lists college basketball by abbreviated school, not "School Mascot"
+# ("Murray St", "C Arkansas", "Miami"). Reviewed 2026-12-02 against the 52 Pinnacle names of
+# that night's feed, Novig's 271 open NCAAB names and ProphetX's 48. The venue spells "State"
+# out, which ``venue_name`` applies to every Pinnacle "X St".
+NCAAB_VERIFIED: dict[str, str] = {
+    # the venue name appears in Novig's or ProphetX's NCAAB listing that day
+    "E Illinois": "Eastern Illinois",
+    "FAU": "Florida Atlantic",
+    "FIU": "Florida International",
+    "Hou Christian": "Houston Christian",
+    "Miami": "Miami Florida",  # ProphetX and Novig; Miami (OH) is "Miami Ohio"
+    "Southern Miss": "Southern Mississippi",
+}
+NCAAB_INFERRED: dict[str, str] = {
+    # school not listed by either venue that day; the venue convention (full school name)
+    "AR-Pine Bluff": "Arkansas-Pine Bluff",
+    "C Arkansas": "Central Arkansas",
+}
+
 COLLEGE_LEAGUES = ("NCAAF", "NCAAB")
 COLLEGE_ALIASES: dict[str, str] = {**INFERRED, **VERIFIED}
 # Same school, two Pinnacle spellings (league or division naming).
@@ -292,4 +311,16 @@ SHARED_VENUE_NAMES = {"Morehead State"}
 def venue_aliases() -> dict[str, dict[str, str]]:
     """``{league: {Pinnacle name: venue name}}`` for Novig and ProphetX (same school names)."""
 
-    return {league: dict(COLLEGE_ALIASES) for league in COLLEGE_LEAGUES}
+    tables = {league: dict(COLLEGE_ALIASES) for league in COLLEGE_LEAGUES}
+    tables["NCAAB"].update({**NCAAB_INFERRED, **NCAAB_VERIFIED})
+    return tables
+
+
+def venue_name(league: str, pinnacle: str, aliases: dict[str, dict[str, str]]) -> str | None:
+    """The Novig/ProphetX name for a Pinnacle participant: the reviewed table, then (NCAAB
+    only) Pinnacle's "X St" spelled "X State"; None when neither applies (exact names only)."""
+
+    alias = aliases.get(league, {}).get(pinnacle)
+    if alias is None and league == "NCAAB" and pinnacle.endswith(" St"):
+        alias = pinnacle[:-3] + " State"
+    return alias
