@@ -63,7 +63,7 @@ from nfr.live.executor import (
     risk_snapshot,
     unconfirmed_orders,
 )
-from nfr.live.venue import VenueError, VenueRefusal, executable_offer, order_for_contract
+from nfr.live.venue import VenueError, executable_offer, order_for_contract
 from nfr.paper_best import BEST_STRATEGY_ID
 from nfr.paper_demo import contract_side_for, venue_game_key
 from nfr.persistence import db
@@ -74,7 +74,7 @@ from nfr.venues.fees import VenueFees, fee_for, settlement_fee
 
 logger = logging.getLogger(__name__)
 
-MULTI_EXECUTOR_VERSION = "live-best-0.2.0"
+MULTI_EXECUTOR_VERSION = "live-best-0.3.0"
 # ProphetX is sent without a pre-send book read, so its paper quote must be recent.
 PROPHETX_MAX_QUOTE_AGE_SECONDS = Decimal(30)
 NOVIG_CONFIRM_POLLS = 10  # x 0.5 s
@@ -90,6 +90,10 @@ FEE_TOLERANCE = Decimal("0.01")
 NOVIG_LOCATION_HELP = (
     "Novig's location check failed (451): open the Novig app on your phone so it "
     "geolocates (Novig needs a check at least every 3 days to place orders)"
+)
+NOVIG_BALANCE_HELP = (
+    "Novig refused the order for insufficient balance: add funds to the sillysportsdash-live "
+    "subaccount in Novig (Novig is skipped meanwhile; the other books keep trading)"
 )
 NOVIG_CONFIRM_SPACING = 0.5
 PROPHETX_CONFIRM_POLLS = 8  # x ~1.1 s (paced per endpoint by the trader)
@@ -153,10 +157,29 @@ def _game_key(venue: str, ticker: str | None, settlement_ref: str | None) -> str
     return venue_game_key(ticker if venue == KALSHI else settlement_ref)
 
 
+def _same_line(a: Any, b: Any) -> bool:
+    """Two market lines (strikes) are the same line; both absent counts (moneyline)."""
+
+    if a in (None, "") and b in (None, ""):
+        return True
+    left, right = _dec(a), _dec(b)
+    return left is not None and right is not None and left == right
+
+
 def option_from_summary(
-    summary: dict, *, selection: str, yes_side: str | None
+    summary: dict,
+    *,
+    selection: str,
+    yes_side: str | None,
+    market_type: str | None = None,
+    strike: Any = None,
 ) -> VenueOption | None:
-    """A qualified paper alternative (``Candidate.summary``) as a venue option, or None."""
+    """A qualified paper alternative (``Candidate.summary``) as a venue option, or None.
+
+    Only the SAME bet as the paper trade counts: same side, same market type and same line.
+    The paper strategy records every candidate on the event (moneyline, spreads and totals at
+    every line); an Under 219.5 is not an Under 221.5 and must never be bought in its place.
+    """
 
     if not summary.get("qualified"):
         return None
@@ -167,6 +190,10 @@ def option_from_summary(
         return None
     if str(summary.get("side") or "").upper() != str(selection).upper():
         return None  # a different outcome of the event: not this signal's position
+    if str(summary.get("market_type") or "").upper() != str(market_type or "").upper():
+        return None  # a spread or total is not the moneyline (and vice versa)
+    if not _same_line(summary.get("strike"), strike):
+        return None  # same market type at another line: a different bet
     return VenueOption(
         venue=venue,
         ticker=str(ticker),
@@ -179,6 +206,7 @@ def option_from_summary(
         paper_fee_per_contract=fee,
         liquidity=_dec(summary.get("liquidity")),
         game_key=_game_key(venue, str(ticker), summary.get("settlement_ref_ticker")),
+        quote_age_seconds=_dec(summary.get("venue_quote_age_seconds")),
     )
 
 
@@ -367,7 +395,13 @@ def trade_options(trade, market) -> list[VenueOption]:
             )
         )
     for summary in trade.entry_alternatives or []:
-        option = option_from_summary(summary, selection=trade.selection, yes_side=market.yes_side)
+        option = option_from_summary(
+            summary,
+            selection=trade.selection,
+            yes_side=market.yes_side,
+            market_type=market.market_type,
+            strike=market.strike,
+        )
         if option is not None and option.venue != venue:
             options.append(option)
     return options
@@ -534,8 +568,8 @@ def apply_regrade(row: LiveOrderRow, result: Settlement, now: datetime) -> int:
     )
     row.error = f"{row.error} | {note}" if row.error else note
     row.market_result, row.payout, row.fees, row.net_pnl = result.result, payout, fees, new_pnl
-    if new_pnl < old_pnl:
-        row.settled_at = now  # the extra loss counts toward today's daily limit
+    # settled_at stays: the change (correction "at" now) counts toward today's realized P&L
+    # (nfr.live.executor.realized_pnl_today), the old result stays on its own day.
     return 1
 
 
@@ -556,6 +590,9 @@ class MultiVenueExecutor:
     last_error: str | None = None
     problems: dict[str, str] = field(default_factory=dict)  # why a venue client is absent
     paused: dict[str, tuple[datetime, str]] = field(default_factory=dict)  # until, why
+    # Last time a venue refused for the owner's location (Novig 451): shown on the website.
+    location_failed_at: dict[str, datetime] = field(default_factory=dict)
+    pause_kinds: dict[str, str] = field(default_factory=dict)  # location | balance
     # Books the owner switched on (nfr.live.control.read_books), re-read every trading cycle.
     books: frozenset[str] = control.DEFAULT_BOOKS
     version: str = MULTI_EXECUTOR_VERSION
@@ -569,6 +606,23 @@ class MultiVenueExecutor:
 
     def _count(self, key: str) -> None:
         self.counters[key] = self.counters.get(key, 0) + 1
+
+    def pause_for_location(self, venue: str, now: datetime) -> None:
+        """The venue refused because of the owner's location (Novig 451): skip it for
+        ``VENUE_PAUSE``; the other books keep trading. Never an order error."""
+
+        self.paused[venue] = (now + VENUE_PAUSE, NOVIG_LOCATION_HELP)
+        self.pause_kinds[venue] = "location"
+        self.location_failed_at[venue] = now
+        self._count("location_pauses")
+
+    def pause_for_balance(self, venue: str, now: datetime) -> None:
+        """Novig refused for insufficient balance (it has no balance read we may sign): skip it
+        for ``VENUE_PAUSE`` and say why; never an order error."""
+
+        self.paused[venue] = (now + VENUE_PAUSE, NOVIG_BALANCE_HELP)
+        self.pause_kinds[venue] = "balance"
+        self._count("balance_pauses")
 
     def enabled(self, now: datetime | None = None) -> frozenset[str]:
         """Books switched on by the owner, allowed in LIVE_VENUES, with a client, not paused."""
@@ -602,7 +656,10 @@ class MultiVenueExecutor:
         for venue in VENUE_ORDER:
             pause = self.paused.get(venue)
             paused = pause is not None and pause[0] > now
+            located = self.location_failed_at.get(venue)
             out[venue] = {
+                "pause_kind": self.pause_kinds.get(venue) if paused else None,
+                "location_failed_at": located.isoformat() if located else None,
                 "switched_on": venue in self.books,
                 "in_live_venues": venue in wanted,
                 "client_ready": clients[venue],
@@ -678,6 +735,10 @@ class MultiVenueExecutor:
         balance = None
         if reason is None and chosen.option.venue == KALSHI:
             balance, reason = await self._kalshi_funds(signal, chosen, now)
+        elif reason is None and chosen.option.venue == PROPHETX:
+            # Novig: no balance read is signable (nfr.safety forbids subaccount routes); a
+            # refusal for insufficient balance pauses Novig instead (_send_exchange).
+            balance, reason = await self._prophetx_funds(now)
         with self._session() as session:
             current = control.read_control(session)
             if not current.armed or current.armed_at != state.armed_at:
@@ -723,6 +784,21 @@ class MultiVenueExecutor:
             reason=None,
         )
         return await self.kalshi.shard_check(kalshi_signal, plan)
+
+    async def _prophetx_funds(self, now: datetime) -> tuple[Decimal | None, str | None]:
+        """ProphetX's balance before sending (an allowed GET)."""
+
+        try:
+            balance = await self.prophetx.balance()
+        except VenueError as error:
+            if error.auth:
+                self.kalshi._disarm(
+                    f"ProphetX refused the trade key reading the balance: {error}", now
+                )
+            return None, f"could not read the ProphetX balance: {error}"
+        if balance is None:
+            return None, "ProphetX balance unreadable"
+        return balance, None
 
     @staticmethod
     def _risk_reason(snapshot: limits.RiskSnapshot, size: LiveSize) -> str | None:
@@ -814,7 +890,6 @@ class MultiVenueExecutor:
             "ticker": option.ticker,
             "price": str(option.ask),
             "contracts": str(size.contracts),
-            "sent": True,
         }
         name = "Novig" if option.venue == NOVIG else "ProphetX"
         try:  # built before anything is sent: a malformed order is a plain rejection
@@ -835,8 +910,14 @@ class MultiVenueExecutor:
                 )
                 order.body()
         except (ValueError, ArithmeticError) as error:
-            refusal = VenueRefusal(f"order not built, nothing sent: {error}", status=None)
-            return self.kalshi._submission_failed(row, refusal, now, result, name)
+            # Nothing was sent: a skip, never an order error or a sent order.
+            reason = f"order not built, nothing sent: {error}"
+            with self._session() as session:
+                stored = session.get(LiveOrderRow, row.live_order_id)
+                stored.status, stored.error, stored.fills_reconciled = "skipped", reason, True
+            self._count("skipped")
+            return {**result, "reason": reason}
+        result["sent"] = True
         try:
             if option.venue == NOVIG:
                 order_id = await self.novig.create_order(order)
@@ -847,9 +928,14 @@ class MultiVenueExecutor:
                 response = {"order_id": order_id, "status": first.status}
         except VenueError as error:
             if option.venue == NOVIG and error.status == 451:
-                self.paused[NOVIG] = (
-                    now + VENUE_PAUSE,
-                    NOVIG_LOCATION_HELP,
+                self.pause_for_location(NOVIG, now)
+                return self.kalshi._submission_failed(
+                    row, error, now, result, name, count_error=False
+                )
+            if option.venue == NOVIG and getattr(error, "code", None) == "INSUFFICIENT_BALANCE":
+                self.pause_for_balance(NOVIG, now)
+                return self.kalshi._submission_failed(
+                    row, error, now, result, name, count_error=False
                 )
             return self.kalshi._submission_failed(row, error, now, result, name)
         except Exception as error:  # noqa: BLE001 - anything else after sending is ambiguous
@@ -884,6 +970,9 @@ class MultiVenueExecutor:
                         continue  # replica lag right after the 201
                     self.last_error = f"novig order {order_id}: {error}"
                     break
+                except Exception as error:  # noqa: BLE001 - read again next cycle
+                    self.last_error = f"novig order {order_id}: {type(error).__name__}: {error}"
+                    break
                 if state.terminal:
                     break
             if state is None or not state.terminal:
@@ -896,7 +985,7 @@ class MultiVenueExecutor:
                 try:
                     fills = await self.novig.fills(order_id=order_id)
                     positions = await self.novig.positions()
-                except VenueError as error:
+                except Exception as error:  # noqa: BLE001 - read again next cycle
                     self.last_error = f"novig fills/positions: {error}"
                     return {"status": "acknowledged"}  # read again next cycle
                 filled_qty = state.qty - state.remaining
@@ -926,6 +1015,9 @@ class MultiVenueExecutor:
                 if error.status == 404:
                     continue  # the reporting copy lags a few seconds
                 self.last_error = f"prophetx order {order_id}: {error}"
+                break
+            except Exception as error:  # noqa: BLE001 - read again next cycle
+                self.last_error = f"prophetx order {order_id}: {type(error).__name__}: {error}"
                 break
             if state.done:
                 break
@@ -1120,7 +1212,7 @@ class MultiVenueExecutor:
         A venue can grade a market again after it settled (a stat correction, a void): Novig
         marks the position ``resettled``, ProphetX rewrites ``winning_status``/``fee`` in place.
         A changed result is written as a correction (old and new kept). A correction that lowers
-        P&L moves ``settled_at`` to now so the loss counts toward today's daily limit.
+        P&L counts its change (not the new total) toward today's daily limit.
         """
 
         with self._session() as session:
@@ -1206,8 +1298,18 @@ class MultiVenueExecutor:
         for live_order_id in unknown[:2]:
             try:
                 done += await self.resolve_unknown(live_order_id, now)
-            except VenueError as error:
+            except Exception as error:  # noqa: BLE001 - the order stays unclear and blocking
                 self.last_error = f"lookup {live_order_id}: {error}"
+                # Say so on the order (once): it blocks every book until it can be looked up.
+                note = "lookup failing; trading stays blocked until the venue can be read"
+                with self._session() as session:
+                    row = session.get(LiveOrderRow, live_order_id)
+                    if row is not None and note not in (row.error or ""):
+                        row.error = (
+                            f"{row.error} | {note}: {error}"[:500]
+                            if row.error
+                            else (f"{note}: {error}"[:500])
+                        )
         for live_order_id, submitted in pending[:3]:
             outcome = await self.confirm(live_order_id, now)
             if outcome.get("status") != "acknowledged":

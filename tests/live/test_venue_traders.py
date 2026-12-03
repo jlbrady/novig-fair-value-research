@@ -441,3 +441,70 @@ async def test_prophetx_order_history_lookup():
     method, url, kw = http.calls[0]
     assert method == "GET" and url.endswith("/v4/mm/get_order_history")
     assert kw["params"] == {"from": 1_765_000_000, "limit": 100}
+
+
+# -- review fixes (2026-12-03) --------------------------------------------------------------
+
+
+async def test_novig_401_on_create_is_a_key_refusal_not_an_unclear_order():
+    client, _ = trader(Response(401, {"code": "INVALID_SIGNATURE"}))
+    with pytest.raises(VenueRefusal) as caught:
+        await client.create_order(order())
+    assert caught.value.ambiguous is False and caught.value.auth is True
+    client, _ = trader(Response(401, None, "unauthorized"))  # no body: still a refusal
+    with pytest.raises(VenueRefusal):
+        await client.create_order(order())
+
+
+def test_novig_order_without_remaining_is_unreadable():
+    # docs.novig.com Order schema: `remaining` is required. Absent must never mean "filled".
+    with pytest.raises(VenueError):
+        nv.parse_order({"orderId": "x", "status": "FILLED", "qty": 1, "price": "0.5"})
+
+
+class FailingSession(Session):
+    async def bearer(self):
+        raise RuntimeError("login HTTP 500")
+
+
+async def test_prophetx_login_failure_before_sending_is_a_refusal_and_nothing_is_posted():
+    http = Http()
+    client = px.ProphetXTrader(http, FailingSession(), sleep=no_sleep)
+    with pytest.raises(VenueRefusal) as caught:
+        await client.create_order(px_order())
+    assert caught.value.ambiguous is False and "nothing sent" in str(caught.value)
+    assert http.calls == []
+    with pytest.raises(VenueError):  # reads: a plain venue error the engine already handles
+        await client.order("o1")
+
+
+async def test_prophetx_open_order_read_without_open_quantity_is_unreadable():
+    answer = {"data": {"order_id": "o1", "status": "open", "filled_quantity": 0}}
+    client, _, _ = px_trader(Response(200, answer))
+    with pytest.raises(VenueError):
+        await client.order("o1")
+    # The submit answer (first state) may omit it: still readable there.
+    state = px.parse_order({"data": {"order": {"order_id": "o1", "status": "inactive"}}})
+    assert state.status == "inactive" and not state.done
+
+
+async def test_prophetx_concurrent_callers_share_one_login():
+    import asyncio
+
+    from nfr.venues.prophetx import ProphetXReader
+
+    logins = []
+
+    class LoginHttp:
+        async def post(self, url, **kw):
+            logins.append(url)
+            await asyncio.sleep(0)
+            return Response(
+                200, {"data": {"access_token": f"t{len(logins)}", "access_expire_time": 9e12}}
+            )
+
+    reader = ProphetXReader(
+        LoginHttp(), {"access_key": "a", "secret_key": "s"}, sleep=no_sleep, clock=lambda: 1.0
+    )
+    tokens = await asyncio.gather(*(reader.bearer() for _ in range(5)))
+    assert len(logins) == 1 and set(tokens) == {"t1"}

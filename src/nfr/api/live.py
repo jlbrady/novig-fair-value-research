@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field, StrictBool, model_validator
 from sqlalchemy import select
 
 from nfr.live import control, limits
-from nfr.live.executor import orders_today, risk_snapshot
+from nfr.live.executor import OPEN_STATUSES, orders_today, risk_snapshot
 from nfr.persistence import db
 from nfr.persistence.models import LiveOrderRow
 from nfr.safety import EXECUTION_MODE
@@ -134,7 +134,8 @@ def multi_venue_status(heartbeat: dict | None, books: frozenset[str]) -> dict[st
         off = "needs the three-book engine: LIVE_MIRROR_STRATEGY=ssd-paper-ev-best on the server"
         reported = {
             "kalshi": {
-                "in_live_venues": True,
+                # older heartbeats lack live_venues: Kalshi was the only venue then
+                "in_live_venues": "kalshi" in beat.get("live_venues", ["kalshi"]),
                 "client_ready": bool(beat.get("trade_key_loaded")),
                 "problem": None if beat.get("trade_key_loaded") else beat.get("trade_key_problem"),
             },
@@ -202,8 +203,7 @@ def live_status(session, now: datetime | None = None) -> dict[str, Any]:
         for row in session.scalars(
             select(LiveOrderRow)
             .where(
-                (LiveOrderRow.position_status == "open")
-                | (LiveOrderRow.status.in_(("pending_submit", "unknown")))
+                (LiveOrderRow.position_status == "open") | (LiveOrderRow.status.in_(OPEN_STATUSES))
             )
             .order_by(LiveOrderRow.scheduled_start)
         ).all()

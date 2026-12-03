@@ -127,6 +127,8 @@ class Candidate:
                 "ask_american": row.get("ask_american"),
                 "yes_side": row.get("yes_side"),
                 "settlement_ref_ticker": row.get("settlement_ref_ticker"),
+                # ProphetX quotes must be fresh to trade live (multi_venue.live_size).
+                "venue_quote_age_seconds": row.get("venue_quote_age_seconds"),
             }
         )
         return data
