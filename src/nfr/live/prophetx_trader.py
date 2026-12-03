@@ -188,12 +188,15 @@ class ProphetXTrader:
         self._last: dict[str, float] = {}
 
     async def _pace(self, endpoint: str) -> None:
+        """Space requests per endpoint. Each caller reserves its slot before sleeping, so two
+        concurrent callers (the balance task and an order's balance check) never send at once."""
+
+        now = time.monotonic()
         last = self._last.get(endpoint)
-        if last is not None:
-            wait = REQUEST_SPACING_SECONDS - (time.monotonic() - last)
-            if wait > 0:
-                await self._sleep(wait)
-        self._last[endpoint] = time.monotonic()
+        slot = now if last is None else max(now, last + REQUEST_SPACING_SECONDS)
+        self._last[endpoint] = slot
+        if slot > now:
+            await self._sleep(slot - now)
 
     async def _token(self, *, before_send: bool = False) -> str:
         """The shared session token. A failed login is a ``VenueError``; before an order it is
