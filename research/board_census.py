@@ -889,8 +889,13 @@ async def _venue_and_best_step(
     best_runs,
     step_errors,
     index,
+    novig_task=None,
 ):
-    """Paper-only venues and the best-venue strategy; failures never touch the Kalshi steps."""
+    """Paper-only venues and the best-venue strategy; failures never touch the Kalshi steps.
+
+    ``novig_task``: the Novig reads, already started when the scan was scored so they run
+    while the Kalshi rows are stored (latency: the best-venue decision used to wait ~10 s).
+    """
 
     from nfr.paper_best import process_best
     from nfr.venues.fees import load_venue_fees
@@ -902,7 +907,11 @@ async def _venue_and_best_step(
     venue_summary = {"outcomes": []}
     try:
         if "novig" in venues:
-            collected = await collect_novig(NovigClient(http, store), budget, pairs, errors)
+            collected = (
+                await novig_task
+                if novig_task is not None
+                else await collect_novig(NovigClient(http, store), budget, pairs, errors)
+            )
             vrows = novig_rows(
                 pairs, collected, scored_at, risk, load_venue_fees()["novig"], list(rows)
             )
@@ -928,15 +937,16 @@ async def _venue_and_best_step(
         vrows, venue_summary = [], {"outcomes": []}
     if best and stored_summary is not None:
         try:
-            best_runs.append(
-                await asyncio.to_thread(
-                    process_best,
-                    list(rows) + list(vrows),
-                    list(stored_summary["outcomes"]) + list(venue_summary["outcomes"]),
-                    now=scored_at,
-                    database_url=database_url,
-                )
+            outcome = await asyncio.to_thread(
+                process_best,
+                list(rows) + list(vrows),
+                list(stored_summary["outcomes"]) + list(venue_summary["outcomes"]),
+                now=scored_at,
+                database_url=database_url,
             )
+            best_runs.append(outcome)
+            if (outcome or {}).get("opened"):
+                wakeup.notify()  # the live executor mirrors this strategy: send it now
         except Exception as error:  # noqa: BLE001
             message = f"{type(error).__name__}: {str(error)[:160]}"
             best_runs.append({"error": message})
@@ -1100,6 +1110,16 @@ async def run(
                 row["poll_started_at"] = started.isoformat()
             all_rows += rows
             await asyncio.to_thread(append_rows, rows)
+            # Start the Novig reads now (GET, paced) so they run while the Kalshi rows are
+            # stored; the best-venue step awaits them right after (latency, 2026-12-03).
+            novig_task = None
+            if persist and "novig" in venues:
+                from nfr.venues.novig import NovigClient
+                from research.venue_census import collect_novig
+
+                novig_task = asyncio.create_task(
+                    collect_novig(NovigClient(http, store), budget, pairs, errors)
+                )
             fast_rows: set[int] = set()
             if persist and paper:
                 fast_rows = await _fast_paper_step(
@@ -1120,6 +1140,33 @@ async def run(
                     message = f"{type(error).__name__}: {str(error)[:160]}"
                     stored.append({"error": message})
                     step_errors.append({"poll": index, "step": "persist", "error": message})
+                # The best-venue strategy (mirrored by the live executor) decides first, right
+                # after the rows are stored: the sweep, the full Kalshi paper pass and the
+                # maker step don't feed it and used to delay it by ~10 s.
+                if venues or best:
+                    try:
+                        await _venue_and_best_step(
+                            http,
+                            store,
+                            budget,
+                            pairs,
+                            rows,
+                            stored_summary,
+                            scored_at,
+                            risk,
+                            venues,
+                            best,
+                            database_url,
+                            errors,
+                            venue_runs,
+                            best_runs,
+                            step_errors,
+                            index,
+                            novig_task=novig_task,
+                        )
+                    finally:
+                        if novig_task is not None and not novig_task.done():
+                            novig_task.cancel()
                 # Lines that stop being observed (a withdrawn Pinnacle alternate, a market
                 # that delists) never get a row that moves them out of "active", and nothing
                 # else expires opportunities whose event has started. Sweep both every cycle.
@@ -1179,25 +1226,6 @@ async def run(
                             message = f"{type(error).__name__}: {str(error)[:160]}"
                             maker_cycles.append({"error": message})
                             step_errors.append({"poll": index, "step": "maker", "error": message})
-                if venues or best:
-                    await _venue_and_best_step(
-                        http,
-                        store,
-                        budget,
-                        pairs,
-                        rows,
-                        stored_summary,
-                        scored_at,
-                        risk,
-                        venues,
-                        best,
-                        database_url,
-                        errors,
-                        venue_runs,
-                        best_runs,
-                        step_errors,
-                        index,
-                    )
                 if paper:
                     from nfr.paper_best import BEST_STRATEGY_ID
 

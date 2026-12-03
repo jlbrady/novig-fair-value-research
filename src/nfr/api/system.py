@@ -38,7 +38,7 @@ MEMORY_WARN_PERCENT = 15  # available
 MEMORY_CRITICAL_PERCENT = 5
 DISK_WARN_BYTES = 8 * 10**9
 DISK_CRITICAL_BYTES = 4 * 10**9  # disk_guard.sh pauses the runner at 3 GB
-DISK_DAYS_WARN = 14
+DISK_DAYS_WARN = 7  # owner 2026-12-03: warn at an estimated 7 days or less (was 14)
 DISK_DAYS_CRITICAL = 5
 LOG_LINES_WARN = 3_000  # per 5 minutes; normal is ~150
 LOG_LINES_CRITICAL = 30_000  # the ENOSPC loop logged ~300,000
@@ -550,7 +550,7 @@ def _storage_checks(
             "critical"
             if free < DISK_CRITICAL_BYTES or (days is not None and days < DISK_DAYS_CRITICAL)
             else "warn"
-            if free < DISK_WARN_BYTES or (days is not None and days < DISK_DAYS_WARN)
+            if free < DISK_WARN_BYTES or (days is not None and round(days) <= DISK_DAYS_WARN)
             else "ok"
         )
         rate = forecast.get("bytes_per_day")

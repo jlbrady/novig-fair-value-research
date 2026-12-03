@@ -70,3 +70,68 @@ def test_remaining_scan_refuses_misaligned_outcomes():
         remaining_scan([{}, {}], {"outcomes": [{}]}, {0})
     rows = [{"a": 1}, {"b": 2}]
     assert remaining_scan(rows, {"outcomes": [{}, {}]}, set()) == (rows, {"outcomes": [{}, {}]})
+
+
+async def _best_step(rows, stored, *, venues=(), novig_task=None):
+    from research.board_census import _venue_and_best_step
+
+    errors, venue_runs, best_runs, step_errors = [], [], [], []
+    await _venue_and_best_step(
+        None, None, None, {}, rows, stored, NOW, None, venues, True, None,
+        errors, venue_runs, best_runs, step_errors, 0, novig_task=novig_task,
+    )  # fmt: skip
+    return best_runs, step_errors
+
+
+async def test_a_best_venue_entry_wakes_the_live_executor(tmp_path, monkeypatch):
+    """The executor mirrors ssd-paper-ev-best: an entry must wake it at once (it used to wait
+    for its 5 s poll, 2026-12-03 latency review)."""
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    rows = scan()
+    best_runs, step_errors = await _best_step(rows, persist_scan_rows(rows))
+    assert step_errors == [] and best_runs[0]["opened"] == 1
+    assert wakeup.stamp(tmp_path) is not None
+
+
+async def test_the_best_step_uses_the_prefetched_novig_reads(tmp_path, monkeypatch):
+    import asyncio
+
+    import research.venue_census as census
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+
+    async def never(*args, **kwargs):  # the step must not read Novig a second time
+        raise AssertionError("collect_novig called again")
+
+    seen = []
+    monkeypatch.setattr(census, "collect_novig", never)
+    monkeypatch.setattr(
+        census, "novig_rows", lambda pairs, collected, *a: seen.append(collected) or []
+    )
+
+    async def prefetched():
+        return {"from": "prefetch"}
+
+    rows = scan()
+    task = asyncio.create_task(prefetched())
+    best_runs, step_errors = await _best_step(
+        rows, persist_scan_rows(rows), venues=("novig",), novig_task=task
+    )
+    assert step_errors == [] and seen == [{"from": "prefetch"}]
+    assert best_runs[0]["opened"] == 1
+
+
+def test_the_best_step_runs_before_the_sweep_the_full_paper_pass_and_maker():
+    """Order inside the runner's cycle: store -> best venue -> sweep -> paper -> maker."""
+
+    import inspect
+
+    import research.board_census as census
+
+    source = inspect.getsource(census.run)
+    best = source.index("await _venue_and_best_step(")
+    assert source.index("persist_scan_rows, rows, database_url=database_url") < best
+    for later in ("_sweep_silent_opportunities", "process_maker_cycle,", "rest_rows, rest_summary"):
+        assert best < source.index(later), later
+    assert source.index("novig_task = asyncio.create_task(") < source.index("_fast_paper_step(")
