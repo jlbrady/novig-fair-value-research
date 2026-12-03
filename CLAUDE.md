@@ -27,5 +27,5 @@ Read `docs/SAFETY.md` and `docs/LIVE_TRADING.md` first; server procedures are in
 - Never fabricate or alter results; flag bad data instead of deleting it.
 - Report results with sample sizes and say plainly when evidence is insufficient.
 
-Deploys: `scripts/deploy.sh` after stopping `executor runner` on the server (`docs/SERVER_OPERATIONS.md` §6). Tests: `.venv/bin/python -m pytest -q`, lint with
+Deploys: `scripts/deploy.sh` (it disarms real money and stops `executor runner` itself; `docs/SERVER_OPERATIONS.md` §6). Tests: `.venv/bin/python -m pytest -q`, lint with
 `ruff check . && ruff format --check .`.

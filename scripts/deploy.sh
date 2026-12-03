@@ -2,17 +2,23 @@
 # Deploy a committed ref (default origin/main) to the production server.
 #
 #   scripts/deploy.sh                 # api + runner + executor from origin/main
-#   SERVICES=api scripts/deploy.sh    # API only; the runner keeps cycling
+#   SERVICES=api scripts/deploy.sh    # rebuild the API only (runner + executor still pause
+#                                     # for the backup, then restart on their images)
 #   scripts/deploy.sh <git-ref>       # a specific commit (e.g. for rollback)
 #   VERIFY_ONLY=1 scripts/deploy.sh   # only run the post-deploy health checks
 #
-# Steps: back up the database, runner state and current source on the server, keeping the
-# newest KEEP_BACKUPS (default 3) of each deploy-backup kind (owner-approved 2026-11-14; other
+# Steps: record the deploy in data/ops/deploy.json (the System page reads it, so the stopped
+# containers, the gzip and the backup's disk use show as "paused for deploy", not faults); turn
+# real money off and stop the executor and runner (their writes restart SQLite's online
+# backup, which then never finishes); back up the database, runner state and current source
+# on the server, keeping the newest KEEP_BACKUPS (default 3) of each deploy-backup kind (owner-approved 2026-11-14; other
 # files in backups/ are never touched). The database backup is gzipped (a 7.5 GB store was
 # 5.7 GB per plain copy on 2026-11-18), and the deploy aborts before it if the plain copy would
 # leave less than MIN_FREE_BYTES free. rsync a clean
 # `git archive` of the ref (never data/, secrets/, .env or backups/); rebuild while the runner
-# is idle between cycles; verify the API and that the runner completes two more cycles.
+# is stopped; start every service again; verify the API and that the runner completes two more
+# cycles; record the outcome. If any step fails, the runner and executor are started again on
+# the images they had (real money stays off) and the deploy is recorded as failed.
 set -euo pipefail
 
 REF="${1:-origin/main}"
@@ -49,10 +55,57 @@ cd "$(git rev-parse --show-toplevel)"
 git fetch -q origin
 COMMIT="$(git rev-parse --short "$REF")"
 RELEASE="$(mktemp -d)"
-trap 'rm -rf "$RELEASE"' EXIT
+STARTED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+MARKED=""
+COMPOSE="docker compose -f docker-compose.backend.yml"
+
+# Write data/ops/deploy.json; a finished or failed deploy is also appended to deploys.jsonl
+# (newest 100 kept). JSON is built here and sent on stdin, so no quoting crosses SSH.
+mark() {
+  python3 -c 'import json,sys
+state, commit, services, started, finished = sys.argv[1:6]
+print(json.dumps({"state": state, "commit": commit, "services": services,
+                  "started_at": started, "finished_at": finished or None}))' \
+    "$1" "$COMMIT" "$SERVICES" "$STARTED" "${2:-}" |
+    "${SSH[@]}" "cd $ROOT; mkdir -p data/ops
+      cat > data/ops/deploy.json.tmp && mv data/ops/deploy.json.tmp data/ops/deploy.json
+      if [ $1 != running ]; then
+        cat data/ops/deploy.json >> data/ops/deploys.jsonl
+        tail -n 100 data/ops/deploys.jsonl > data/ops/deploys.jsonl.tmp
+        mv data/ops/deploys.jsonl.tmp data/ops/deploys.jsonl
+      fi"
+}
+
+on_exit() {
+  local code=$?
+  rm -rf "$RELEASE"
+  [ -n "$MARKED" ] || return 0
+  if [ $code -ne 0 ]; then
+    echo "deploy FAILED (exit $code): starting the runner and executor again on their images" >&2
+    "${SSH[@]}" "cd $ROOT; $COMPOSE start executor runner" >&2 || true
+    mark failed "$(date -u +%Y-%m-%dT%H:%M:%SZ)" || true
+  else
+    mark finished "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  fi
+}
+trap on_exit EXIT
+
 git archive "$REF" | tar -x -C "$RELEASE"
 echo "$COMMIT" > "$RELEASE/DEPLOYED_COMMIT"
 echo "deploying $COMMIT ($REF) -> $HOST:$ROOT [$SERVICES]"
+
+mark running
+MARKED=1
+
+# Real money off, then stop the writers once the runner is idle between cycles
+# (docs/SERVER_OPERATIONS.md §6). A failed disarm aborts the deploy before anything stops.
+"${SSH[@]}" "set -e; cd $ROOT
+  if [ -n \"\$($COMPOSE ps -q --status running executor)\" ]; then
+    $COMPOSE exec -T executor kalshi-research live-disarm --reason deploy
+  fi
+  status() { python3 -c \"import json;print(json.load(open('data/runner/live/heartbeat.json'))['status'])\"; }
+  for i in \$(seq 1 75); do [ \"\$(status)\" = waiting_interval ] && break; sleep 4; done
+  $COMPOSE stop executor runner"
 
 "${SSH[@]}" "set -e; cd $ROOT; T=\$(date -u +%Y%m%dT%H%M%SZ); mkdir -p backups
   # The plain .backup copy needs the database's size free until it is gzipped (~4:1).
@@ -73,10 +126,9 @@ rsync -a -e "ssh -i $KEY" --exclude data --exclude secrets --exclude .env --excl
   "$RELEASE/" "$HOST:$ROOT/"
 
 "${SSH[@]}" "set -e; cd $ROOT
-  status() { python3 -c \"import json;print(json.load(open('data/runner/live/heartbeat.json'))['status'])\"; }
-  # Rebuild between cycles so no worker is interrupted mid-scan.
-  for i in \$(seq 1 75); do [ \"\$(status)\" = waiting_interval ] && break; sleep 4; done
-  docker compose -f docker-compose.backend.yml up -d --build $SERVICES 2>&1
+  $COMPOSE up -d --build $SERVICES 2>&1
+  # Services outside SERVICES were stopped for the backup: start them on their current images.
+  $COMPOSE start executor runner 2>&1
   install -m 0644 deploy/cron-sillysportsdash /etc/cron.d/sillysportsdash
   # Bound the Docker build cache each deploy adds to (owner-approved cleanup, 2026-12-01).
   docker builder prune -f --keep-storage 2GB >/dev/null 2>&1 || true"

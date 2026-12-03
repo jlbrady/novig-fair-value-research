@@ -434,3 +434,156 @@ def test_the_trade_key_is_allowed_only_in_the_executor(
         assert check.status == "ok", check
     else:
         assert check.status == "critical" and expected in check.summary, check
+
+
+# -- deploys ----------------------------------------------------------------------------------
+
+
+def write_deploy(data: Path, current: dict | None, log: list[dict] | None = None) -> None:
+    (data / "ops").mkdir(parents=True, exist_ok=True)
+    if current is not None:
+        (data / "ops" / "deploy.json").write_text(json.dumps(current))
+    if log is not None:
+        (data / "ops" / "deploys.jsonl").write_text("".join(json.dumps(r) + "\n" for r in log))
+
+
+def deploying_host() -> dict:
+    """2026-12-03 04:52Z: deploy.sh stopped runner+executor and is gzipping the DB copy."""
+
+    containers = host_snapshot()["containers"]
+    for row in containers:
+        if row["service"] in ("runner", "executor"):
+            row.update(running=False, state="exited", exit_code=137)
+    return host_snapshot(
+        containers=containers,
+        top_processes=[{"pid": 1, "name": "gzip", "cpu_percent": 56.8, "container": None}],
+        disk={"total_bytes": 51 * GB, "free_bytes": 17 * GB, "used_bytes": 34 * GB},
+    )
+
+
+def deploy_history() -> list[dict]:
+    """24 h at 2.4 GB/day, then the plain 9.4 GB backup copy for the last 5 minutes."""
+
+    points = history(24, 15.0, 29 * GB, int(26.6 * GB))
+    for point in points[-5:]:
+        point["disk_free"] -= int(9.4 * GB)
+    return points
+
+
+STOPPED_RUNNER = {
+    **RUNNER,
+    "status": "waiting_interval",
+    "stale": True,
+    "heartbeat_age_seconds": 700,
+}
+STALE_INGEST = {
+    "database": "ok",
+    "last_ingest_at": {"owls_insight": iso(NOW - timedelta(minutes=12))},
+}
+
+
+def test_without_a_deploy_marker_the_same_symptoms_are_faults(tmp_path):
+    data = tmp_path / "data"
+    write_host(data, deploying_host(), deploy_history())
+    checks = by_id(build(data, health=STALE_INGEST, runner=STOPPED_RUNNER))
+    assert checks["containers"].status == "critical"
+    assert checks["system_processes"].status == "warn"
+    assert checks["runner"].status == "critical"
+    assert checks["disk"].status == "critical"  # the dip read as "full in ~1 day"
+
+
+def test_a_running_deploy_pauses_the_checks_it_affects_on_purpose(tmp_path):
+    data = tmp_path / "data"
+    write_host(data, deploying_host(), deploy_history())
+    started = NOW - timedelta(minutes=5)
+    write_deploy(
+        data,
+        {
+            "state": "running",
+            "commit": "c006e89",
+            "services": "api runner executor",
+            "started_at": iso(started),
+            "finished_at": None,
+        },
+    )
+    result = build(data, health=STALE_INGEST, runner=STOPPED_RUNNER)
+    checks = by_id(result)
+    assert checks["deploy"].status == "ok"
+    assert checks["deploy"].summary == "Deploying c006e89 · started 5 min ago"
+    for check_id in ("containers", "system_processes", "runner", "ingest_owls_insight"):
+        assert checks[check_id].status == "ok", check_id
+        assert checks[check_id].summary.startswith("Paused for deploy · ")
+    # The forecast ignores the backup's dip and counts days from the free space before it.
+    assert result.disk_forecast["bytes_per_day"] == pytest.approx(2.4 * GB, rel=0.05)
+    assert result.disk_forecast["days_until_full"] == pytest.approx(26.6 / 2.4, abs=0.3)
+    assert checks["disk"].status == "warn"  # ~11 days left is a real warning, not ~1 day
+    assert result.deploy["active"] is True
+
+
+def test_finished_deploys_leave_the_forecast_and_unpause_after_settling(tmp_path):
+    data = tmp_path / "data"
+    points = history(24, 15.0, 29 * GB, int(26.6 * GB))
+    # A deploy 6 h ago: 5 minutes of plain-copy dip, then back to the trend.
+    for point in points[-365:-360]:
+        point["disk_free"] -= int(9.4 * GB)
+    write_host(data, host_snapshot(), points)
+    finished = NOW - timedelta(hours=6)
+    row = {
+        "state": "finished",
+        "commit": "abc1234",
+        "services": "api runner executor",
+        "started_at": iso(finished - timedelta(minutes=8)),
+        "finished_at": iso(finished),
+    }
+    write_deploy(data, row, [row])
+    result = build(data)
+    checks = by_id(result)
+    assert checks["deploy"].status == "ok"
+    assert checks["deploy"].summary == "Last deploy abc1234 finished 6 h 0 min ago"
+    assert result.disk_forecast["bytes_per_day"] == pytest.approx(2.4 * GB, rel=0.05)
+
+    # Within the settle window a just-finished deploy still pauses a stale runner.
+    just = {**row, "finished_at": iso(NOW - timedelta(minutes=1))}
+    write_deploy(data, just)
+    assert by_id(build(data, runner=STOPPED_RUNNER))["runner"].status == "ok"
+    later = {**row, "finished_at": iso(NOW - timedelta(minutes=10))}
+    write_deploy(data, later)
+    assert by_id(build(data, runner=STOPPED_RUNNER))["runner"].status == "critical"
+
+
+def test_stale_and_failed_deploys_warn_and_pause_nothing(tmp_path):
+    data = tmp_path / "data"
+    write_host(data, deploying_host())
+    write_deploy(
+        data,
+        {
+            "state": "running",
+            "commit": "dead123",
+            "services": "api runner executor",
+            "started_at": iso(NOW - timedelta(hours=2)),
+            "finished_at": None,
+        },
+    )
+    checks = by_id(build(data, runner=STOPPED_RUNNER))
+    assert checks["deploy"].status == "warn"
+    assert "never finished" in checks["deploy"].summary
+    assert checks["containers"].status == "critical"
+
+    write_deploy(
+        data,
+        {
+            "state": "failed",
+            "commit": "bad4567",
+            "services": "api runner executor",
+            "started_at": iso(NOW - timedelta(minutes=30)),
+            "finished_at": iso(NOW - timedelta(minutes=20)),
+        },
+    )
+    checks = by_id(build(data, runner=STOPPED_RUNNER))
+    assert checks["deploy"].status == "warn"
+    assert checks["deploy"].summary == "Last deploy (bad4567) failed at 11:40 UTC"
+    assert checks["containers"].status == "critical"
+
+
+def test_no_deploy_record_is_ok():
+    assert system.deploy_state(Path("/nonexistent"), NOW)["active"] is False

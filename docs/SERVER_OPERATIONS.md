@@ -178,25 +178,30 @@ Healthy `live-status` when ready: `"trade_key_loaded": true`, `"server_switch": 
 
 The database backup in `scripts/deploy.sh` is SQLite's online backup, which restarts from the
 beginning whenever another connection writes. **The executor writes a heartbeat every 5 s, so
-the backup never finishes while it runs** (2026-12-01: 52 minutes, 100% CPU, aborted). Stop the
-writers first:
+the backup never finishes while it runs** (2026-12-01: 52 minutes, 100% CPU, aborted). Since
+2026-12-03 `deploy.sh` handles this itself: it turns real money off, waits for the runner to be
+idle between cycles, and stops `executor runner` before the backup. No manual step on the server.
 
 ```bash
-# [server] 1. real money off (if it was on) and let the runner finish its cycle
-docker compose -f docker-compose.backend.yml exec executor kalshi-research live-disarm --reason "deploy"
-python3 -c "import json;print(json.load(open('data/runner/live/heartbeat.json'))['status'])"
-#    repeat until it prints: waiting_interval
-docker compose -f docker-compose.backend.yml stop executor runner
-
-# [laptop] 2. deploy origin/main (backs up DB/state/source, rsyncs, rebuilds api+runner+executor,
-#    starts them, waits for two clean runner cycles)
+# [laptop] deploy origin/main: records the deploy, disarms real money, stops executor+runner,
+#   backs up DB/state/source, rsyncs, rebuilds, starts all three, waits for two clean cycles
 cd ~/projects/novig-fair-value-research && git fetch && scripts/deploy.sh
 ```
 
-`deploy.sh` starts all three services again. Re-arm from the website afterwards if real money
-was on. Expect the DB backup to take ~5–10 min (7.9 GB → ~1.4 GB gzipped) and the first
-closing-line report after an API restart to take ~10 min (the API answers 503 on that one
+Re-arm from the website afterwards if real money was on. Expect the DB backup to take ~5–10 min
+(9.4 GB → ~1.7 GB gzipped; free disk dips by the database's size until gzip finishes) and the
+first closing-line report after an API restart to take ~10 min (the API answers 503 on that one
 report meanwhile).
+
+While it runs, `data/ops/deploy.json` says `"state": "running"` and the System page shows a
+**Deploy** check ("Deploying <commit>"). Checks a deploy affects on purpose (containers, system
+processes, CPU, runner, cycle time, stored observations, providers, Owls feed) read "Paused for
+deploy" instead of warning, until 3 min after it ends, and the disk forecast skips samples taken
+during deploys. If a step fails, `deploy.sh` starts the runner and executor again on the images
+they had (real money stays off) and records the deploy as failed (the Deploy check warns for
+24 h). A "running" marker older than 45 min means `deploy.sh` died without recording its end
+(e.g. a dropped SSH session): check the containers and run `VERIFY_ONLY=1 scripts/deploy.sh`.
+Each finished or failed deploy is appended to `data/ops/deploys.jsonl` (newest 100).
 
 Options: `SERVICES="api executor" scripts/deploy.sh` (subset), `scripts/deploy.sh <commit>`
 (specific commit or rollback), `VERIFY_ONLY=1 scripts/deploy.sh` (health checks only).
@@ -224,7 +229,7 @@ variable changes need a manual Redeploy (section 3).
 
 ### Rollback
 
-`scripts/deploy.sh <previous-commit>` ([laptop]; stop executor+runner first as above). Previous
+`scripts/deploy.sh <previous-commit>` ([laptop]; it stops executor+runner itself). Previous
 versions are in `DEPLOYED_COMMIT` history, the backup names, and the git tags (`v1.0.0`, ...).
 
 ## 7. Backups and restore
