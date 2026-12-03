@@ -85,7 +85,9 @@ PROFILES = {
         "basketball_ncaab",
         "basketball",
         "INCLUDING_OVERTIME",
-        "NCAAB",
+        # Owls/Pinnacle file college basketball under league "NCAA" (as football); a
+        # league=NCAAB filter returns an empty feed (available: false) on every poll.
+        "NCAA",
         None,
         ("h2h", "spreads", "totals"),
         "KXNCAAMBGAME",
@@ -255,6 +257,35 @@ ALIASES = {
 }
 
 
+# NCAAB: Pinnacle (Owls) lists college basketball by school with abbreviations; Kalshi's rules
+# spell the school out. Reviewed 2026-12-02 against the 52 Pinnacle names of that night's feed
+# and the 333 school names of Kalshi's open KXNCAAMBGAME markets: these 8 entries plus the
+# trailing "St" -> "St." rule map every one of them. Kalshi says "Miami (FL)"/"Miami (OH)";
+# Pinnacle's "Miami" is the Hurricanes. A pairing still needs both teams, the start window and
+# a unique rule subject, so an unlisted abbreviation is a missed game, never a wrong one.
+ALIASES["NCAAB"] = {
+    "AR-Pine Bluff": "Arkansas-Pine Bluff",
+    "C Arkansas": "Central Arkansas",
+    "E Illinois": "Eastern Illinois",
+    "FAU": "Florida Atlantic",
+    "FIU": "Florida International",
+    "Hou Christian": "Houston Christian",
+    "Miami": "Miami (FL)",
+    "Ohio State": "Ohio St.",
+}
+
+
+def alias(league, team):
+    """The venue's name for a provider participant: the reviewed table, else exact."""
+
+    table = ALIASES.get(league, {})
+    if team in table:
+        return table[team]
+    if league == "NCAAB" and team.endswith(" St"):
+        return team + "."  # Pinnacle "Murray St" is Kalshi "Murray St."
+    return team
+
+
 def profile(league):
     sport, key, canonical_sport, rules, query, exact, markets, _ = PROFILES[league]
     return Providers(
@@ -312,8 +343,7 @@ def start_matches(scheduled_start, market, window_seconds=START_WINDOW_SECONDS):
 def _team_variants(team, league):
     """Exact naming variants observed for provider venues, never a fuzzy comparison."""
 
-    aliases = ALIASES.get(league, {})
-    variants = {team, aliases.get(team, team)}
+    variants = {team, alias(league, team)}
     words = team.split()
     variants.update(" ".join(words[:index]) for index in range(1, len(words) + 1))
     return variants
@@ -355,9 +385,8 @@ def proposals(quotes, markets):
             continue
         seen.add(market.key)
         matched = []
-        aliases = ALIASES.get(event.league, {})
-        home = aliases.get(event.home_team, event.home_team)
-        away = aliases.get(event.away_team, event.away_team)
+        home = alias(event.league, event.home_team)
+        away = alias(event.league, event.away_team)
         for ticker, candidates in groups.items():
             candidates = [m for m in candidates if start_matches(event.scheduled_start, m)]
             if not candidates:
@@ -498,9 +527,8 @@ def three_way_contracts(candidates, event):
 
     if len(candidates) != 3 or len({c.get("ticker") for c in candidates}) != 3:
         return None
-    aliases = ALIASES.get(event.league, {})
-    homes = {event.home_team.casefold(), aliases.get(event.home_team, event.home_team).casefold()}
-    aways = {event.away_team.casefold(), aliases.get(event.away_team, event.away_team).casefold()}
+    homes = {event.home_team.casefold(), alias(event.league, event.home_team).casefold()}
+    aways = {event.away_team.casefold(), alias(event.league, event.away_team).casefold()}
 
     def names(subject, teams):
         return any(team.startswith(subject) for team in teams)

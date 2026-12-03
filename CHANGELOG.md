@@ -7,6 +7,10 @@ same version number when the two ship together.
 ## Unreleased
 
 ### Changed
+- NCAAB now flows: the Pinnacle feed was requested as league `NCAAB`, which Owls answers
+  with an empty feed on every poll (Pinnacle files college basketball as `NCAA`), so no NCAAB
+  game had ever been stored. Pinnacle's abbreviated school names map to Kalshi's through a
+  reviewed table (8 entries) plus the "St" -> "St." rule (`nfr.sports.alias`).
 - Live executor `live-mirror-1.1.0`: re-reads the order book just before each order and skips
   (never chases) when the paper price is gone; wakes within 0.25 s of a new paper trade instead
   of polling every 5 s. Runner decides paper candidates before the bulk store. Scoring-to-order
