@@ -34,6 +34,8 @@ import argparse
 import asyncio
 import json
 import os
+import threading
+import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -972,6 +974,75 @@ async def _start_venue_reads(
     return prep
 
 
+STORE_BATCH_ROWS = 50  # rows per transaction in the bulk Kalshi store (~0.3 s each)
+STORE_YIELD_MAX_SECONDS = 30.0  # the bulk store never pauses longer than this in a cycle
+
+
+def _wait_for(writing, deadline: float) -> None:
+    """Pause the bulk store while the first pass is writing (``writing`` is set). SQLite has
+    no writer fairness: without this pause the bulk thread takes the lock again right after
+    each commit and the first pass waits for the whole store (seen in a test, 2026-12-03)."""
+
+    while writing is not None and writing.is_set() and time.monotonic() < deadline:
+        time.sleep(0.005)
+
+
+def store_in_batches(
+    rows, database_url=None, done=None, batch=STORE_BATCH_ROWS, writing=None
+) -> dict:
+    """The bulk Kalshi store in short transactions, so the best-venue first pass (running at
+    the same time) waits for one batch at most, not the whole store (latency, 2026-12-03).
+
+    ``writing``: a ``threading.Event`` the first pass sets while it writes; the store pauses
+    between batches while it is set. ``done``: a summary already stored for some rows, ``{"indexes": [...], "summary": {...}}``
+    (the candidate games' rows, stored first by ``BestRun``); those rows are not stored again.
+    Returns one summary in ``persist_scan_rows``' shape, outcomes aligned with ``rows``. A
+    failing batch raises (the cycle's store counts as failed, as before); batches already
+    committed stay stored, which is safe because recording is idempotent per row.
+    """
+
+    rows = list(rows)
+    outcomes: list = [None] * len(rows)
+    parts = []
+    if done:
+        for i, outcome in zip(done["indexes"], done["summary"]["outcomes"], strict=True):
+            outcomes[i] = outcome
+        parts.append(done["summary"])
+    todo = [i for i in range(len(rows)) if outcomes[i] is None]
+    deadline = time.monotonic() + STORE_YIELD_MAX_SECONDS
+    for start in range(0, len(todo), batch):
+        _wait_for(writing, deadline)
+        chunk = todo[start : start + batch]
+        summary = persist_scan_rows([rows[i] for i in chunk], database_url=database_url)
+        for i, outcome in zip(chunk, summary["outcomes"], strict=True):
+            outcomes[i] = outcome
+        parts.append(summary)
+    if not parts:
+        parts.append(persist_scan_rows([], database_url=database_url))
+    return _merge_summaries(parts, outcomes)
+
+
+def _merge_summaries(parts: list[dict], outcomes: list[dict]) -> dict:
+    statuses = [o.get("status") for o in outcomes]
+    merged = dict(parts[0])
+    merged.update(
+        rows=len(outcomes),
+        recorded=statuses.count("recorded"),
+        duplicates=statuses.count("duplicate"),
+        rejected=statuses.count("rejected"),
+        events=len({o["event_id"] for o in outcomes if o.get("event_id")}),
+        markets=len({o["market_id"] for o in outcomes if o.get("market_id")}),
+        opportunities=len({o["opportunity_id"] for o in outcomes if o.get("opportunity_id")}),
+        opportunities_created=sum(
+            1 for o in outcomes if o.get("opportunity_id") and o.get("created_opportunity")
+        ),
+        observations=statuses.count("recorded"),
+        rejections=[r for part in parts for r in part.get("rejections") or []],
+        outcomes=outcomes,
+    )
+    return merged
+
+
 class BestRun:
     """Paper-only venues and the best-venue strategy for one scan, in two phases; failures
     never touch the Kalshi steps.
@@ -1003,6 +1074,9 @@ class BestRun:
         self.client = None
         self.carry: list = []  # venue rows read in phase 1 but decided in phase 2
         self.persisted = self.all_rows = 0
+        self.stored_candidates: dict | None = None  # {"indexes", "summary"} once stored
+        self.writing = threading.Event()  # set while phase 1 writes: the bulk store pauses
+        self._stored = False
         if prep.error:
             venue_runs.append({"error": prep.error})
             step_errors.append({"poll": index, "step": "venues", "error": prep.error})
@@ -1021,6 +1095,14 @@ class BestRun:
         )
 
     async def _decide(self, venue_rows, kalshi_rows, kalshi_outcomes, phase) -> None:
+        if phase == 1:
+            self.writing.set()
+        try:
+            await self._decide_now(venue_rows, kalshi_rows, kalshi_outcomes, phase)
+        finally:
+            self.writing.clear()
+
+    async def _decide_now(self, venue_rows, kalshi_rows, kalshi_outcomes, phase) -> None:
         summary = {"outcomes": []}
         try:
             if self.venues:
@@ -1054,12 +1136,37 @@ class BestRun:
         except Exception as error:  # noqa: BLE001
             self._fail("best", phase, error, self.best_runs)
 
-    async def phase_one(self, stored_summary: dict | None = None) -> None:
-        """Decide the candidate games. ``stored_summary``: the bulk store's outcomes if it
-        already ran; otherwise the candidate games' Kalshi rows are stored here first."""
+    async def store_candidates(self) -> dict | None:
+        """Store the candidate games' Kalshi rows on their own (one short transaction, while
+        their Novig markets are still being read). ``None`` when there was nothing to store,
+        or it failed: phase 1 then cannot decide, every game moves to phase 2, and the bulk
+        store takes those rows."""
 
         from research.venue_census import row_game
 
+        if self._stored:
+            return self.stored_candidates
+        self._stored = True
+        indexes = [i for i, row in enumerate(self.rows) if row_game(row) in self.games]
+        if not self.best or not indexes:
+            return None  # nothing to store here: the bulk store takes every row
+        try:
+            summary = await asyncio.to_thread(
+                persist_scan_rows, [self.rows[i] for i in indexes], database_url=self.database_url
+            )
+            self.stored_candidates = {"indexes": indexes, "summary": summary}
+        except Exception as error:  # noqa: BLE001 - phase 2 decides these games instead
+            self._fail("persist", 1, error, self.best_runs)
+        return self.stored_candidates
+
+    async def phase_one(self, stored_summary: dict | None = None) -> None:
+        """Decide the candidate games. ``stored_summary``: the bulk store's outcomes if it
+        already ran; otherwise the candidate games' stored rows (``store_candidates``)."""
+
+        from research.venue_census import row_game
+
+        if stored_summary is None and self.best:
+            await self.store_candidates()
         first_novig: list = []
         try:
             if self.prep.novig_first is not None:
@@ -1072,16 +1179,10 @@ class BestRun:
         outcomes = None
         if stored_summary is not None:
             outcomes = [stored_summary["outcomes"][i] for i in keep]
-        elif self.best and kalshi_rows:
-            try:
-                stored = await asyncio.to_thread(
-                    persist_scan_rows, kalshi_rows, database_url=self.database_url
-                )
-                outcomes = stored["outcomes"]
-            except Exception as error:  # noqa: BLE001 - phase 2 decides these games instead
-                self._fail("persist", 1, error, self.best_runs)
         elif not kalshi_rows:
             outcomes = []
+        elif self.stored_candidates is not None:
+            outcomes = list(self.stored_candidates["summary"]["outcomes"])
         if outcomes is None and self.best:
             # Without stored Kalshi rows phase 1 cannot decide: every game moves to phase 2.
             self.carry, self.games = list(first_novig), set()
@@ -1339,10 +1440,29 @@ async def run(
                 fast_rows = await _fast_paper_step(
                     rows, database_url, scored_at, paper_entries, errors, index
                 )
+            # The best-venue strategy (mirrored by the live executor) decides its candidate
+            # games first: their Kalshi rows are stored on their own, then the bulk store runs
+            # in short batches *alongside* the first pass, so neither waits for the other
+            # beyond one batch (latency, 2026-12-03).
+            store_task = None
             if best_step is not None:
-                # The best-venue strategy (mirrored by the live executor) decides its candidate
-                # games first: their Kalshi rows are stored on their own, so this waits only
-                # for their Novig reads, not for the bulk store (latency, 2026-12-03).
+                try:
+                    await best_step.store_candidates()
+                except Exception as error:  # noqa: BLE001 - the bulk store takes the rows
+                    message = f"{type(error).__name__}: {str(error)[:160]}"
+                    step_errors.append({"poll": index, "step": "persist", "error": message})
+            if persist:
+                done = best_step.stored_candidates if best_step is not None else None
+                store_task = asyncio.create_task(
+                    asyncio.to_thread(
+                        store_in_batches,
+                        rows,
+                        database_url,
+                        done,
+                        writing=best_step.writing if best_step is not None else None,
+                    )
+                )
+            if best_step is not None:
                 try:
                     await best_step.phase_one()
                 except Exception as error:  # noqa: BLE001 - phase 2 still runs
@@ -1355,9 +1475,7 @@ async def run(
                 # even when recording them failed.
                 stored_summary = None
                 try:
-                    stored_summary = await asyncio.to_thread(
-                        persist_scan_rows, rows, database_url=database_url
-                    )
+                    stored_summary = await store_task
                     stored.append(stored_summary)
                 except Exception as error:  # noqa: BLE001
                     message = f"{type(error).__name__}: {str(error)[:160]}"
