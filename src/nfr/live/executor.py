@@ -601,7 +601,9 @@ class Executor:
             result["stop"] = True
         return result
 
-    def _submission_failed(self, row, error: VenueError, now, result) -> dict:
+    def _submission_failed(
+        self, row, error: VenueError, now, result, venue: str = "Kalshi"
+    ) -> dict:
         self.last_error = str(error)
         with self._session() as session:
             stored = session.get(LiveOrderRow, row.live_order_id)
@@ -613,12 +615,12 @@ class Executor:
         if error.ambiguous:
             self._disarm(
                 f"order {row.client_order_id} was sent but not confirmed ({error}); "
-                "check the Kalshi account before turning real money back on",
+                f"check the {venue} account before turning real money back on",
                 now,
             )
             result["stop"] = True
         elif error.auth:
-            self._disarm(f"Kalshi refused the trade key ({error})", now)
+            self._disarm(f"{venue} refused the trade key ({error})", now)
             result["stop"] = True
         else:
             self.consecutive_errors += 1
@@ -815,6 +817,7 @@ class Executor:
                             "version": self.multi.version,
                             "venues_enabled": sorted(self.multi.enabled()),
                             "venue_problems": dict(self.multi.problems),
+                            "venues": self.multi.venue_status(now),
                             "counters": dict(self.multi.counters),
                             "last_error": self.multi.last_error,
                         },

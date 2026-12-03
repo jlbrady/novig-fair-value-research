@@ -33,6 +33,7 @@ from hashlib import sha256
 from pathlib import Path
 from time import time
 from typing import Any
+from urllib.parse import quote, unquote
 
 import httpx
 from cryptography.hazmat.primitives import hashes, serialization
@@ -70,6 +71,43 @@ def contracts_to_qty(contracts: Decimal) -> int:
     """Whole 1-cent units for ``contracts`` $1-payout contracts (rounded down)."""
 
     return int((Decimal(contracts) * QTY_PER_CONTRACT).to_integral_value(rounding=ROUND_FLOOR))
+
+
+def canonical_query(raw: str) -> str:
+    """Line 5 of the NOVIG-V3 string to sign (docs.novig.com/api/signing, "canonical query").
+
+    Split on ``&``, split each pair at the first ``=``, percent-decode (UTF-8; a bare ``+``
+    stays ``+``), re-encode all but ``A-Z a-z 0-9 - . _ ~`` as uppercase ``%XX``, sort bytewise
+    by name then value (repeats kept), join with ``&``.
+    """
+
+    if not raw:
+        return ""
+    pairs = []
+    for part in raw.split("&"):
+        name, _, value = part.partition("=")
+        pairs.append(
+            (
+                quote(unquote(name, encoding="utf-8"), safe="-._~"),
+                quote(unquote(value, encoding="utf-8"), safe="-._~"),
+            )
+        )
+    pairs.sort(key=lambda pair: (pair[0].encode(), pair[1].encode()))
+    return "&".join(f"{name}={value}" for name, value in pairs)
+
+
+def query_string(params: dict | None) -> str:
+    """The canonical query for read parameters; sent exactly as signed."""
+
+    if not params:
+        return ""
+    return canonical_query(
+        "&".join(
+            f"{quote(str(k), safe='')}={quote(str(v), safe='')}"
+            for k, v in params.items()
+            if v is not None
+        )
+    )
 
 
 @dataclass(frozen=True)
@@ -144,18 +182,26 @@ class NovigTradeSigner:
         self.key_id, self.private_key = key_id, private_key
 
     def headers(
-        self, method: str, path: str, body: bytes = b"", *, timestamp_ms: int | None = None
+        self,
+        method: str,
+        path: str,
+        body: bytes = b"",
+        *,
+        query: str = "",
+        timestamp_ms: int | None = None,
     ) -> dict:
         method = str(method).upper()
         if method != "GET":
             assert_venue_write("novig", method, path)
+            if query:
+                raise ValueError("the order create takes no query string")
         elif body:
             raise ValueError("a GET has no body")
         if "?" in path:
-            raise ValueError("signed Novig requests here take no query string")
+            raise ValueError("pass the query separately, not in the path")
         stamp = str(timestamp_ms if timestamp_ms is not None else int(time() * 1000))
         canonical = "\n".join(
-            ["NOVIG-V3", stamp, method, path, "", sha256(body).hexdigest()]
+            ["NOVIG-V3", stamp, method, path, canonical_query(query), sha256(body).hexdigest()]
         ).encode()
         if isinstance(self.private_key, Ed25519PrivateKey):
             signature = self.private_key.sign(canonical)
@@ -242,12 +288,14 @@ class NovigTrader:
         self.http, self.signer = http, signer
         self.api_base = api_base.rstrip("/")
 
-    async def _read(self, route: str, *, signed: bool = True) -> Any:
+    async def _read(self, route: str, *, signed: bool = True, params: dict | None = None) -> Any:
         if not route.startswith("/v3/") or "?" in route or "://" in route:
-            raise ValueError("use a relative /v3/ route without a query")
-        headers = self.signer.headers("GET", route) if signed else {}
+            raise ValueError("use a relative /v3/ route; pass the query as params")
+        query = query_string(params)
+        headers = self.signer.headers("GET", route, query=query) if signed else {}
+        url = self.api_base + route + (f"?{query}" if query else "")
         try:
-            response = await self.http.get(self.api_base + route, headers=headers)
+            response = await self.http.get(url, headers=headers)
         except httpx.HTTPError as error:
             raise VenueError(f"GET {route} failed: {type(error).__name__}") from error
         if response.status_code >= 400:
@@ -316,3 +364,46 @@ class NovigTrader:
     async def positions(self) -> list[dict]:
         payload = await self._read("/v3/portfolio/positions")
         return list(payload) if isinstance(payload, list) else []
+
+    async def orders(self, outcome_id: str, status: str) -> list[dict]:
+        """This subaccount's orders on one outcome in one status (a GET of the create path).
+
+        Each carries the ``clientId`` we sent: the lookup for an order whose create answer was
+        lost (``status`` defaults to ``OPEN`` at Novig, so every final status is asked for).
+        """
+
+        if status not in ORDER_STATUSES:
+            raise ValueError(f"unknown Novig order status {status}")
+        payload = await self._read(
+            NOVIG_ORDER_CREATE_PATH,
+            params={"outcome": outcome_id, "status": status, "limit": 100},
+        )
+        return _items(payload)
+
+    async def fills(
+        self, *, order_id: str | None = None, outcome_id: str | None = None
+    ) -> list[dict]:
+        """Fills as charged: ``qty`` (1-cent units), ``cost`` and ``fee`` in dollars, and the
+        order's ``clientId``. Newest first."""
+
+        if not (order_id or outcome_id):
+            raise ValueError("name an order or an outcome")
+        payload = await self._read(
+            "/v3/portfolio/fills",
+            params={"order": order_id, "outcome": outcome_id, "limit": 100},
+        )
+        return _items(payload)
+
+    async def position_history(self, market_id: str) -> list[dict]:
+        """This subaccount's positions in one market with Novig's own grade: ``result``,
+        ``payout``, ``pnl`` and ``resettled`` (true if the market was graded again)."""
+
+        payload = await self._read("/v3/history/positions", params={"market": market_id})
+        return _items(payload)
+
+
+def _items(payload: Any) -> list[dict]:
+    """A trading key's page is bare: ``{"items": [...], "next": ...}``."""
+
+    items = payload.get("items") if isinstance(payload, dict) else None
+    return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []

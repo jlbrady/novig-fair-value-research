@@ -29,7 +29,11 @@ What it does, per paper signal of the best-venue strategy:
 
 7. **Settle.** Novig/ProphetX positions settle from the venue's own record (Novig market
    history; ProphetX ``get_order`` ``winning_status``), so the shared daily loss limit sees
-   realized P&L on every venue.
+   realized P&L on every venue. Settled positions are re-read for 7 days: a venue that
+   re-grades a market (a stat correction, a void) is picked up and recorded as a correction.
+8. **Unclear orders.** An order whose create answer was lost is looked up by the id we sent
+   (Novig ``clientId`` in the order list; ProphetX ``external_id`` in the order history), then
+   confirmed like any other. Not found within the venue's window: no order was placed.
 """
 
 from __future__ import annotations
@@ -70,10 +74,23 @@ from nfr.venues.fees import VenueFees, fee_for, settlement_fee
 
 logger = logging.getLogger(__name__)
 
-MULTI_EXECUTOR_VERSION = "live-best-0.1.0"
+MULTI_EXECUTOR_VERSION = "live-best-0.2.0"
 # ProphetX is sent without a pre-send book read, so its paper quote must be recent.
 PROPHETX_MAX_QUOTE_AGE_SECONDS = Decimal(30)
 NOVIG_CONFIRM_POLLS = 10  # x 0.5 s
+# An order with a lost create answer: how long the venue may take to list it before we
+# conclude it was never placed (ProphetX's reporting copy can lag tens of seconds).
+UNKNOWN_LOOKUP_SECONDS = {"novig": 120, "prophetx": 300}
+NOVIG_LOOKUP_STATUSES = ("FILLED", "CANCELED", "REJECTED", "OPEN", "PENDING")
+# Novig refuses orders when the key holder's phone hasn't geolocated within 3 days (451).
+# Novig is skipped for this long; Kalshi and ProphetX keep trading.
+VENUE_PAUSE = timedelta(minutes=30)
+# A charged fee above the model's by more than this disarms (config/venue_fees.yaml is wrong).
+FEE_TOLERANCE = Decimal("0.01")
+NOVIG_LOCATION_HELP = (
+    "Novig's location check failed (451): open the Novig app on your phone so it "
+    "geolocates (Novig needs a check at least every 3 days to place orders)"
+)
 NOVIG_CONFIRM_SPACING = 0.5
 PROPHETX_CONFIRM_POLLS = 8  # x ~1.1 s (paced per endpoint by the trader)
 ZERO = Decimal(0)
@@ -361,6 +378,9 @@ def trade_options(trade, market) -> list[VenueOption]:
 SETTLE_NOVIG_PER_PASS = 5
 SETTLE_PROPHETX_PER_PASS = 3  # get_order is paced 1.1 s apart
 STUCK_AFTER = timedelta(hours=48)
+RECHECK_FOR = timedelta(days=7)  # re-read settled positions this long for re-grades
+RECHECK_EVERY = timedelta(hours=6)
+RECHECK_PER_PASS = 2  # per venue
 PROPHETX_FINAL = frozenset({"settled", "closed", "manually_settled"})
 PROPHETX_REFUNDS = frozenset({"push", "draw", "no_result"})
 
@@ -435,6 +455,17 @@ def prophetx_settlement(
     return Settlement("unresolved", note=f"unrecognized ProphetX winning_status {outcome!r}")
 
 
+def novig_charged(fills: list[dict]) -> tuple[int, Decimal, Decimal]:
+    """``(qty in 1-cent units, cost $, fee $)`` summed over Novig fill records."""
+
+    qty, cost, fee = 0, ZERO, ZERO
+    for fill in fills:
+        qty += int(fill.get("qty") or 0)
+        cost += _dec(fill.get("cost")) or ZERO
+        fee += _dec(fill.get("fee")) or ZERO  # absent on an uncharged fill
+    return qty, cost, fee
+
+
 def apply_settlement(row: LiveOrderRow, result: Settlement, now: datetime) -> int:
     """Write a settlement onto an open live position; 1 if it changed."""
 
@@ -459,6 +490,55 @@ def apply_settlement(row: LiveOrderRow, result: Settlement, now: datetime) -> in
     return 0
 
 
+def _recheck_due(last: Any, now: datetime) -> bool:
+    if not last:
+        return True
+    try:
+        moment = datetime.fromisoformat(str(last))
+    except ValueError:
+        return True
+    return now - _utc(moment) >= RECHECK_EVERY
+
+
+def apply_regrade(row: LiveOrderRow, result: Settlement, now: datetime) -> int:
+    """Compare a re-read with a settled position; write a correction; 1 if it changed."""
+
+    row.venue_response = {**(row.venue_response or {}), "recheck_at": now.isoformat()}
+    if result.state != "settled":
+        note = result.note or "the venue no longer reports this position as settled"
+        if note not in (row.error or ""):
+            row.error = f"{row.error} | re-check: {note}" if row.error else f"re-check: {note}"
+        return 0
+    fees = Decimal(row.fees) if result.fees is None else Decimal(result.fees)
+    payout = Decimal(result.payout)
+    if (
+        result.result == row.market_result
+        and payout == Decimal(row.payout or 0)
+        and fees == Decimal(row.fees)
+    ):
+        return 0
+    old_pnl = Decimal(row.net_pnl or 0)
+    new_pnl = payout - Decimal(row.fill_cost) - fees
+    correction = {
+        "at": now.isoformat(),
+        "from": {"result": row.market_result, "payout": str(row.payout), "net_pnl": str(old_pnl)},
+        "to": {"result": result.result, "payout": str(payout), "net_pnl": str(new_pnl)},
+    }
+    row.venue_response = {
+        **row.venue_response,
+        "corrections": [*(row.venue_response.get("corrections") or []), correction],
+    }
+    note = (
+        f"re-graded by the venue {now:%Y-%m-%d %H:%MZ}: {row.market_result} -> {result.result}, "
+        f"P&L {old_pnl:+.2f} -> {new_pnl:+.2f}"
+    )
+    row.error = f"{row.error} | {note}" if row.error else note
+    row.market_result, row.payout, row.fees, row.net_pnl = result.result, payout, fees, new_pnl
+    if new_pnl < old_pnl:
+        row.settled_at = now  # the extra loss counts toward today's daily limit
+    return 1
+
+
 # -- the engine -------------------------------------------------------------------------------
 
 
@@ -475,6 +555,7 @@ class MultiVenueExecutor:
     counters: dict[str, int] = field(default_factory=dict)
     last_error: str | None = None
     problems: dict[str, str] = field(default_factory=dict)  # why a venue client is absent
+    paused: dict[str, tuple[datetime, str]] = field(default_factory=dict)  # until, why
     version: str = MULTI_EXECUTOR_VERSION
 
     @property
@@ -487,15 +568,50 @@ class MultiVenueExecutor:
     def _count(self, key: str) -> None:
         self.counters[key] = self.counters.get(key, 0) + 1
 
-    def enabled(self) -> frozenset[str]:
-        """Venues named in LIVE_VENUES whose client is present."""
+    def enabled(self, now: datetime | None = None) -> frozenset[str]:
+        """Venues named in LIVE_VENUES whose client is present and that are not paused."""
 
         present = {
             KALSHI: self.kalshi.trader is not None,
             NOVIG: self.novig is not None,
             PROPHETX: self.prophetx is not None,
         }
-        return frozenset(v for v in live_venues(self.environ) if present.get(v))
+        now = now or datetime.now(UTC)
+        return frozenset(
+            v
+            for v in live_venues(self.environ)
+            if present.get(v) and not (v in self.paused and self.paused[v][0] > now)
+        )
+
+    def venue_status(self, now: datetime | None = None) -> dict[str, dict[str, Any]]:
+        """Per venue, for the heartbeat and the website: wanted, ready, why not."""
+
+        now = now or datetime.now(UTC)
+        wanted = live_venues(self.environ)
+        clients = {
+            KALSHI: self.kalshi.trader is not None,
+            NOVIG: self.novig is not None,
+            PROPHETX: self.prophetx is not None,
+        }
+        enabled = self.enabled(now)
+        out = {}
+        for venue in VENUE_ORDER:
+            pause = self.paused.get(venue)
+            paused = pause is not None and pause[0] > now
+            out[venue] = {
+                "in_live_venues": venue in wanted,
+                "client_ready": clients[venue],
+                "trading": venue in enabled,
+                "problem": (
+                    f"paused until {pause[0].isoformat()}: {pause[1]}"
+                    if paused
+                    else None
+                    if clients[venue]
+                    else self.problems.get(venue)
+                    or ("Kalshi trade key not loaded" if venue == KALSHI else "no client")
+                ),
+            }
+        return out
 
     async def trade(self, state: control.ControlState, now: datetime, summary: dict) -> None:
         with self._session() as session:
@@ -534,7 +650,7 @@ class MultiVenueExecutor:
 
     async def execute(self, best: BestSignal, state: control.ControlState, now: datetime) -> dict:
         signal = best.base
-        ranked, considered = choose(list(best.options), self.enabled(), self.fees_by_venue)
+        ranked, considered = choose(list(best.options), self.enabled(now), self.fees_by_venue)
         result: dict[str, Any] = {
             "demo_trade_id": signal.demo_trade_id,
             "paper_venue": best.paper_venue,
@@ -691,6 +807,7 @@ class MultiVenueExecutor:
             "contracts": str(size.contracts),
             "sent": True,
         }
+        name = "Novig" if option.venue == NOVIG else "ProphetX"
         try:  # built before anything is sent: a malformed order is a plain rejection
             if option.venue == NOVIG:
                 order = nv.NovigOrder(
@@ -710,7 +827,7 @@ class MultiVenueExecutor:
                 order.body()
         except (ValueError, ArithmeticError) as error:
             refusal = VenueRefusal(f"order not built, nothing sent: {error}", status=None)
-            return self.kalshi._submission_failed(row, refusal, now, result)
+            return self.kalshi._submission_failed(row, refusal, now, result, name)
         try:
             if option.venue == NOVIG:
                 order_id = await self.novig.create_order(order)
@@ -720,10 +837,15 @@ class MultiVenueExecutor:
                 order_id = first.order_id
                 response = {"order_id": order_id, "status": first.status}
         except VenueError as error:
-            return self.kalshi._submission_failed(row, error, now, result)
+            if option.venue == NOVIG and error.status == 451:
+                self.paused[NOVIG] = (
+                    now + VENUE_PAUSE,
+                    NOVIG_LOCATION_HELP,
+                )
+            return self.kalshi._submission_failed(row, error, now, result, name)
         except Exception as error:  # noqa: BLE001 - anything else after sending is ambiguous
             return self.kalshi._submission_failed(
-                row, VenueError(f"{type(error).__name__}: {error}"), now, result
+                row, VenueError(f"{type(error).__name__}: {error}"), now, result, name
             )
         self.kalshi.consecutive_errors = 0
         with self._session() as session:
@@ -758,22 +880,36 @@ class MultiVenueExecutor:
             if state is None or not state.terminal:
                 return {"status": "acknowledged"}
             problem = None
+            charged = None
             if state.filled_contracts > 0:
-                # Like Kalshi: a fill counts only once the venue position shows it.
+                # The fills as Novig charged them (cost may beat the limit; the fee is Novig's),
+                # and, like Kalshi, a fill counts only once the venue position shows it.
                 try:
+                    fills = await self.novig.fills(order_id=order_id)
                     positions = await self.novig.positions()
                 except VenueError as error:
-                    self.last_error = f"novig positions: {error}"
+                    self.last_error = f"novig fills/positions: {error}"
                     return {"status": "acknowledged"}  # read again next cycle
+                filled_qty = state.qty - state.remaining
+                if not fills:
+                    return {"status": "acknowledged"}  # the fills copy can lag the order
+                charged = novig_charged(fills)
+                if charged[0] != filled_qty:
+                    problem = (
+                        f"Novig fills total {charged[0]} of the {filled_qty} contracts "
+                        "(1-cent units) the order reports filled"
+                    )
                 held = sum(
                     int(p.get("qty") or 0) for p in positions if p.get("outcomeId") == outcome_id
                 )
-                if held < state.qty - state.remaining:
+                if problem is None and held < filled_qty:
                     problem = (
-                        f"Novig position holds {held} of the {state.qty - state.remaining} "
+                        f"Novig position holds {held} of the {filled_qty} "
                         "contracts (1-cent units) the order filled"
                     )
-            return self._record(live_order_id, state.filled_contracts, state, now, problem)
+            return self._record(
+                live_order_id, state.filled_contracts, state, now, problem, charged=charged
+            )
         for _ in range(PROPHETX_CONFIRM_POLLS):
             try:
                 state = await self.prophetx.order(order_id)
@@ -792,7 +928,14 @@ class MultiVenueExecutor:
         return self._record(live_order_id, filled_stake / ask if filled_stake else ZERO, state, now)
 
     def _record(
-        self, live_order_id: str, contracts: Decimal, state, now: datetime, problem=None
+        self,
+        live_order_id: str,
+        contracts: Decimal,
+        state,
+        now: datetime,
+        problem=None,
+        *,
+        charged: tuple[int, Decimal, Decimal] | None = None,
     ) -> dict:
         with self._session() as session:
             row = session.get(LiveOrderRow, live_order_id)
@@ -805,6 +948,19 @@ class MultiVenueExecutor:
             if row.venue == NOVIG and fees is not None and contracts > 0:
                 quote = fee_for(fees, price=Decimal(row.contract_price), quantity=contracts)
                 fee = None if quote is None else quote.per_contract * contracts
+            if charged is not None:
+                # Novig's own fill records: what was paid and the fee actually charged.
+                _qty, cost, charged_fee = charged
+                row.venue_response = {
+                    **row.venue_response,
+                    "charged": {"cost": str(cost), "fee": str(charged_fee), "model_fee": str(fee)},
+                }
+                if problem is None and fee is not None and charged_fee > fee + FEE_TOLERANCE:
+                    problem = (
+                        f"Novig charged a fee of ${charged_fee} where the fee model expected "
+                        f"${fee:.5f}; check config/venue_fees.yaml before trading Novig again"
+                    )
+                row.fill_cost, fee = cost, charged_fee
             row.fees = fee or ZERO  # ProphetX: commission at settlement, not at the fill
             if contracts <= 0:
                 row.status, row.fills_reconciled = "no_fill", True
@@ -878,10 +1034,145 @@ class MultiVenueExecutor:
                     self.fees_by_venue.get(PROPHETX),
                 )
                 changed += apply_settlement(row, result, now)
+        return changed + await self.recheck_settled(now)
+
+    async def resolve_unknown(self, live_order_id: str, now: datetime) -> int:
+        """Find an order whose create answer was lost, by the id we sent; 1 if resolved.
+
+        Found: it becomes ``acknowledged`` with the venue's order id and is confirmed like any
+        other (fills, fee, position). Not found within ``UNKNOWN_LOOKUP_SECONDS``: nothing was
+        placed, so it is ``no_fill``. Real money stays off either way until the owner turns it
+        back on (the ambiguous answer already disarmed).
+        """
+
+        with self._session() as session:
+            row = session.get(LiveOrderRow, live_order_id)
+            venue, outcome_id = row.venue, str(row.venue_outcome_id or "")
+            demo_trade_id, submitted = row.demo_trade_id, _utc(row.submitted_at)
+        found: dict | None = None
+        if venue == NOVIG:
+            if self.novig is None:
+                return 0
+            client_id = nv.client_id_for(demo_trade_id)
+            for status in NOVIG_LOOKUP_STATUSES:
+                found = next(
+                    (
+                        o
+                        for o in await self.novig.orders(outcome_id, status)
+                        if o.get("clientId") == client_id
+                    ),
+                    None,
+                )
+                if found:
+                    break
+            if found is None:  # an order listing gap must not hide a fill
+                found = next(
+                    (
+                        {"orderId": f.get("orderId")}
+                        for f in await self.novig.fills(outcome_id=outcome_id)
+                        if f.get("clientId") == client_id and f.get("orderId")
+                    ),
+                    None,
+                )
+            order_id = str(found["orderId"]) if found and found.get("orderId") else None
+        else:
+            if self.prophetx is None:
+                return 0
+            external_id = px.external_id_for(demo_trade_id)
+            history = await self.prophetx.order_history(int(submitted.timestamp()) - 60)
+            found = next((o for o in history if o.get("external_id") == external_id), None)
+            order_id = str(found["order_id"]) if found and found.get("order_id") else None
+        name = "Novig" if venue == NOVIG else "ProphetX"
+        if order_id:
+            with self._session() as session:
+                row = session.get(LiveOrderRow, live_order_id)
+                row.venue_order_id = order_id
+                row.status = "acknowledged"
+                row.venue_response = {**(row.venue_response or {}), "lookup": _trim(found)}
+                row.error = f"{row.error} | found at {name} by lookup" if row.error else None
+            self._count("unknown_found")
+            await self.confirm(live_order_id, now)
+            return 1
+        window = UNKNOWN_LOOKUP_SECONDS[venue]
+        if (now - submitted).total_seconds() < window:
+            return 0
+        with self._session() as session:
+            row = session.get(LiveOrderRow, live_order_id)
+            row.status, row.position_status = "no_fill", "none"
+            row.fills_reconciled = True
+            note = f"not found at {name} after {window} s: no order was placed"
+            row.error = f"{row.error} | {note}" if row.error else note
+        self._count("unknown_not_placed")
+        return 1
+
+    async def recheck_settled(self, now: datetime) -> int:
+        """Re-read settled Novig/ProphetX positions for ``RECHECK_FOR``; record re-grades.
+
+        A venue can grade a market again after it settled (a stat correction, a void): Novig
+        marks the position ``resettled``, ProphetX rewrites ``winning_status``/``fee`` in place.
+        A changed result is written as a correction (old and new kept). A correction that lowers
+        P&L moves ``settled_at`` to now so the loss counts toward today's daily limit.
+        """
+
+        with self._session() as session:
+            rows = [
+                r
+                for r in session.scalars(
+                    select(LiveOrderRow)
+                    .where(
+                        LiveOrderRow.venue.in_((NOVIG, PROPHETX)),
+                        LiveOrderRow.position_status == "settled",
+                        LiveOrderRow.settled_at >= now - RECHECK_FOR,
+                    )
+                    .order_by(LiveOrderRow.settled_at)
+                ).all()
+                if _recheck_due((r.venue_response or {}).get("recheck_at"), now)
+            ]
+            due = [
+                (r.live_order_id, r.venue, r.venue_ticker, r.venue_outcome_id, r.venue_order_id)
+                for r in rows
+            ]
+        changed = 0
+        for venue, limit in ((NOVIG, RECHECK_PER_PASS), (PROPHETX, RECHECK_PER_PASS)):
+            for live_order_id, _v, market_id, outcome_id, order_id in [
+                d for d in due if d[1] == venue
+            ][:limit]:
+                try:
+                    if venue == NOVIG:
+                        if self.novig is None:
+                            break
+                        record = await self.novig.settled_market(market_id)
+                    else:
+                        if self.prophetx is None or not order_id:
+                            break
+                        record = await self.prophetx.order(order_id)
+                except VenueError as error:
+                    self.last_error = f"recheck {venue} {live_order_id}: {error}"
+                    continue
+                with self._session() as session:
+                    row = session.get(LiveOrderRow, live_order_id)
+                    if venue == NOVIG:
+                        result = novig_settlement(
+                            record,
+                            str(outcome_id),
+                            Decimal(row.filled_count),
+                            Decimal(row.fill_cost),
+                        )
+                    else:
+                        result = prophetx_settlement(
+                            record,
+                            Decimal(row.filled_count),
+                            Decimal(row.fill_cost),
+                            self.fees_by_venue.get(PROPHETX),
+                        )
+                    changed += apply_regrade(row, result, now)
+        if changed:
+            self._count("regraded")
         return changed
 
     async def reconcile(self, now: datetime) -> int:
-        """Finish orders left ``acknowledged`` by a previous cycle (bounded per cycle)."""
+        """Finish orders left ``acknowledged`` by a previous cycle and look up ``unknown`` ones
+        (bounded per cycle)."""
 
         with self._session() as session:
             pending = [
@@ -893,7 +1184,21 @@ class MultiVenueExecutor:
                     )
                 ).all()
             ]
+            unknown = [
+                row.live_order_id
+                for row in session.scalars(
+                    select(LiveOrderRow).where(
+                        LiveOrderRow.venue.in_((NOVIG, PROPHETX)),
+                        LiveOrderRow.status == "unknown",
+                    )
+                ).all()
+            ]
         done = 0
+        for live_order_id in unknown[:2]:
+            try:
+                done += await self.resolve_unknown(live_order_id, now)
+            except VenueError as error:
+                self.last_error = f"lookup {live_order_id}: {error}"
         for live_order_id, submitted in pending[:3]:
             outcome = await self.confirm(live_order_id, now)
             if outcome.get("status") != "acknowledged":

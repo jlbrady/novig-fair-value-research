@@ -5,7 +5,7 @@ book, and the send/confirm/disarm rules on Novig and ProphetX."""
 from __future__ import annotations
 
 from datetime import timedelta
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 
 import pytest
 from sqlalchemy import select
@@ -125,10 +125,20 @@ def test_alternatives_for_another_outcome_are_never_options():
 # -- the engine ------------------------------------------------------------------------------
 
 
+def novig_model_fee(price, qty):
+    """0.03 x P(1-P) x contracts, rounded up to $0.00001 (Novig's schedule)."""
+
+    contracts = Decimal(qty) / 100
+    raw = Decimal("0.03") * Decimal(price) * (1 - Decimal(price)) * contracts
+    return raw.quantize(Decimal("0.00001"), rounding=ROUND_CEILING)
+
+
 class FakeNovig:
-    def __init__(self, auto_position=True):
+    def __init__(self, auto_position=True, fee_factor=Decimal(1)):
         self.created, self.books, self.answers, self.states = [], {}, [], []
         self.held, self.markets, self.auto_position = {}, {}, auto_position
+        self.fill_records, self.listed, self.history = [], {}, {}
+        self.fee_factor = fee_factor
 
     async def orderbook(self, market_id):
         return self.books.get(
@@ -150,9 +160,34 @@ class FakeNovig:
         parsed = nv.parse_order(
             {"orderId": order_id, "qty": qty, "price": self.created[-1]["price"], **state}
         )
+        filled = parsed.qty - parsed.remaining
         if parsed.terminal and self.auto_position:
-            self.held[OUTCOME] = self.held.get(OUTCOME, 0) + parsed.qty - parsed.remaining
+            self.held[OUTCOME] = self.held.get(OUTCOME, 0) + filled
+        if (
+            parsed.terminal
+            and filled
+            and not any(f["orderId"] == order_id for f in self.fill_records)
+        ):
+            price = Decimal(self.created[-1]["price"])
+            self.fill_records.append(
+                {
+                    "orderId": order_id,
+                    "clientId": self.created[-1]["clientId"],
+                    "qty": filled,
+                    "cost": str(price * filled / 100),
+                    "fee": str(novig_model_fee(price, filled) * self.fee_factor),
+                }
+            )
         return parsed
+
+    async def fills(self, *, order_id=None, outcome_id=None):
+        return [f for f in self.fill_records if order_id in (None, f["orderId"])]
+
+    async def orders(self, outcome_id, status):
+        return [o for o in self.listed.get(outcome_id, []) if o["status"] == status]
+
+    async def position_history(self, market_id):
+        return self.history.get(market_id, [])
 
     async def positions(self):
         return [{"outcomeId": k, "qty": v, "cost": "0"} for k, v in self.held.items()]
@@ -165,11 +200,17 @@ class FakeNovig:
 
 class FakeProphetX:
     def __init__(self):
-        self.created, self.states = [], []
+        self.created, self.states, self.history = [], [], []
+        self.fail_create = None
 
     async def create_order(self, order):
         self.created.append(order.body())
+        if self.fail_create is not None:
+            raise self.fail_create
         return px.parse_order({"data": {"order": {"order_id": "px-1", "status": "inactive"}}})
+
+    async def order_history(self, created_from):
+        return list(self.history)
 
     async def order(self, order_id):
         state = (
@@ -622,3 +663,143 @@ async def test_without_the_switch_the_executor_ignores_best_venue_signals(live_s
     with db.session_scope(live_store) as session:
         beat = control.read_heartbeat(session)
     assert beat["mirror_strategy"] == "ssd-paper-ev" and beat["multi_venue"] is None
+
+
+# -- go-live: unclear orders, charged fees, Novig location pause, re-grades -----------------
+
+
+def _row(url):
+    with db.session_scope(url) as session:
+        row = session.scalars(select(LiveOrderRow)).one()
+        session.expunge(row)
+        return row
+
+
+async def test_a_lost_novig_answer_is_found_by_client_id_and_confirmed(live_store):
+    arm(live_store)
+    trade_id = seed_best(live_store)
+    novig = FakeNovig()
+    novig.answers = [VenueError("timeout")]
+    eng = engine(live_store, novig=novig)
+    await run(eng, live_store)
+    assert _row(live_store).status == "unknown" and not armed(live_store)
+    # The order did reach Novig: it lists it (with our clientId) as FILLED.
+    novig.listed[OUTCOME] = [
+        {"orderId": "nv-9", "clientId": nv.client_id_for(trade_id), "status": "FILLED"}
+    ]
+    assert await eng.reconcile(NOW + timedelta(seconds=5)) == 1
+    row = _row(live_store)
+    assert row.venue_order_id == "nv-9" and row.status == "filled"
+    assert row.position_status == "open" and row.filled_count == 2
+    assert not armed(live_store)  # the owner turns real money back on
+
+
+async def test_a_lost_novig_answer_never_listed_is_no_fill_only_after_the_window(live_store):
+    arm(live_store)
+    seed_best(live_store)
+    novig = FakeNovig()
+    novig.answers = [VenueError("timeout")]
+    eng = engine(live_store, novig=novig)
+    await run(eng, live_store)
+    assert await eng.reconcile(NOW + timedelta(seconds=60)) == 0
+    assert _row(live_store).status == "unknown"  # still blocking: Novig may not list it yet
+    assert await eng.reconcile(NOW + timedelta(seconds=121)) == 1
+    row = _row(live_store)
+    assert row.status == "no_fill" and row.position_status == "none"
+    assert "not found at Novig after 120 s" in row.error
+
+
+async def test_a_lost_novig_answer_with_a_fill_but_no_listing_is_still_found(live_store):
+    arm(live_store)
+    trade_id = seed_best(live_store)
+    novig = FakeNovig()
+    novig.answers = [VenueError("timeout")]
+    eng = engine(live_store, novig=novig)
+    await run(eng, live_store)
+    novig.fill_records.append(
+        {"orderId": "nv-7", "clientId": nv.client_id_for(trade_id), "qty": 200, "cost": "0.97"}
+    )
+    novig.created[-1] = {**novig.created[-1]}  # the fake reads qty/price from the last create
+    assert await eng.reconcile(NOW + timedelta(seconds=200)) == 1
+    assert _row(live_store).venue_order_id == "nv-7"
+
+
+async def test_a_lost_prophetx_answer_is_found_by_external_id(live_store):
+    arm(live_store)
+    trade_id = seed_best(live_store, venue="prophetx", ask="0.48780488", ev="0.0322", fee="0.01")
+    prophetx = FakeProphetX()
+    prophetx.fail_create = VenueError("timeout")
+    eng = engine(live_store, prophetx=prophetx)
+    await run(eng, live_store)
+    assert _row(live_store).status == "unknown"
+    assert await eng.reconcile(NOW + timedelta(seconds=30)) == 0  # reporting copy lags
+    prophetx.history = [{"order_id": "px-5", "external_id": px.external_id_for(trade_id)}]
+    assert await eng.reconcile(NOW + timedelta(seconds=40)) == 1
+    row = _row(live_store)
+    assert row.venue_order_id == "px-5" and row.status == "filled"
+
+
+async def test_novig_fill_is_recorded_at_the_charged_cost_and_fee(live_store):
+    arm(live_store)
+    seed_best(live_store)
+    await run(engine(live_store, novig=FakeNovig()), live_store)
+    row = _row(live_store)
+    assert row.fill_cost == D("0.970") and row.fees == D("0.01499")
+    assert row.venue_response["charged"]["fee"] == "0.01499"
+    assert armed(live_store)
+
+
+async def test_a_novig_fee_above_the_model_disarms(live_store):
+    arm(live_store)
+    seed_best(live_store)
+    await run(engine(live_store, novig=FakeNovig(fee_factor=D(3))), live_store)
+    row = _row(live_store)
+    assert row.fees == D("0.04497") and "config/venue_fees.yaml" in row.error
+    assert not armed(live_store)
+
+
+async def test_a_novig_location_refusal_pauses_novig_only(live_store):
+    arm(live_store)
+    seed_best(live_store)
+    novig = FakeNovig()
+    novig.answers = [VenueRefusal("x", status=451, code="GEOLOCATION_OUT_OF_BOUNDARY")]
+    eng = engine(live_store, novig=novig)
+    await run(eng, live_store)
+    assert _row(live_store).status == "rejected"
+    assert "novig" not in eng.enabled(NOW) and "kalshi" in eng.enabled(NOW)
+    status = eng.venue_status(NOW)["novig"]
+    assert status["trading"] is False and "open the Novig app" in status["problem"]
+    assert "novig" in eng.enabled(NOW + multi_venue.VENUE_PAUSE + timedelta(seconds=1))
+
+
+async def test_a_regraded_novig_market_is_recorded_as_a_correction(live_store):
+    from nfr.live.executor import realized_pnl_today
+
+    arm(live_store)
+    seed_best(live_store)
+    novig = FakeNovig()
+    eng = engine(live_store, novig=novig)
+    await run(eng, live_store)
+    settled_at = NOW + timedelta(hours=4)
+    novig.markets["nv-market-1"] = market("WIN")
+    assert await eng.settle(settled_at) == 1
+    won = _row(live_store)
+    assert won.market_result == "win" and won.net_pnl > 0
+    # Re-read within 6 h: not due. The venue re-grades it a LOSS the next day.
+    novig.markets["nv-market-1"] = market("LOSS")
+    assert await eng.recheck_settled(settled_at + timedelta(hours=1)) == 0
+    later = settled_at + timedelta(days=1)
+    assert await eng.recheck_settled(later) == 1
+    row = _row(live_store)
+    assert row.market_result == "loss" and row.payout == 0
+    assert row.net_pnl == -(D("0.970") + row.fees)
+    assert row.settled_at.replace(tzinfo=None) == later.replace(tzinfo=None)
+    [correction] = row.venue_response["corrections"]
+    assert correction["from"]["result"] == "win" and correction["to"]["result"] == "loss"
+    assert "re-graded by the venue" in row.error
+    with db.session_scope(live_store) as session:
+        assert realized_pnl_today(session, later) == row.net_pnl
+    # Unchanged on the next re-check; nothing after 7 days.
+    assert await eng.recheck_settled(later + timedelta(hours=7)) == 0
+    novig.markets["nv-market-1"] = market("WIN")
+    assert await eng.recheck_settled(later + timedelta(days=8)) == 0

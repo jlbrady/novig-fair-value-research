@@ -172,3 +172,52 @@ def test_system_health_reports_real_money_state(api):
     assert on["status"] == "ok" and "Real money ON" in on["summary"]
     checks = api.get("/api/v1/system/health").json()["checks"]
     assert any(c["id"] == "live_executor" for c in checks)
+
+
+def test_status_reports_each_venue_kalshi_only_by_default(api):
+    ready_executor(api.url)
+    body = api.get("/api/v1/live/status").json()
+    multi = body["multi_venue"]
+    assert multi["active"] is False and multi["mirror_strategy"] == "ssd-paper-ev"
+    assert multi["venues"]["kalshi"]["trading"] is True
+    for venue in ("novig", "prophetx"):
+        assert multi["venues"][venue]["trading"] is False
+        assert "LIVE_MIRROR_STRATEGY" in multi["venues"][venue]["problem"]
+    assert set(body["totals"]["by_venue"]) == {"kalshi", "novig", "prophetx"}
+
+
+def test_status_passes_the_engines_venue_report_through(api):
+    venues = {
+        "kalshi": {"in_live_venues": True, "client_ready": True, "trading": True, "problem": None},
+        "novig": {
+            "in_live_venues": True,
+            "client_ready": True,
+            "trading": False,
+            "problem": "paused until ...: open the Novig app",
+        },
+        "prophetx": {
+            "in_live_venues": False,
+            "client_ready": True,
+            "trading": False,
+            "problem": None,
+        },
+    }
+    with db.session_scope(api.url) as session:
+        control.write_heartbeat(
+            session,
+            {
+                "status": "armed",
+                "server_switch": True,
+                "trade_key_loaded": True,
+                "mirror_strategy": "ssd-paper-ev-best",
+                "multi_venue": {
+                    "version": "live-best-0.2.0",
+                    "venues": venues,
+                    "counters": {"orders_filled": 3},
+                    "last_error": None,
+                },
+            },
+        )
+    multi = api.get("/api/v1/live/status").json()["multi_venue"]
+    assert multi["active"] is True and multi["mirror_strategy"] == "ssd-paper-ev-best"
+    assert multi["venues"] == venues and multi["counters"] == {"orders_filled": 3}

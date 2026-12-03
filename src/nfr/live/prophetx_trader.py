@@ -42,6 +42,7 @@ SUBMIT_PATH = PROPHETX_ORDER_CREATE_PATH.removeprefix("/partner")  # BASE_URL en
 ORDER_PATH = "/v4/mm/get_order/"
 BALANCE_PATH = "/v4/mm/get_balance"
 POSITIONS_PATH = "/v4/mm/positions"
+HISTORY_PATH = "/v4/mm/get_order_history"  # rows carry our external_id
 REQUEST_SPACING_SECONDS = 1.1
 CENT = Decimal("0.01")
 HUNDRED = Decimal(100)
@@ -189,7 +190,9 @@ class ProphetXTrader:
         self._last[endpoint] = time.monotonic()
 
     async def _read(self, path: str, endpoint: str, params: dict | None = None) -> Any:
-        if not (path == BALANCE_PATH or path == POSITIONS_PATH or path.startswith(ORDER_PATH)):
+        if not (
+            path in {BALANCE_PATH, POSITIONS_PATH, HISTORY_PATH} or path.startswith(ORDER_PATH)
+        ):
             raise ValueError(f"not a ProphetX trader read: {path}")
         await self._pace(endpoint)
         token = await self.session.bearer()
@@ -252,6 +255,20 @@ class ProphetXTrader:
 
     async def order(self, order_id: str) -> ProphetXOrderState:
         return parse_order(await self._read(ORDER_PATH + order_id, "get_order"))
+
+    async def order_history(self, created_from: int) -> list[dict]:
+        """Orders created since ``created_from`` (Unix seconds), newest update first.
+
+        Each row has our ``external_id``: the lookup for an order whose submit answer was lost.
+        The reporting copy can lag the matching engine by tens of seconds.
+        """
+
+        payload = await self._read(
+            HISTORY_PATH, "get_order_history", {"from": int(created_from), "limit": 100}
+        )
+        data = payload.get("data") if isinstance(payload, dict) else None
+        orders = (data or {}).get("orders") if isinstance(data, dict) else None
+        return [o for o in orders if isinstance(o, dict)] if isinstance(orders, list) else []
 
     async def balance(self) -> Decimal | None:
         payload = await self._read(BALANCE_PATH, "get_balance")

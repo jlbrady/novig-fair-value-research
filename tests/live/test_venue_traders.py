@@ -4,8 +4,11 @@ Multi-venue live trading (docs/LIVE_MULTI_VENUE.md) is built but not live: these
 client to exactly one write with exactly one time-in-force, and pin how answers are read.
 """
 
+import base64
+import hashlib
 import json
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -374,3 +377,67 @@ async def test_prophetx_reads_are_limited_to_order_balance_and_positions():
     assert http.calls[0][1].endswith("/v4/mm/get_balance")
     with pytest.raises(ValueError):
         await client._read("/v4/mm/get_trades", "x")
+
+
+# -- go-live reads: query signing, order lookups ---------------------------------------------
+
+VECTORS = Path(__file__).resolve().parents[1] / "fixtures/venues/novig_signing_queries.json"
+
+
+def test_novig_canonical_query_matches_all_published_signing_vectors():
+    vectors = json.loads(VECTORS.read_text())["vectors"]
+    assert len(vectors) == 30
+    for vector in vectors:
+        assert nv.canonical_query(vector["query"]) == vector["canonical_query"], vector["id"]
+
+
+async def test_novig_order_lookup_signs_the_query_it_sends():
+    key = Ed25519PrivateKey.generate()
+    http = Http(Response(200, {"items": [{"orderId": "o1", "clientId": "c1"}], "next": None}))
+    client = nv.NovigTrader(http, nv.NovigTradeSigner("kid", key))
+    assert await client.orders(OUTCOME, "FILLED") == [{"orderId": "o1", "clientId": "c1"}]
+    method, url, kw = http.calls[0]
+    assert method == "GET"
+    path, query = url.removeprefix(nv.API_BASE).split("?")
+    assert path == "/v3/orders" and query == f"limit=100&outcome={OUTCOME}&status=FILLED"
+    headers = kw["headers"]
+    signed = "\n".join(
+        [
+            "NOVIG-V3",
+            headers["Novig-Timestamp"],
+            "GET",
+            "/v3/orders",
+            query,
+            hashlib.sha256(b"").hexdigest(),
+        ]
+    ).encode()
+    key.public_key().verify(base64.b64decode(headers["Novig-Signature"]), signed)
+    with pytest.raises(ValueError):
+        await client.orders(OUTCOME, "ANY")
+
+
+async def test_novig_fills_and_position_history_are_reads():
+    client, http = trader(
+        Response(200, {"items": [{"orderId": "o1", "qty": 200, "cost": "0.97", "fee": "0.015"}]}),
+        Response(200, {"items": [{"positionId": "p", "result": "WIN", "resettled": True}]}),
+    )
+    assert (await client.fills(order_id="o1"))[0]["fee"] == "0.015"
+    assert (await client.position_history("m1"))[0]["resettled"] is True
+    assert [c[0] for c in http.calls] == ["GET", "GET"]
+    assert "/v3/portfolio/fills?limit=100&order=o1" in http.calls[0][1]
+    assert "/v3/history/positions?market=m1" in http.calls[1][1]
+    with pytest.raises(ValueError):
+        await client.fills()
+    signer = nv.NovigTradeSigner("kid", Ed25519PrivateKey.generate())
+    with pytest.raises(ValueError):
+        signer.headers("POST", "/v3/orders", b"{}", query="a=1")
+
+
+async def test_prophetx_order_history_lookup():
+    client, http, _ = px_trader(
+        Response(200, {"data": {"orders": [{"order_id": "o9", "external_id": "ssd-x"}]}})
+    )
+    assert await client.order_history(1_765_000_000) == [{"order_id": "o9", "external_id": "ssd-x"}]
+    method, url, kw = http.calls[0]
+    assert method == "GET" and url.endswith("/v4/mm/get_order_history")
+    assert kw["params"] == {"from": 1_765_000_000, "limit": 100}
