@@ -3133,6 +3133,11 @@
             "title": "Counts",
             "type": "object"
           },
+          "deploy": {
+            "additionalProperties": true,
+            "title": "Deploy",
+            "type": "object"
+          },
           "disk_forecast": {
             "additionalProperties": true,
             "title": "Disk Forecast",

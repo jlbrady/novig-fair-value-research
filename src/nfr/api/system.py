@@ -65,6 +65,30 @@ SERIES_BUCKET_MINUTES = 10
 
 HOST_FILE = "ops/host.json"
 HISTORY_FILE = "ops/host_history.jsonl"
+# Written by scripts/deploy.sh: the deploy in progress (or the last one) and a log of past ones.
+DEPLOY_FILE = "ops/deploy.json"
+DEPLOY_LOG_FILE = "ops/deploys.jsonl"
+# A full deploy takes ~10 min (DB backup + gzip + rebuild). A "running" marker older than this
+# means deploy.sh died without recording its end (e.g. the laptop lost the SSH session).
+DEPLOY_MAX_SECONDS = 45 * 60
+# After a deploy the API rebuilds reports and the runner needs a cycle or two to report fresh.
+DEPLOY_SETTLE_SECONDS = 3 * 60
+DEPLOY_FAILED_WARN_SECONDS = 24 * 3600
+# What a deploy does on purpose: stops the runner and executor, gzips a full database copy
+# (CPU and a temporary dip in free disk) and rebuilds images. While one runs, these checks
+# report "paused for deploy" instead of a fault (2026-12-03: a routine deploy read as exited
+# containers, a busy gzip and "disk full in ~1 day").
+DEPLOY_EXPECTED_CHECKS = (
+    "containers",
+    "system_processes",
+    "cpu",
+    "runner",
+    "cycle_time",
+    "ingest",
+    "owls_feed",
+    "provider_errors",
+)
+DEPLOY_EXPECTED_PREFIXES = ("ingest_", "provider_")
 APP_CONTAINERS = ("api", "runner", "executor")
 # The one container allowed to hold the venue trade key and the secrets/live mount.
 TRADE_KEY_CONTAINER = "executor"
@@ -101,6 +125,7 @@ class SystemHealthDTO(BaseModel):
     pipeline: dict[str, Any] = Field(default_factory=dict)
     request_budget: dict[str, Any] = Field(default_factory=dict)
     api: dict[str, Any] = Field(default_factory=dict)
+    deploy: dict[str, Any] = Field(default_factory=dict)
 
 
 # -- small readers --------------------------------------------------------------------------
@@ -220,13 +245,75 @@ def downsample(points: list[dict], minutes: int = SERIES_BUCKET_MINUTES) -> list
     return series
 
 
-def disk_forecast(points: list[dict], free_now: int | None) -> dict[str, Any]:
-    """Net disk consumption over the history window (rotation's hourly sawtooth averages out)."""
+def deploy_state(data_dir: Path, now: datetime) -> dict[str, Any]:
+    """The deploy in progress, the last one, and the windows deploys occupied (scripts/deploy.sh)."""
 
+    current = _read_json(data_dir / DEPLOY_FILE)
+    current = current if isinstance(current, dict) else None
+    windows: list[tuple[datetime, datetime]] = []
+    try:
+        lines = (data_dir / DEPLOY_LOG_FILE).read_text().splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        started, finished = _parse(row.get("started_at")), _parse(row.get("finished_at"))
+        if started and finished:
+            windows.append((started, finished + timedelta(seconds=DEPLOY_SETTLE_SECONDS)))
+
+    active = stale = False
+    started = _parse((current or {}).get("started_at"))
+    if current and current.get("state") == "running" and started:
+        if (now - started).total_seconds() <= DEPLOY_MAX_SECONDS:
+            active = True
+            windows.append((started, now))
+        else:
+            stale = True
+            windows.append((started, started + timedelta(seconds=DEPLOY_MAX_SECONDS)))
+    finished = _parse((current or {}).get("finished_at"))
+    settling = bool(
+        current
+        and current.get("state") == "finished"
+        and finished
+        and (now - finished).total_seconds() <= DEPLOY_SETTLE_SECONDS
+    )
+    return {
+        "active": active,
+        "settling": settling,
+        "stale": stale,
+        "current": current,
+        "windows": windows,
+    }
+
+
+def _in_windows(moment: datetime, windows: list[tuple[datetime, datetime]]) -> bool:
+    return any(start <= moment <= end for start, end in windows)
+
+
+def disk_forecast(
+    points: list[dict],
+    free_now: int | None,
+    deploy_windows: list[tuple[datetime, datetime]] | None = None,
+    deploying: bool = False,
+) -> dict[str, Any]:
+    """Net disk consumption over the history window (rotation's hourly sawtooth averages out).
+
+    Samples taken during a deploy are skipped: its plain database copy holds the database's
+    size (9.4 GB on 2026-12-03) until gzip finishes, and one such sample as the window's end
+    read as 12.5 GB/day, "full in ~1 day". While a deploy runs, days-until-full is measured
+    from the last free space before it started.
+    """
+
+    windows = deploy_windows or []
     rows = [
         (at, p["disk_free"], p.get("db"))
         for p in points
-        if (at := _parse(p.get("at"))) is not None and isinstance(p.get("disk_free"), int)
+        if (at := _parse(p.get("at"))) is not None
+        and isinstance(p.get("disk_free"), int)
+        and not _in_windows(at, windows)
     ]
     if len(rows) < 2:
         return {"window_hours": 0.0, "bytes_per_day": None, "days_until_full": None}
@@ -243,7 +330,7 @@ def disk_forecast(points: list[dict], free_now: int | None) -> dict[str, Any]:
         if isinstance(first_db, int) and isinstance(last_db, int)
         else None
     )
-    free = free_now if free_now is not None else last_free
+    free = last_free if deploying or free_now is None else free_now
     return {
         "window_hours": round(hours, 1),
         "bytes_per_day": round(per_day),
@@ -551,6 +638,78 @@ def _storage_checks(
             else "No database backup on the server",
             f"Newest: {database['newest']}" if database else None,
         )
+
+
+def _deploy_check(c: _Checks, deploy: dict, now: datetime) -> None:
+    current = deploy.get("current") or {}
+    commit = current.get("commit") or "unknown commit"
+    started = _parse(current.get("started_at"))
+    finished = _parse(current.get("finished_at"))
+    since = _duration((now - started).total_seconds()) if started else "?"
+    if deploy.get("active"):
+        c.add(
+            "deploy",
+            "Server",
+            "Deploy",
+            "ok",
+            f"Deploying {commit} · started {since} ago",
+            "scripts/deploy.sh stops the runner and executor, backs up and gzips the database, "
+            'then rebuilds. Checks it affects read "Paused for deploy" until it finishes.',
+        )
+    elif deploy.get("stale"):
+        c.add(
+            "deploy",
+            "Server",
+            "Deploy",
+            "warn",
+            f"Deploy of {commit} started {since} ago and never finished",
+            "deploy.sh stopped without recording its end (e.g. the SSH session dropped). Check "
+            "the containers, then run VERIFY_ONLY=1 scripts/deploy.sh "
+            "(docs/SERVER_OPERATIONS.md §6).",
+        )
+    elif current.get("state") == "failed" and finished:
+        recent = (now - finished).total_seconds() <= DEPLOY_FAILED_WARN_SECONDS
+        c.add(
+            "deploy",
+            "Server",
+            "Deploy",
+            "warn" if recent else "ok",
+            f"Last deploy ({commit}) failed at {_clock(finished)}",
+            "deploy.sh restarted the runner and executor on the images they had. Real money "
+            "stays off until the owner re-arms it.",
+        )
+    elif current.get("state") == "finished" and finished:
+        c.add(
+            "deploy",
+            "Server",
+            "Deploy",
+            "ok",
+            f"Last deploy {commit} finished {_duration((now - finished).total_seconds())} ago",
+            f"Services: {current.get('services')}" if current.get("services") else None,
+        )
+    else:
+        c.add("deploy", "Server", "Deploy", "ok", "No deploy recorded on this server yet")
+
+
+def _pause_for_deploy(c: _Checks, deploy: dict) -> None:
+    """Report a deploy's intended side effects as paused rather than as faults."""
+
+    if not (deploy.get("active") or deploy.get("settling")):
+        return
+    commit = (deploy.get("current") or {}).get("commit") or "a new commit"
+    phase = "is running" if deploy.get("active") else "just finished"
+    for check in c.items:
+        expected = check.id in DEPLOY_EXPECTED_CHECKS or check.id.startswith(
+            DEPLOY_EXPECTED_PREFIXES
+        )
+        if expected and check.status in ("warn", "critical"):
+            check.status = "ok"
+            check.detail = (
+                f"Expected while the deploy of {commit} {phase}; judged normally again "
+                f"{_duration(DEPLOY_SETTLE_SECONDS)} after it ends."
+                + (f" {check.detail}" if check.detail else "")
+            )
+            check.summary = f"Paused for deploy · {check.summary}"
 
 
 def _clock(moment: datetime) -> str:
@@ -1036,7 +1195,13 @@ def system_health(
     host = host if isinstance(host, dict) else None
     age = _age(host.get("collected_at"), now) if host else None
     points = load_history(data_dir, now)
-    forecast = disk_forecast(points, ((host or {}).get("disk") or {}).get("free_bytes"))
+    deploy = deploy_state(data_dir, now)
+    forecast = disk_forecast(
+        points,
+        ((host or {}).get("disk") or {}).get("free_bytes"),
+        deploy["windows"],
+        deploying=deploy["active"],
+    )
 
     checks = _Checks()
     _server_checks(checks, host, age, points)
@@ -1046,6 +1211,8 @@ def system_health(
     _api_checks(checks, health, api_state)
     _safety_checks(checks, host, live)
     _mapping_check(checks, data_dir, now)
+    _deploy_check(checks, deploy, now)
+    _pause_for_deploy(checks, deploy)
 
     counts = {status: 0 for status in RANK}
     for check in checks.items:
@@ -1063,6 +1230,11 @@ def system_health(
         pipeline=pipeline,
         request_budget=budget,
         api=api_state,
+        deploy={
+            "active": deploy["active"],
+            "stale": deploy["stale"],
+            "current": deploy["current"],
+        },
     )
 
 

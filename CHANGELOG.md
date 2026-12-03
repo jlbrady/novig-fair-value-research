@@ -6,6 +6,15 @@ same version number when the two ship together.
 
 ## Unreleased
 
+### Changed (deploys show as deploys, 2026-12-03)
+
+- `scripts/deploy.sh` records each deploy in `data/ops/deploy.json` (+ `deploys.jsonl`), turns
+  real money off and stops `executor runner` itself before the database backup, and on failure
+  starts them again on their images and records the deploy as failed.
+- System health: a new **Deploy** check; while a deploy runs (and 3 min after), the checks it
+  affects on purpose read "Paused for deploy" instead of warn/critical; the disk forecast skips
+  samples taken during deploys (a routine deploy's 9.4 GB plain backup read as "full in ~1 day").
+
 ### Fixed (code review 2026-12-03; engine live-best-0.3.0)
 - Real money only takes an alternative venue for the **same bet** (side, market type and
   line); side alone let a spread or another total line stand in for the paper trade.
