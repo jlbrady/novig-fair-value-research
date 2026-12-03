@@ -3,7 +3,8 @@
 * Pre-trade data comes from the **public** catalog (no key): events, markets, books.
 * Finalized results come from ``GET /v3/history/markets/{id}``, which is signed. Only the
   ``executor`` container holds the Novig key (the Kalshi pattern); ``NovigSigner`` refuses to
-  sign anything but GET (``nfr.safety.assert_read_only``).
+  sign anything but GET, and any subaccount route but one subaccount's balance
+  (``nfr.safety.assert_novig_read``).
 * Books hold **bids only**: the ask on an outcome is ``1 − best bid`` on the other outcome.
 * One ``qty`` unit is $0.01 of payout, so ``$1-payout contracts = qty / 100``.
 * Outcomes have **no fixed order**; sides come from names and the event, never positions.
@@ -30,7 +31,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from nfr.safety import assert_read_only
+from nfr.safety import assert_novig_read, novig_subaccount_balance_path
 
 API_BASE = "https://api.novig.com"
 QTY_PER_CONTRACT = Decimal(100)  # one qty unit = $0.01 of payout
@@ -77,8 +78,9 @@ class NovigSigner:
         self.key_id, self.private_key = key_id, private_key
 
     def headers(self, method: str, path: str, *, timestamp_ms: int | None = None) -> dict:
-        # Paper only: a Novig order, cancel, key or transfer request can never be signed here.
-        assert_read_only(method)
+        # Paper only: a Novig order, cancel, key or transfer request can never be signed here,
+        # and no subaccount route but one subaccount's balance (nfr.safety.assert_novig_read).
+        assert_novig_read(method, path)
         if "?" in path:
             raise ValueError("signed Novig reads take no query string")
         stamp = str(timestamp_ms if timestamp_ms is not None else int(time() * 1000))
@@ -116,6 +118,8 @@ def load_novig_signer(environ=None) -> tuple[NovigSigner | None, str | None]:
 
 
 ACCOUNT_BALANCE_PATH = "/v3/account/balance"  # main wallet; read-only, management key
+# The trading subaccount's balance: nfr.safety.novig_subaccount_balance_path (its one allowed
+# subaccount route, owner request 2026-12-03).
 
 
 class NovigClient:
@@ -195,6 +199,22 @@ class NovigClient:
         payload = await self.get(ACCOUNT_BALANCE_PATH, signed=True, record=False)
         try:
             return Decimal(str((payload or {}).get("balance")))
+        except (ArithmeticError, ValueError):
+            return None
+
+    async def subaccount_balance(self, key_id: str) -> Decimal | None:
+        """One trading subaccount's balance, addressed by its trading key ID: a signed GET with
+        the management key (owner request 2026-12-03, live page). Not written to the raw
+        archive. The only subaccount route this build can sign (``nfr.safety``)."""
+
+        if self.signer is None:
+            raise NovigReadError("Novig key not configured (NOVIG_KEY_ID / NOVIG_KEY_PATH)")
+        path = novig_subaccount_balance_path(key_id)
+        payload = await self.get(path, signed=True, record=False) or {}
+        if str(payload.get("keyId") or "").lower() != path.split("/")[-2]:
+            raise NovigReadError("Novig returned the balance of a different subaccount")
+        try:
+            return Decimal(str(payload.get("balance")))
         except (ArithmeticError, ValueError):
             return None
 

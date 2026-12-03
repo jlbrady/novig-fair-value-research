@@ -1040,6 +1040,8 @@ async def serve(
 ) -> None:  # pragma: no cover
     """Process entry point (``kalshi-research live-executor``)."""
 
+    import os
+
     import httpx
 
     from nfr.config import Settings
@@ -1086,6 +1088,9 @@ async def serve(
             kalshi=trader,
             prophetx=getattr(executor.multi, "prophetx", None),
             novig=novig if novig_signer is not None else None,
+            # The trading subaccount's key ID addresses its balance (read with the management
+            # key, which reads any subaccount; nfr.safety.NOVIG_SUBACCOUNT_BALANCE_PATH).
+            novig_subaccount=(executor.environ or os.environ).get("NOVIG_TRADE_KEY_ID"),
             problems={
                 "kalshi": problem,
                 "prophetx": (getattr(executor.multi, "problems", {}) or {}).get("prophetx")

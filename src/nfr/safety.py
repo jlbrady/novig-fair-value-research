@@ -24,6 +24,7 @@ Paper trading is unaffected by all of this and keeps running.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 # "gated-live": able to trade real money only through the layers above. Paper is unchanged.
@@ -38,7 +39,8 @@ LIVE_SWITCH_VARIABLE = "LIVE_EXECUTION_ENABLED"
 # Multi-venue live trading (owner request 2026-12-02, docs/LIVE_MULTI_VENUE.md). Each venue's
 # client may send exactly one write, its order-create route, and only when the venue is named
 # in the server's LIVE_VENUES (default: Kalshi alone, i.e. unchanged). Exact paths, no
-# prefixes; cancel, batch, key, subaccount and funds routes stay unsignable everywhere.
+# prefixes; cancel, batch, key, subaccount and funds routes stay unsignable everywhere (the one
+# exception, a read: NOVIG_SUBACCOUNT_BALANCE_PATH below).
 LIVE_VENUES_VARIABLE = "LIVE_VENUES"
 KNOWN_LIVE_VENUES = frozenset({"kalshi", "novig", "prophetx"})
 DEFAULT_LIVE_VENUES = frozenset({"kalshi"})
@@ -53,6 +55,13 @@ VENUE_ORDER_WRITES = {
     "novig": ("POST", NOVIG_ORDER_CREATE_PATH),
     "prophetx": ("POST", PROPHETX_ORDER_CREATE_PATH),
 }
+
+# The one Novig subaccount route this build may sign (owner request 2026-12-03, Live page):
+# a GET of one subaccount's balance, addressed by its trading key ID (a canonical UUID).
+# Opening, labelling, funding or transferring to a subaccount, its keys and the subaccount
+# list stay unsignable (``assert_novig_read``; tests/test_safety.py).
+NOVIG_SUBACCOUNT_BALANCE_PATH = "/v3/account/subaccounts/{key_id}/balance"
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
 class LiveTradingDisabled(PermissionError):
@@ -79,6 +88,37 @@ def assert_read_only(method: str) -> None:
     if str(method).upper() != "GET":
         raise LiveTradingDisabled(
             f"read-only client: refusing to sign a {str(method).upper()} venue request"
+        )
+
+
+def novig_subaccount_balance_path(key_id: str) -> str:
+    """The subaccount balance route for one trading key ID (must be a canonical UUID)."""
+
+    key = str(key_id).strip().lower()
+    if not _UUID.fullmatch(key):
+        raise LiveTradingDisabled("a Novig subaccount is addressed by a lowercase UUID key ID")
+    return NOVIG_SUBACCOUNT_BALANCE_PATH.format(key_id=key)
+
+
+def assert_novig_read(method: str, path: str) -> None:
+    """Novig signed reads: ``GET`` only, no percent-encoded path, and no subaccount route but
+    one subaccount's balance (``NOVIG_SUBACCOUNT_BALANCE_PATH``)."""
+
+    assert_read_only(method)
+    route = str(path).split("?")[0]
+    if "%" in route:
+        raise LiveTradingDisabled(f"refusing to sign GET {route}: encoded Novig paths are refused")
+    if "subaccount" not in route.lower():
+        return
+    prefix, suffix = NOVIG_SUBACCOUNT_BALANCE_PATH.split("{key_id}")
+    if not (
+        route.startswith(prefix)
+        and route.endswith(suffix)
+        and _UUID.fullmatch(route[len(prefix) : -len(suffix)])
+    ):
+        raise LiveTradingDisabled(
+            f"refusing to sign GET {route}: the only Novig subaccount read this build allows is "
+            f"GET {NOVIG_SUBACCOUNT_BALANCE_PATH}"
         )
 
 

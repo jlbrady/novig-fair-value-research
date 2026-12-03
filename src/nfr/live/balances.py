@@ -5,9 +5,10 @@ A background task in the executor reads, once a minute:
 - Kalshi: the total and each exchange shard's balance (``GET /portfolio/balance``, the read the
   executor already makes before sending an order);
 - ProphetX: the account balance (``GET /v4/mm/get_balance``, read before every ProphetX order);
-- Novig: the main (cash) wallet (``GET /v3/account/balance``) with the owner's management key.
-  The trading subaccount's balance is not read: its route is a subaccount route, which
-  ``tests/test_safety.py`` forbids (adding it needs its own owner-approved change).
+- Novig: the main (cash) wallet (``GET /v3/account/balance``) and the trading subaccount
+  (a GET of ``nfr.safety.NOVIG_SUBACCOUNT_BALANCE_PATH`` for ``NOVIG_TRADE_KEY_ID``, the one
+  subaccount route the build allows, owner request 2026-12-03), both with the owner's
+  management key.
 
 Nothing here can move money; a failed read is shown on the page and never disarms anything
 (the trading path keeps its own balance checks and disarms).
@@ -41,12 +42,16 @@ class BalanceWatch:
 
     ``kalshi``: an object with ``balances()`` -> ``(total, {shard: amount})``;
     ``prophetx``: one with ``balance()`` -> ``Decimal | None``;
-    ``novig``: one with ``account_balance()`` -> ``Decimal | None`` (management key).
+    ``novig``: one with ``account_balance()`` and ``subaccount_balance(key_id)`` ->
+    ``Decimal | None`` (management key); ``novig_subaccount``: the trading key ID.
     Any of them may be ``None`` (no key or not built): that book shows why.
     """
 
-    def __init__(self, *, kalshi=None, prophetx=None, novig=None, problems=None):
+    def __init__(
+        self, *, kalshi=None, prophetx=None, novig=None, novig_subaccount=None, problems=None
+    ):
         self.kalshi, self.prophetx, self.novig = kalshi, prophetx, novig
+        self.novig_subaccount = (novig_subaccount or "").strip() or None
         self.problems = dict(problems or {})
         self.books: dict[str, dict[str, Any]] = {}
 
@@ -57,10 +62,33 @@ class BalanceWatch:
         self.books["prophetx"] = await self._read_one(self.prophetx, "balance", "prophetx", stamp)
         novig = await self._read_one(self.novig, "account_balance", "novig", stamp)
         novig["wallet"] = novig.pop("total")
-        novig["subaccount"] = None
-        novig["subaccount_note"] = "the trading subaccount's balance is not read (safety rule)"
+        novig.update(await self._read_novig_subaccount(stamp))
         self.books["novig"] = novig
         return self.books
+
+    async def _read_novig_subaccount(self, stamp: str) -> dict[str, Any]:
+        """The trading subaccount, kept apart from the wallet: either read may fail alone."""
+
+        entry = {"subaccount": None, "subaccount_read_at": None, "subaccount_error": None}
+        if self.novig is None:
+            entry["subaccount_error"] = self.problems.get("novig") or "no novig key loaded"
+        elif self.novig_subaccount is None:
+            entry["subaccount_error"] = "NOVIG_TRADE_KEY_ID is not set on the server"
+        else:
+            try:
+                value = await self.novig.subaccount_balance(self.novig_subaccount)
+            except Exception as error:  # noqa: BLE001 - shown on the page
+                entry["subaccount_error"] = _problem(error)
+            else:
+                entry.update(subaccount=_money(value), subaccount_read_at=stamp)
+                if value is None:
+                    entry["subaccount_error"] = "balance missing from the response"
+                return entry
+        previous = self.books.get("novig") or {}
+        if previous.get("subaccount_read_at"):
+            entry["subaccount"] = previous.get("subaccount")
+            entry["subaccount_read_at"] = previous["subaccount_read_at"]
+        return entry
 
     async def _read_kalshi(self, stamp: str) -> dict[str, Any]:
         entry = {"total": None, "shards": {}, "read_at": None, "error": None}

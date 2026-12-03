@@ -201,7 +201,8 @@ def book_balances(heartbeat: dict | None, now: datetime) -> dict[str, dict[str, 
     """Each book's last balance read by the executor (``nfr.live.balances``), with its age.
 
     Kalshi: ``total`` and ``shards``; ProphetX: ``total``; Novig: ``wallet`` (main wallet) and
-    ``subaccount`` (not read: a subaccount route, forbidden by the safety tests)."""
+    ``subaccount`` (the trading subaccount, with its own ``subaccount_read_at`` and
+    ``subaccount_error``)."""
 
     reported = (heartbeat or {}).get("book_balances") or {}
     out = {}
