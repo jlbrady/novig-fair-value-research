@@ -168,9 +168,9 @@ async def test_novig_reads_candidate_games_first_and_they_are_decided_before_the
 
 
 def test_the_best_step_runs_before_the_sweep_the_full_paper_pass_and_maker():
-    """Order inside the runner's cycle: venue reads start -> Kalshi fast path -> best phase 1
-    (candidate games, own small store) -> bulk store -> best phase 2 -> sweep -> paper ->
-    maker."""
+    """Order inside the runner's cycle: venue reads start -> Kalshi fast path -> candidate
+    games' Kalshi rows stored -> bulk store started in batches -> best phase 1 (alongside it)
+    -> bulk store awaited -> best phase 2 -> sweep -> paper -> maker."""
 
     import inspect
 
@@ -180,8 +180,10 @@ def test_the_best_step_runs_before_the_sweep_the_full_paper_pass_and_maker():
     order = [
         "prep = await _start_venue_reads(",
         "_fast_paper_step(",
-        "await best_step.phase_one()",
-        "persist_scan_rows, rows, database_url=database_url",
+        "await best_step.store_candidates()",
+        "store_in_batches,",  # started in a thread, runs alongside...
+        "await best_step.phase_one()",  # ...the first pass
+        "stored_summary = await store_task",
         "await best_step.phase_two(stored_summary)",
         "_sweep_silent_opportunities",
         "rest_rows, rest_summary",
@@ -297,3 +299,102 @@ async def test_novig_game_lists_are_cached_for_five_minutes_and_started_games_dr
         client, _Budget(), pairs, [], cache=cache, now=expired + timedelta(minutes=3)
     )
     assert [e["eventId"] for e in seen[-1]] == ["a"]
+
+
+def test_the_batched_store_matches_one_store_and_skips_rows_already_stored(tmp_path, monkeypatch):
+    import research.board_census as census
+    from research.board_census import store_in_batches
+
+    rows = [qualifying_row(index=i, home_team=f"Team {i}") for i in range(7)]
+    once_url, url = f"sqlite:///{tmp_path / 'once.db'}", f"sqlite:///{tmp_path / 'batched.db'}"
+    db.init_db(once_url)
+    db.init_db(url)
+    once = persist_scan_rows(rows, database_url=once_url)
+
+    calls = []
+    real = census.persist_scan_rows
+    monkeypatch.setattr(
+        census, "persist_scan_rows", lambda r, **kw: calls.append(len(r)) or real(r, **kw)
+    )
+    done = {"indexes": [1, 4], "summary": real([rows[1], rows[4]], database_url=url)}
+    batched = store_in_batches(rows, url, done, batch=2)
+    assert calls == [2, 2, 1]  # rows 1 and 4 were not stored again; 5 rows in 3 transactions
+    for key in ("rows", "recorded", "duplicates", "rejected", "events", "markets"):
+        assert batched[key] == once[key], key
+    assert batched["opportunities"] == once["opportunities"]
+    assert batched["opportunities_created"] == once["opportunities_created"]
+    assert [o["status"] for o in batched["outcomes"]] == [o["status"] for o in once["outcomes"]]
+    # Outcomes stay aligned with the rows (the paper pass indexes them by row).
+    assert batched["outcomes"][4] == done["summary"]["outcomes"][1]
+    market_ids = {o["market_id"] for o in batched["outcomes"]}
+    assert len(market_ids) == 7
+
+
+def test_the_batched_store_raises_when_a_batch_fails(tmp_path, monkeypatch):
+    import research.board_census as census
+    from research.board_census import store_in_batches
+
+    rows = [qualifying_row(index=i, home_team=f"Team {i}") for i in range(4)]
+    real, calls = census.persist_scan_rows, []
+
+    def flaky(r, **kw):
+        calls.append(len(r))
+        if len(calls) == 2:
+            raise RuntimeError("database is locked")
+        return real(r, **kw)
+
+    monkeypatch.setattr(census, "persist_scan_rows", flaky)
+    url = f"sqlite:///{tmp_path / 'x.db'}"
+    db.init_db(url)
+    with pytest.raises(RuntimeError):
+        store_in_batches(rows, url, None, batch=2)
+    assert calls == [2, 2]
+
+
+def test_an_empty_scan_still_gives_a_store_summary(tmp_path):
+    from research.board_census import store_in_batches
+
+    url = f"sqlite:///{tmp_path / 'e.db'}"
+    db.init_db(url)
+    summary = store_in_batches([], url)
+    assert summary["rows"] == 0 and summary["outcomes"] == []
+
+
+async def test_first_pass_writes_interleave_with_the_batched_store(tmp_path):
+    """Real threads on a file database: while the first pass writes (``writing`` set) the bulk
+    store pauses between batches, so the first pass finishes long before the bulk store.
+    (Without the pause SQLite let the bulk thread retake the lock after every commit and the
+    first pass waited for the whole store.)"""
+
+    import asyncio
+    import threading
+    import time
+
+    from research.board_census import store_in_batches
+
+    url = f"sqlite:///{tmp_path / 'c.db'}"
+    db.init_db(url)
+    bulk = [qualifying_row(index=i, home_team=f"Bulk {i}") for i in range(120)]
+    first = [qualifying_row(index=i, home_team=f"First {i}") for i in range(3)]
+    finished = {}
+
+    def timed(name, fn, *args, **kwargs):
+        result = fn(*args, **kwargs)
+        finished[name] = time.monotonic()
+        return result
+
+    writing = threading.Event()
+    store = asyncio.create_task(
+        asyncio.to_thread(timed, "bulk", store_in_batches, bulk, url, None, 10, writing)
+    )
+    await asyncio.sleep(0.05)  # the bulk store is mid-way through its batches
+    writing.set()
+    try:
+        phase_one = await asyncio.to_thread(
+            timed, "first", persist_scan_rows, first, database_url=url
+        )
+    finally:
+        writing.clear()
+    summary = await store
+    assert phase_one["recorded"] == 3 and summary["recorded"] == 120
+    assert finished["first"] < finished["bulk"]
