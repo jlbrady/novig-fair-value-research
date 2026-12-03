@@ -7,6 +7,11 @@ same version number when the two ship together.
 ## Unreleased
 
 ### Added (built, not live)
+- Multi-venue live `live-best-0.2.0`: unclear Novig/ProphetX orders are found by our own id
+  (Novig order list/fills, ProphetX order history) or concluded unplaced after 120/300 s;
+  Novig fills recorded at the charged cost and fee (a fee above the model disarms); a Novig
+  location refusal (451) pauses Novig for 30 min; settled positions are re-read for 7 days and
+  re-grades recorded as corrections. Live status adds `multi_venue` and per-book totals.
 - Multi-venue real-money trading for Kalshi + Novig + ProphetX (`nfr.live.multi_venue`,
   `nfr.live.novig_trader`, `nfr.live.prophetx_trader`): mirrors `ssd-paper-ev-best`, sends each
   signal to the enabled venue with the best expected profit at the live $1 size, falls back

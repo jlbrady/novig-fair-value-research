@@ -68,6 +68,21 @@ paper trade:
    is never resent: on Novig a replayed POST places a second order, and `clientId` is not an
    idempotency key. Key/scope refusals disarm. An accepted order whose outcome can't be read
    stays `acknowledged`, blocks all trading, and disarms after 120 s.
+   - **Unclear orders are looked up automatically.** Every order carries an id we choose
+     (Novig `clientId`, ProphetX `external_id`). The engine lists the account's orders
+     (Novig `GET /v3/orders?outcome=&status=` for each final status, then its fills; ProphetX
+     `get_order_history` since the send) and matches that id. Found: the order is confirmed
+     like any other (fill, fee, position). Not found within 120 s (Novig) / 300 s (ProphetX,
+     whose reporting copy can lag tens of seconds): nothing was placed, `no_fill`. Real money
+     stays off until the owner turns it back on.
+   - **Novig location check.** Novig refuses orders (HTTP 451) when the key holder's phone
+     hasn't geolocated within 3 days. The engine then pauses Novig for 30 min (shown on the
+     Live page); Kalshi and ProphetX keep trading.
+7. **Fees as charged.** A Novig fill is recorded from Novig's own fill records (cost and fee
+   actually charged). A fee more than $0.01 above the model (`config/venue_fees.yaml`)
+   disarms. ProphetX charges 2% of net winnings per market at settlement (docs,
+   "Reconciliation, Settlement, and Edge Cases", and the owner's fills); the order's `fee`
+   is used when ProphetX reports it.
 
 ## Safety changes (owner-requested, scoped)
 
@@ -118,31 +133,36 @@ If a venue still hasn't settled a position 48 h after the start, it is flagged o
 A Novig fill counts only once the subaccount's position shows it, just as Kalshi fills are
 checked. If the position doesn't show it, the engine disarms.
 
+**Re-grades.** A venue can change a result after settling (a stat correction, a void): Novig
+marks the position `resettled`; ProphetX resettles through the same pipeline and rewrites the
+order's `winning_status`/`profit` in place. Settled Novig/ProphetX positions are re-read every
+6 h for 7 days. A changed result is recorded as a correction (old and new result, payout and
+P&L in `venue_response.corrections`, a note on the order, a "Re-graded" mark on the Live page).
+A correction that lowers P&L moves `settled_at` to now, so the loss counts toward today's
+daily limit. Kalshi settlement is unchanged.
+
 ## Before it can go live
 
-1. **Owner credentials:** a Novig **trading** key on a funded subaccount. The installed key is
-   a management key and cannot place orders. ProphetX uses the existing executor-only key.
-   Funding is the owner's: the code never moves money.
-2. **Resolving `unknown` orders** is manual. Novig has no lookup by `clientId`, and ProphetX
-   history has no `external_id` filter. An unknown order disarms and blocks trading until
-   the owner checks the venue account and resolves the row.
-3. **Website:** the heartbeat already reports `mirror_strategy` and `multi_venue` (enabled
-   venues, missing clients, counters, last error). The live-trading page doesn't show them
-   yet, and orders don't show their venue there.
-4. **Unverified against the live venues.** The order formats and settlement fields come from
-   the public docs (read 2026-12-02), not from a real order. On the first small order of each
-   venue, confirm:
-   - **Novig:** the IOC answer timing, the fee as charged, the position quantity unit, and
-     the history grade.
-   - **ProphetX:**
-     - the American price is on the ladder;
-     - `quantity` is the stake;
-     - fill-or-kill partials: the docs disagree on whether they are kept;
-     - `fee` and commission at settlement: the docs disagree between per fill and per market
-       at settlement;
-     - `winning_status` finality: re-settlements are possible;
-     - token lifetime: 10 vs 20 min.
-5. **Re-settlement:** both venues can re-grade a settled market (Novig remediation, ProphetX
-   corrections). The engine settles once and doesn't re-read settled positions.
-6. **Owner go-live:** in `.env` set `LIVE_MIRROR_STRATEGY=ssd-paper-ev-best` and `LIVE_VENUES`,
-   install the Novig trading key, deploy, then arm from the website.
+Built and tested (no real order sent): best-venue selection, the three order clients,
+confirmation, unclear-order lookup, fees as charged, settlement, re-grades, the Live page
+(website PR #31: per-book status, Book column, re-grade marks).
+
+**ProphetX doc questions, now answered** by ProphetX's "Direct Link: Reconciliation,
+Settlement, and Edge Cases" (updated 2026-11-17): a partly filled fill-or-kill order *keeps*
+its fills (`quantity` is rewritten to the filled stake, `open_quantity` 0, status `open`),
+which is what the engine reads; commission is 2% of net proceeds **per market at
+settlement**, rounded half-up to the cent, as the owner's fills showed.
+
+Owner steps (the code never creates keys and never moves money):
+
+1. **Novig trading key.** Run `~/novig_trading_key_setup.py` on your own computer with the
+   management key: it opens a subaccount, writes the new trading key file locally and prints
+   `NOVIG_TRADE_KEY_ID`. Fund the subaccount yourself.
+2. **Server.** Copy the key to `secrets/live/novig-trade.pem` (same owner and mode as the
+   Kalshi trade key); in `.env` set `NOVIG_TRADE_KEY_ID`, `LIVE_MIRROR_STRATEGY=ssd-paper-ev-best`
+   and `LIVE_VENUES=kalshi,novig,prophetx`; recreate the executor. The Live page's Books section
+   then shows each book as "Real money" (or why not).
+3. **Arm** from the website. Open the Novig app on your phone at least every 3 days.
+4. **Watch the first order on each book** (Live page and the venue's app): Novig's fee as
+   charged and position size; ProphetX's price on the ladder and the stake. The engine checks
+   these itself and disarms on a mismatch.
