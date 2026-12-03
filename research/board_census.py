@@ -35,6 +35,7 @@ import asyncio
 import json
 import os
 from collections import Counter, defaultdict
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -872,6 +873,74 @@ async def _fast_paper_step(
     return set(chosen)
 
 
+def candidate_games(rows: list[dict]) -> set[tuple]:
+    """Games where some Kalshi or ProphetX side already shows a positive edge before fees
+    (valid reference, robust fair above the ask): the only games where the best-venue strategy
+    can open from those books, and where Novig (cheaper fees) most likely qualifies too."""
+
+    from nfr.paper_demo import _decimal
+    from research.venue_census import row_game
+
+    games = set()
+    for row in rows:
+        fair, ask = _decimal(row.get("robust_fair_probability")), _decimal(row.get("ask"))
+        if row.get("fair_valid") is True and fair is not None and ask is not None and fair > ask:
+            games.add(row_game(row))
+    return games
+
+
+@dataclass
+class VenuePrep:
+    """Started when the scan is scored (latency, 2026-12-03): ProphetX rows (from the
+    executor's snapshot, no request), the candidate games, and the Novig reads for those games
+    first, running while the Kalshi rows are stored."""
+
+    prophetx_rows: list = field(default_factory=list)
+    candidates: set = field(default_factory=set)
+    novig_state: dict | None = None
+    novig_first: asyncio.Task | None = None
+    error: str | None = None
+
+    def cancel(self) -> None:
+        if self.novig_first is not None and not self.novig_first.done():
+            self.novig_first.cancel()
+
+
+async def _start_venue_reads(http, store, budget, pairs, rows, scored_at, risk, venues, errors):
+    from nfr.venues.fees import load_venue_fees
+    from nfr.venues.novig import NovigClient
+    from nfr.venues.prophetx import read_snapshot
+    from research.venue_census import novig_listing, novig_read_events, prophetx_rows
+
+    prep = VenuePrep()
+    try:
+        if "prophetx" in venues:
+            # Prices from the executor's snapshot (the key never leaves the executor): no
+            # request from the runner. A missing or stale snapshot is reported, not guessed.
+            snapshot = await asyncio.to_thread(read_snapshot, now=scored_at)
+            if snapshot is None:
+                errors.append({"venue": "prophetx", "error": "snapshot missing or stale"})
+            prep.prophetx_rows = prophetx_rows(
+                pairs, snapshot, scored_at, risk, load_venue_fees()["prophetx"], list(rows)
+            )
+        prep.candidates = candidate_games(list(rows) + prep.prophetx_rows)
+        if "novig" in venues:
+            client = NovigClient(http, store)
+
+            async def first_pass():
+                state = await novig_listing(client, budget, pairs, errors)
+                prep.novig_state = state
+                collected = await novig_read_events(
+                    client, budget, state, errors, games=prep.candidates
+                )
+                return client, collected
+
+            prep.novig_first = asyncio.create_task(first_pass())
+    except Exception as error:  # noqa: BLE001 - a venue never fails the Kalshi steps silently
+        prep.error = f"{type(error).__name__}: {str(error)[:160]}"
+    return prep
+
+
 async def _venue_and_best_step(
     http,
     store,
@@ -889,68 +958,96 @@ async def _venue_and_best_step(
     best_runs,
     step_errors,
     index,
-    novig_task=None,
+    prep: VenuePrep | None = None,
 ):
     """Paper-only venues and the best-venue strategy; failures never touch the Kalshi steps.
 
-    ``novig_task``: the Novig reads, already started when the scan was scored so they run
-    while the Kalshi rows are stored (latency: the best-venue decision used to wait ~10 s).
+    Two phases (latency, 2026-12-03): the candidate games (``candidate_games``) are decided as
+    soon as their Novig markets are read, and the live executor is woken; the rest of the
+    Novig census is read and decided afterwards. ``process_best`` keeps one position per game
+    and the phases hold disjoint games, so the positions are the ones a single pass would open
+    (only the order across games differs, which matters only at the open-position cap).
     """
 
-    from nfr.paper_best import process_best
-    from nfr.venues.fees import load_venue_fees
-    from nfr.venues.novig import NovigClient
-    from nfr.venues.prophetx import read_snapshot
-    from research.venue_census import collect_novig, novig_rows, prophetx_rows
+    from research.venue_census import novig_read_events, novig_rows, row_game
 
-    vrows: list = []
-    venue_summary = {"outcomes": []}
-    try:
-        if "novig" in venues:
-            collected = (
-                await novig_task
-                if novig_task is not None
-                else await collect_novig(NovigClient(http, store), budget, pairs, errors)
-            )
-            vrows = novig_rows(
-                pairs, collected, scored_at, risk, load_venue_fees()["novig"], list(rows)
-            )
-        if "prophetx" in venues:
-            # Prices from the executor's snapshot (the key never leaves the executor): no
-            # request from the runner. A missing or stale snapshot is reported, not guessed.
-            snapshot = await asyncio.to_thread(read_snapshot, now=scored_at)
-            if snapshot is None:
-                errors.append({"venue": "prophetx", "error": "snapshot missing or stale"})
-            vrows = vrows + prophetx_rows(
-                pairs, snapshot, scored_at, risk, load_venue_fees()["prophetx"], list(rows)
-            )
-        if venues:
-            await asyncio.to_thread(append_rows, vrows, VENUE_ROWS)
-            venue_summary = await asyncio.to_thread(
-                persist_scan_rows, vrows, database_url=database_url
-            )
-        venue_runs.append({"rows": len(vrows), "persisted": venue_summary.get("observations")})
-    except Exception as error:  # noqa: BLE001 - a venue never fails the Kalshi steps silently
-        message = f"{type(error).__name__}: {str(error)[:160]}"
-        venue_runs.append({"error": message})
-        step_errors.append({"poll": index, "step": "venues", "error": message})
-        vrows, venue_summary = [], {"outcomes": []}
-    if best and stored_summary is not None:
+    if prep is None:
+        prep = await _start_venue_reads(
+            http, store, budget, pairs, rows, scored_at, risk, venues, errors
+        )
+    from nfr.venues.fees import load_venue_fees
+
+    kalshi_outcomes = list((stored_summary or {}).get("outcomes") or [])
+    persisted, all_rows = 0, 0
+
+    async def decide(venue_rows, games, phase):
+        nonlocal persisted, all_rows
+        summary = {"outcomes": []}
         try:
-            outcome = await asyncio.to_thread(
-                process_best,
-                list(rows) + list(vrows),
-                list(stored_summary["outcomes"]) + list(venue_summary["outcomes"]),
-                now=scored_at,
-                database_url=database_url,
+            if venues:
+                await asyncio.to_thread(append_rows, venue_rows, VENUE_ROWS)
+                summary = await asyncio.to_thread(
+                    persist_scan_rows, venue_rows, database_url=database_url
+                )
+            persisted += summary.get("observations") or 0
+            all_rows += len(venue_rows)
+        except Exception as error:  # noqa: BLE001
+            message = f"{type(error).__name__}: {str(error)[:160]}"
+            venue_runs.append({"phase": phase, "error": message})
+            step_errors.append({"poll": index, "step": "venues", "error": message})
+            venue_rows, summary = [], {"outcomes": []}
+        if not best or stored_summary is None:
+            return
+        keep = [i for i, row in enumerate(rows) if (row_game(row) in games) == (phase == 1)]
+        batch = [rows[i] for i in keep] + list(venue_rows)
+        outcomes = [kalshi_outcomes[i] for i in keep] + list(summary["outcomes"])
+        if not batch:
+            return
+        try:
+            from nfr.paper_best import process_best
+
+            result = await asyncio.to_thread(
+                process_best, batch, outcomes, now=scored_at, database_url=database_url
             )
-            best_runs.append(outcome)
-            if (outcome or {}).get("opened"):
+            best_runs.append({**result, "phase": phase})
+            if (result or {}).get("opened"):
                 wakeup.notify()  # the live executor mirrors this strategy: send it now
         except Exception as error:  # noqa: BLE001
             message = f"{type(error).__name__}: {str(error)[:160]}"
-            best_runs.append({"error": message})
+            best_runs.append({"phase": phase, "error": message})
             step_errors.append({"poll": index, "step": "best", "error": message})
+
+    if prep.error:
+        venue_runs.append({"error": prep.error})
+        step_errors.append({"poll": index, "step": "venues", "error": prep.error})
+    games = prep.candidates
+    px = prep.prophetx_rows
+    first_novig, second_novig, client = [], [], None
+    try:
+        if prep.novig_first is not None:
+            client, collected = await prep.novig_first
+            first_novig = novig_rows(
+                pairs, collected, scored_at, risk, load_venue_fees()["novig"], list(rows)
+            )
+    except Exception as error:  # noqa: BLE001
+        message = f"{type(error).__name__}: {str(error)[:160]}"
+        venue_runs.append({"phase": 1, "error": message})
+        step_errors.append({"poll": index, "step": "venues", "error": message})
+    # Phase 1: the candidate games, with every book's prices for them.
+    await decide([r for r in px if row_game(r) in games] + first_novig, games, 1)
+    # Phase 2: the rest of the Novig census and every other game.
+    try:
+        if client is not None and prep.novig_state is not None:
+            collected = await novig_read_events(client, budget, prep.novig_state, errors)
+            second_novig = novig_rows(
+                pairs, collected, scored_at, risk, load_venue_fees()["novig"], list(rows)
+            )
+    except Exception as error:  # noqa: BLE001
+        message = f"{type(error).__name__}: {str(error)[:160]}"
+        venue_runs.append({"phase": 2, "error": message})
+        step_errors.append({"poll": index, "step": "venues", "error": message})
+    await decide([r for r in px if row_game(r) not in games] + second_novig, games, 2)
+    venue_runs.append({"rows": all_rows, "persisted": persisted, "candidate_games": len(games)})
 
 
 async def run(
@@ -1110,15 +1207,12 @@ async def run(
                 row["poll_started_at"] = started.isoformat()
             all_rows += rows
             await asyncio.to_thread(append_rows, rows)
-            # Start the Novig reads now (GET, paced) so they run while the Kalshi rows are
-            # stored; the best-venue step awaits them right after (latency, 2026-12-03).
-            novig_task = None
-            if persist and "novig" in venues:
-                from nfr.venues.novig import NovigClient
-                from research.venue_census import collect_novig
-
-                novig_task = asyncio.create_task(
-                    collect_novig(NovigClient(http, store), budget, pairs, errors)
+            # Start the venue reads now (ProphetX rows, then Novig for the candidate games
+            # first) so they run while the Kalshi rows are stored (latency, 2026-12-03).
+            prep = None
+            if persist and (venues or best):
+                prep = await _start_venue_reads(
+                    http, store, budget, pairs, rows, scored_at, risk, venues, errors
                 )
             fast_rows: set[int] = set()
             if persist and paper:
@@ -1162,11 +1256,11 @@ async def run(
                             best_runs,
                             step_errors,
                             index,
-                            novig_task=novig_task,
+                            prep=prep,
                         )
                     finally:
-                        if novig_task is not None and not novig_task.done():
-                            novig_task.cancel()
+                        if prep is not None:
+                            prep.cancel()
                 # Lines that stop being observed (a withdrawn Pinnacle alternate, a market
                 # that delists) never get a row that moves them out of "active", and nothing
                 # else expires opportunities whose event has started. Sweep both every cycle.

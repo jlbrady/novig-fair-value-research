@@ -72,13 +72,13 @@ def test_remaining_scan_refuses_misaligned_outcomes():
     assert remaining_scan(rows, {"outcomes": [{}, {}]}, set()) == (rows, {"outcomes": [{}, {}]})
 
 
-async def _best_step(rows, stored, *, venues=(), novig_task=None):
+async def _best_step(rows, stored, *, venues=(), prep=None):
     from research.board_census import _venue_and_best_step
 
     errors, venue_runs, best_runs, step_errors = [], [], [], []
     await _venue_and_best_step(
         None, None, None, {}, rows, stored, NOW, None, venues, True, None,
-        errors, venue_runs, best_runs, step_errors, 0, novig_task=novig_task,
+        errors, venue_runs, best_runs, step_errors, 0, prep=prep,
     )  # fmt: skip
     return best_runs, step_errors
 
@@ -90,40 +90,72 @@ async def test_a_best_venue_entry_wakes_the_live_executor(tmp_path, monkeypatch)
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     rows = scan()
     best_runs, step_errors = await _best_step(rows, persist_scan_rows(rows))
-    assert step_errors == [] and best_runs[0]["opened"] == 1
+    assert step_errors == [] and best_runs[0]["opened"] == 1 and best_runs[0]["phase"] == 1
     assert wakeup.stamp(tmp_path) is not None
 
 
-async def test_the_best_step_uses_the_prefetched_novig_reads(tmp_path, monkeypatch):
-    import asyncio
-
-    import research.venue_census as census
-
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-
-    async def never(*args, **kwargs):  # the step must not read Novig a second time
-        raise AssertionError("collect_novig called again")
-
-    seen = []
-    monkeypatch.setattr(census, "collect_novig", never)
-    monkeypatch.setattr(
-        census, "novig_rows", lambda pairs, collected, *a: seen.append(collected) or []
-    )
-
-    async def prefetched():
-        return {"from": "prefetch"}
+def test_candidate_games_need_a_valid_reference_and_fair_above_the_ask():
+    from research.board_census import candidate_games
+    from research.venue_census import row_game
 
     rows = scan()
-    task = asyncio.create_task(prefetched())
+    assert candidate_games(rows) == {row_game(rows[0]), row_game(rows[2])} - {None}
+    assert candidate_games([rows[1]]) == set()  # placeholder fair: never a candidate
+    assert candidate_games([{**rows[0], "ask": rows[0]["robust_fair_probability"]}]) == set()
+
+
+async def test_novig_reads_candidate_games_first_and_they_are_decided_before_the_rest(
+    tmp_path, monkeypatch
+):
+    """Phase 1 reads Novig for the candidate games only, decides them and wakes the executor;
+    only then is the rest of the Novig census read and decided (same requests, reordered)."""
+
+    import research.venue_census as census
+    from nfr import paper_best
+    from nfr.venues import novig
+    from research.board_census import _start_venue_reads
+    from research.venue_census import row_game
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    calls = []
+    monkeypatch.setattr(novig, "NovigClient", lambda http, store: "client")
+
+    async def listing(client, budget, pairs, errors):
+        calls.append("listing")
+        return {"markets_by_key": {}, "matched": {}, "stopped": False, "read": []}
+
+    async def read(client, budget, state, errors, games=None):
+        calls.append("read:first" if games is not None else "read:rest")
+        return []
+
+    real_best = paper_best.process_best
+
+    def best(rows, outcomes, **kw):
+        calls.append("best")
+        seen.append({row_game(r) for r in rows})
+        return real_best(rows, outcomes, **kw)
+
+    seen = []
+    monkeypatch.setattr(census, "novig_listing", listing)
+    monkeypatch.setattr(census, "novig_read_events", read)
+    monkeypatch.setattr(census, "novig_rows", lambda *a, **k: [])
+    monkeypatch.setattr(paper_best, "process_best", best)
+
+    rows = [*scan(), qualifying_row(index=3, fair_valid=False, fair_reason="stale")]
+    errors = []
+    prep = await _start_venue_reads(None, None, None, {}, rows, NOW, None, ("novig",), errors)
     best_runs, step_errors = await _best_step(
-        rows, persist_scan_rows(rows), venues=("novig",), novig_task=task
+        rows, persist_scan_rows(rows), venues=("novig",), prep=prep
     )
-    assert step_errors == [] and seen == [{"from": "prefetch"}]
-    assert best_runs[0]["opened"] == 1
+    assert step_errors == [] and errors == []
+    assert calls == ["listing", "read:first", "best", "read:rest", "best"]
+    assert seen[0] <= prep.candidates and not (seen[1] & prep.candidates)
+    assert best_runs[0]["phase"] == 1 and best_runs[0]["opened"] == 1
 
 
 def test_the_best_step_runs_before_the_sweep_the_full_paper_pass_and_maker():
-    """Order inside the runner's cycle: store -> best venue -> sweep -> paper -> maker."""
+    """Order inside the runner's cycle: venue reads start -> store -> best venue -> sweep ->
+    paper -> maker."""
 
     import inspect
 
@@ -134,4 +166,4 @@ def test_the_best_step_runs_before_the_sweep_the_full_paper_pass_and_maker():
     assert source.index("persist_scan_rows, rows, database_url=database_url") < best
     for later in ("_sweep_silent_opportunities", "process_maker_cycle,", "rest_rows, rest_summary"):
         assert best < source.index(later), later
-    assert source.index("novig_task = asyncio.create_task(") < source.index("_fast_paper_step(")
+    assert source.index("prep = await _start_venue_reads(") < source.index("_fast_paper_step(")
