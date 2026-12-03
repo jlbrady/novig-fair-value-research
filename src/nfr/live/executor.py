@@ -57,7 +57,7 @@ from nfr.paper_demo import (
 )
 from nfr.persistence import db
 from nfr.persistence.models import DemoTradeRow, EventRow, LiveOrderRow, MarketRow
-from nfr.safety import live_execution_enabled
+from nfr.safety import live_execution_enabled, live_venues
 
 logger = logging.getLogger(__name__)
 
@@ -187,16 +187,50 @@ def unconfirmed_orders(session) -> int:
     )
 
 
+REGRADE_LOOKBACK = timedelta(days=8)  # re-grades are re-read for 7 days after settlement
+
+
 def realized_pnl_today(session, now: datetime) -> Decimal:
+    """P&L of positions settled today, plus the change of any re-grade recorded today on a
+    position settled on an earlier day (``venue_response.corrections``): a win re-graded to a
+    loss today counts its whole swing today, once."""
+
     start = limits.utc_day_start(now)
+    end = start + timedelta(days=1)
     values = session.scalars(
         select(LiveOrderRow.net_pnl).where(
             LiveOrderRow.position_status == "settled",
             LiveOrderRow.settled_at >= start,
-            LiveOrderRow.settled_at < start + timedelta(days=1),
+            LiveOrderRow.settled_at < end,
         )
     ).all()
-    return sum((Decimal(v) for v in values if v is not None), Decimal(0))
+    total = sum((Decimal(v) for v in values if v is not None), Decimal(0))
+    earlier = session.scalars(
+        select(LiveOrderRow).where(
+            LiveOrderRow.position_status == "settled",
+            LiveOrderRow.venue.in_(("novig", "prophetx")),
+            LiveOrderRow.settled_at >= start - REGRADE_LOOKBACK,
+            LiveOrderRow.settled_at < start,
+        )
+    ).all()
+    for row in earlier:
+        for correction in (row.venue_response or {}).get("corrections") or []:
+            total += _correction_change_on(correction, start, end)
+    return total
+
+
+def _correction_change_on(correction: Any, start: datetime, end: datetime) -> Decimal:
+    try:
+        at = datetime.fromisoformat(str(correction["at"]))
+        if at.tzinfo is None:
+            at = at.replace(tzinfo=UTC)
+        if not start <= at < end:
+            return Decimal(0)
+        return Decimal(str(correction["to"]["net_pnl"])) - Decimal(
+            str(correction["from"]["net_pnl"])
+        )
+    except (KeyError, TypeError, ValueError, ArithmeticError):
+        return Decimal(0)
 
 
 def open_exposure(session) -> list[LiveOrderRow]:
@@ -309,6 +343,7 @@ class Executor:
     # ``serve`` only when LIVE_MIRROR_STRATEGY=ssd-paper-ev-best; it then trades instead of
     # ``trade`` and its Novig/ProphetX bookkeeping runs every cycle.
     multi: Any = None
+    last_multi_settle_at: datetime | None = None
 
     def _session(self):
         return db.session_scope(self.database_url)
@@ -334,11 +369,17 @@ class Executor:
                 SETTLE_EVERY_SECONDS
             ):
                 summary["settled"] = await self.settle(now)
-                if self.multi is not None:
-                    summary["settled"] += await self._multi_step(self.multi.settle, now)
                 self.last_settle_at = now
-            if self.multi is not None:
-                summary["reconciled"] += await self._multi_step(self.multi.reconcile, now)
+        if self.multi is not None:
+            # Novig/ProphetX positions are tracked whether or not the Kalshi key is loaded.
+            summary["reconciled"] += await self._multi_step(self.multi.reconcile, now)
+            if (
+                self.last_multi_settle_at is None
+                or (now - self.last_multi_settle_at).total_seconds() >= SETTLE_EVERY_SECONDS
+            ):
+                summary["settled"] += await self._multi_step(self.multi.settle, now)
+                self.last_multi_settle_at = now
+
         # Only with the Novig key: the public catalog drops settled markets (HTTP 404), so
         # without it the runner settles Novig positions from the equivalent Kalshi contract.
         if getattr(self.novig, "signer", None) is not None and (
@@ -377,7 +418,9 @@ class Executor:
                 else:
                     with self._session() as session:
                         kalshi_on = "kalshi" in control.read_books(session)
-                    if kalshi_on:
+                    if "kalshi" not in live_venues(self.environ):
+                        summary["books"] = "Kalshi is not in LIVE_VENUES on the server"
+                    elif kalshi_on:
                         await self.trade(state, now, summary)
                     else:
                         summary["books"] = "the Kalshi book is switched off"
@@ -613,7 +656,14 @@ class Executor:
         return result
 
     def _submission_failed(
-        self, row, error: VenueError, now, result, venue: str = "Kalshi"
+        self,
+        row,
+        error: VenueError,
+        now,
+        result,
+        venue: str = "Kalshi",
+        *,
+        count_error: bool = True,
     ) -> dict:
         self.last_error = str(error)
         with self._session() as session:
@@ -633,7 +683,7 @@ class Executor:
         elif error.auth:
             self._disarm(f"{venue} refused the trade key ({error})", now)
             result["stop"] = True
-        else:
+        elif count_error:
             self.consecutive_errors += 1
             if self.consecutive_errors >= limits.LIVE_MAX_CONSECUTIVE_ERRORS:
                 self._disarm(
@@ -822,6 +872,8 @@ class Executor:
                         "mirror_strategy": (
                             "ssd-paper-ev-best" if self.multi is not None else PAPER_STRATEGY_ID
                         ),
+                        # The API's own LIVE_VENUES is blanked (compose): it reads this.
+                        "live_venues": sorted(live_venues(self.environ)),
                         "multi_venue": None
                         if self.multi is None
                         else {
@@ -958,6 +1010,13 @@ def build_multi_venue(
     from nfr.venues.fees import load_venue_fees
 
     novig_signer, novig_problem = load_novig_trade_signer()
+    allowed = live_venues(executor.environ)
+    # A venue's order client exists only if LIVE_VENUES names it (nfr.safety comment).
+    if "novig" not in allowed:
+        novig_signer, novig_problem = None, "not allowed on the server: add novig to LIVE_VENUES"
+    if "prophetx" not in allowed:
+        prophetx_reader = None
+        prophetx_problem = "not allowed on the server: add prophetx to LIVE_VENUES"
     return MultiVenueExecutor(
         kalshi=executor,
         fees_by_venue=load_venue_fees(),

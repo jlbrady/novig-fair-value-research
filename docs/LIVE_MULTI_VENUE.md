@@ -42,8 +42,11 @@ compares Kalshi, Novig and ProphetX for each signal. `nfr.live.multi_venue` hand
 paper trade:
 
 1. **Options.** It takes the paper trade's venue plus the other venues' qualified candidates
-   for the **same outcome** (`entry_alternatives`, which now record the outcome id, American
-   price and Kalshi equivalent each venue needs).
+   for the **same bet** (`entry_alternatives`, which record the outcome id, American price,
+   Kalshi equivalent and quote age each venue needs). Same bet means the same side, the same
+   market type and the same line: an Under 219.5 never stands in for an Under 221.5, and a
+   spread never stands in for a moneyline (review fix 2026-12-03; before it, side alone was
+   compared).
 2. **Best +EV at the live size.** It re-prices every option at $1 (`limits.LIVE_STAKE`), using
    that venue's fee at that size:
    - Kalshi: whole contracts, with the fee rounded up to the cent per order.
@@ -65,7 +68,10 @@ paper trade:
    - $100 realized daily loss.
    - One order in flight on any venue.
 
-   Kalshi also keeps its balance and exchange-shard check.
+   Kalshi also keeps its balance and exchange-shard check; ProphetX's balance is read before
+   sending. Novig has no balance read the safety guard allows (it forbids subaccount routes),
+   so a Novig refusal for insufficient balance pauses Novig for 30 min instead (shown on the
+   Live page) and is not counted as an order error.
 5. **One order, no resting.**
 
    | Venue | Order | Time in force | Answer |
@@ -88,8 +94,16 @@ paper trade:
      whose reporting copy can lag tens of seconds): nothing was placed, `no_fill`. Real money
      stays off until the owner turns it back on.
    - **Novig location check.** Novig refuses orders (HTTP 451) when the key holder's phone
-     hasn't geolocated within 3 days. The engine then pauses Novig for 30 min (shown on the
-     Live page); Kalshi and ProphetX keep trading.
+     hasn't geolocated within 3 days. The engine then pauses Novig for 30 min; Kalshi and
+     ProphetX keep trading. It is never counted toward the 3-errors automatic stop. The Live
+     page shows a banner saying the location check is the cause and what to do (open the
+     Novig app on the phone, no VPN), plus when it last failed.
+   - **Key refused.** A Novig 401 on the order is a key refusal (nothing placed): `rejected`
+     and disarm, never `unknown`. A ProphetX login failure before the send is a refusal
+     (nothing sent). An unclear order whose lookup keeps failing stays `unknown` and blocking,
+     and says so on the order.
+   - **A build failure** (an order that cannot be formed) is a skip: nothing sent, not an
+     order error.
 7. **Fees as charged.** A Novig fill is recorded from Novig's own fill records (cost and fee
    actually charged). A fee more than $0.01 above the model (`config/venue_fees.yaml`)
    disarms. ProphetX charges 2% of net winnings per market at settlement (docs,
@@ -150,8 +164,9 @@ marks the position `resettled`; ProphetX resettles through the same pipeline and
 order's `winning_status`/`profit` in place. Settled Novig/ProphetX positions are re-read every
 6 h for 7 days. A changed result is recorded as a correction (old and new result, payout and
 P&L in `venue_response.corrections`, a note on the order, a "Re-graded" mark on the Live page).
-A correction that lowers P&L moves `settled_at` to now, so the loss counts toward today's
-daily limit. Kalshi settlement is unchanged.
+The position keeps its settlement day; the correction's change (new P&L minus old) counts
+toward the daily loss limit on the day of the re-grade, so a +$0.80 win re-graded to a −$1.00
+loss counts −$1.80 that day. Kalshi settlement is unchanged.
 
 ## Before it can go live
 

@@ -140,7 +140,10 @@ def _dec(value: Any, default: Decimal | None = None) -> Decimal | None:
         return default
 
 
-def parse_order(payload: Any) -> ProphetXOrderState:
+def parse_order(payload: Any, *, strict: bool = False) -> ProphetXOrderState:
+    """An order record -> state. ``strict`` (order reads while confirming): an ``open`` order
+    must state its ``open_quantity``; absent, it is unreadable, never "nothing left open"."""
+
     data = payload.get("data") if isinstance(payload, dict) and "data" in payload else payload
     if isinstance(data, dict) and isinstance(data.get("order"), dict):
         data = data["order"]
@@ -150,6 +153,9 @@ def parse_order(payload: Any) -> ProphetXOrderState:
     if status not in STATUSES:
         raise VenueError(f"unexpected ProphetX order status {status!r}", status=None)
     filled = _dec(data.get("filled_quantity"), Decimal(0))
+    if strict and status == "open" and data.get("open_quantity") in (None, ""):
+        # An open order without its open quantity cannot be read as finished: read it again.
+        raise VenueError("ProphetX open order without open_quantity", status=None)
     open_quantity = _dec(data.get("open_quantity"), Decimal(0))
     if filled < 0 or open_quantity < 0:
         raise VenueError("negative ProphetX order quantities", status=None)
@@ -189,13 +195,25 @@ class ProphetXTrader:
                 await self._sleep(wait)
         self._last[endpoint] = time.monotonic()
 
+    async def _token(self, *, before_send: bool = False) -> str:
+        """The shared session token. A failed login is a ``VenueError``; before an order it is
+        a refusal (``VenueRefusal``): nothing was sent, so it is never an unclear order."""
+
+        try:
+            return await self.session.bearer()
+        except Exception as error:
+            message = f"ProphetX login failed ({type(error).__name__}: {error})"
+            if before_send:
+                raise VenueRefusal(f"{message}; nothing sent", status=None) from error
+            raise VenueError(message, status=None) from error
+
     async def _read(self, path: str, endpoint: str, params: dict | None = None) -> Any:
         if not (
             path in {BALANCE_PATH, POSITIONS_PATH, HISTORY_PATH} or path.startswith(ORDER_PATH)
         ):
             raise ValueError(f"not a ProphetX trader read: {path}")
         await self._pace(endpoint)
-        token = await self.session.bearer()
+        token = await self._token()
         try:
             response = await self.http.get(
                 self.base + path, params=params, headers={"Authorization": f"Bearer {token}"}
@@ -227,7 +245,7 @@ class ProphetXTrader:
             raise VenueError("ProphetX order path is not the allow-listed one")
         body = order.body()
         await self._pace("submit")
-        token = await self.session.bearer()
+        token = await self._token(before_send=True)
         try:
             response = await self.http.post(
                 url, json=body, headers={"Authorization": f"Bearer {token}"}
@@ -254,7 +272,7 @@ class ProphetXTrader:
         return parse_order(payload)
 
     async def order(self, order_id: str) -> ProphetXOrderState:
-        return parse_order(await self._read(ORDER_PATH + order_id, "get_order"))
+        return parse_order(await self._read(ORDER_PATH + order_id, "get_order"), strict=True)
 
     async def order_history(self, created_from: int) -> list[dict]:
         """Orders created since ``created_from`` (Unix seconds), newest update first.

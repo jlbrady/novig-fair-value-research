@@ -6,6 +6,23 @@ same version number when the two ship together.
 
 ## Unreleased
 
+### Fixed (code review 2026-12-03; engine live-best-0.3.0)
+- Real money only takes an alternative venue for the **same bet** (side, market type and
+  line); side alone let a spread or another total line stand in for the paper trade.
+- ProphetX alternatives record their quote age, so ProphetX can win as an alternative.
+- Live page: orders still being confirmed (`acknowledged`) count as open positions.
+- ProphetX login failures before sending are refusals (nothing sent), and a read crash while
+  confirming never breaks the cycle; ProphetX logins are serialised (one shared session).
+- Novig 401 on an order is a key refusal, not an unclear order; an unclear order whose lookup
+  keeps failing says so.
+- Novig's location check (451) and insufficient balance pause Novig without counting toward
+  the 3-errors stop; the status reports `pause_kind` and `location_failed_at`.
+- Novig/ProphetX bookkeeping runs even without the Kalshi key; the Kalshi-only executor and
+  the venue clients honour `LIVE_VENUES`; the API reads `LIVE_VENUES` from the heartbeat.
+- A re-grade counts its change toward the day it happened (settlement day unchanged).
+- ProphetX balance checked before sending; build failures are skips, not order errors.
+- Novig `remaining` and ProphetX `open_quantity` (open orders) are required, never assumed 0.
+
 ### Added
 - Book switches: one real-money switch per book (Kalshi, Novig, ProphetX) on the Live page,
   through the existing control route (`{"book", "on"}`); real money goes to the best +EV book

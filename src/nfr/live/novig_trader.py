@@ -269,7 +269,7 @@ def parse_order(payload: dict) -> NovigOrderState:
             order_id=str(payload["orderId"]),
             status=str(payload["status"]).upper(),
             qty=int(payload["qty"]),
-            remaining=int(payload.get("remaining", 0)),
+            remaining=int(payload["remaining"]),  # required by Novig's Order schema
             price=Decimal(str(payload["price"])),
         )
     except (KeyError, TypeError, ValueError, InvalidOperation) as error:
@@ -334,6 +334,14 @@ class NovigTrader:
             code = payload.get("code") if isinstance(payload, dict) else None
         except ValueError:
             payload = None
+        if response.status_code == 401:
+            # Signature or key refused: authentication happens before an order is accepted,
+            # so nothing was placed. An auth refusal: the engine disarms and says so.
+            raise VenueRefusal(
+                f"Novig refused the trading key: HTTP 401 {code or ''}".strip(),
+                status=401,
+                code=str(code) if code else None,
+            )
         if response.status_code in _REFUSALS and code:
             raise VenueRefusal(
                 f"Novig refused the order: HTTP {response.status_code} {code}",

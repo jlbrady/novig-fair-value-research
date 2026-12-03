@@ -272,3 +272,35 @@ def test_bad_book_switch_bodies_are_refused(api, payload):
         "/api/v1/live/control", json=payload, headers={"x-live-control-token": TOKEN}
     )
     assert response.status_code == 422
+
+
+async def test_orders_being_confirmed_count_as_open_on_the_live_page(api):
+    from nfr.live.venue import VenueError
+    from tests.live.conftest import arm
+    from tests.live.test_multi_venue import FakeNovig, engine, run, seed_best
+
+    arm(api.url)
+    seed_best(api.url)
+    novig = FakeNovig()
+    novig.states = [VenueError("GET order: HTTP 500", status=500)]
+    await run(engine(api.url, novig=novig), api.url)
+    body = api.get("/api/v1/live/status").json()
+    [position] = body["positions"]
+    assert position["status"] == "acknowledged" and position["venue"] == "novig"
+    assert body["exposure"]["open_positions"] == 1
+
+
+def test_kalshi_is_reported_as_not_allowed_when_live_venues_excludes_it(api):
+    with db.session_scope(api.url) as session:
+        control.write_heartbeat(
+            session,
+            {
+                "status": "disarmed",
+                "server_switch": True,
+                "trade_key_loaded": True,
+                "live_venues": [],
+            },
+        )
+    kalshi = api.get("/api/v1/live/status").json()["multi_venue"]["venues"]["kalshi"]
+    assert kalshi["in_live_venues"] is False and kalshi["trading"] is False
+    assert "LIVE_VENUES" in kalshi["problem"]

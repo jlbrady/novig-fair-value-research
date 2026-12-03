@@ -313,6 +313,9 @@ class ProphetXReader:
         self._base = base_url
         self._token: str | None = None
         self._token_expires = 0.0
+        # The paper price loop and the live trader share this session: one login at a time,
+        # so a second login can never replace the token an order is about to use.
+        self._login_lock = asyncio.Lock()
         self._tournaments: dict[str, int] = {}
         self._tournaments_at = 0.0
         self.requests = 0
@@ -336,12 +339,21 @@ class ProphetXReader:
         finally:
             await self._sleep(REQUEST_SPACING_SECONDS)  # paced, success or not
 
+    def _expired(self) -> bool:
+        return self._token is None or self._clock() > self._token_expires - TOKEN_MARGIN_SECONDS
+
+    async def _ensure_session(self) -> None:
+        if not self._expired():
+            return
+        async with self._login_lock:
+            if self._expired():  # another caller may have logged in while this one waited
+                await self._login()
+
     async def bearer(self) -> str:
         """The session token, logging in first if needed. Shared with the live ProphetX trader
         (``nfr.live.prophetx_trader``) so the account keeps one login call site and session."""
 
-        if self._token is None or self._clock() > self._token_expires - TOKEN_MARGIN_SECONDS:
-            await self._login()
+        await self._ensure_session()
         if self._token is None:  # pragma: no cover - _login raises instead
             raise ProphetXLoginError("no ProphetX session")
         return self._token
@@ -355,8 +367,7 @@ class ProphetXReader:
         assert_read_only("GET")
         if path not in READ_PATHS:
             raise ProphetXReadError(f"not a ProphetX read endpoint: {path}")
-        if self._token is None or self._clock() > self._token_expires - TOKEN_MARGIN_SECONDS:
-            await self._login()
+        await self._ensure_session()
         response = await self._http.get(
             self._base + path, params=params, headers={"Authorization": f"Bearer {self._token}"}
         )

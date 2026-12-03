@@ -202,6 +202,12 @@ class FakeProphetX:
     def __init__(self):
         self.created, self.states, self.history = [], [], []
         self.fail_create = None
+        self.funds = Decimal(20)
+
+    async def balance(self):
+        if isinstance(self.funds, Exception):
+            raise self.funds
+        return self.funds
 
     async def create_order(self, order):
         self.created.append(order.body())
@@ -220,7 +226,7 @@ class FakeProphetX:
         )
         if isinstance(state, Exception):
             raise state
-        return px.parse_order({"data": {"order_id": order_id, **state}})
+        return px.parse_order({"data": {"order_id": order_id, **state}}, strict=True)
 
 
 def seed_best(
@@ -241,7 +247,8 @@ def seed_best(
             "venue_quote_age_seconds": "4",
             "settlement_ref_ticker": None,
         }
-        trade.entry_alternatives = list(alternatives)
+        # The paper market is a moneyline (conftest): alternatives default to the same bet.
+        trade.entry_alternatives = [{"market_type": "MONEY", **a} for a in alternatives]
     return trade_id
 
 
@@ -801,12 +808,16 @@ async def test_a_regraded_novig_market_is_recorded_as_a_correction(live_store):
     row = _row(live_store)
     assert row.market_result == "loss" and row.payout == 0
     assert row.net_pnl == -(D("0.970") + row.fees)
-    assert row.settled_at.replace(tzinfo=None) == later.replace(tzinfo=None)
+    # The position keeps its settlement day; the swing counts on the day of the re-grade.
+    assert row.settled_at.replace(tzinfo=None) == settled_at.replace(tzinfo=None)
     [correction] = row.venue_response["corrections"]
     assert correction["from"]["result"] == "win" and correction["to"]["result"] == "loss"
     assert "re-graded by the venue" in row.error
+    swing = row.net_pnl - won.net_pnl  # e.g. +0.80 -> -1.00 counts -1.80, not -1.00
+    assert swing < row.net_pnl < 0
     with db.session_scope(live_store) as session:
-        assert realized_pnl_today(session, later) == row.net_pnl
+        assert realized_pnl_today(session, later) == swing
+        assert realized_pnl_today(session, later + timedelta(days=1)) == 0
     # Unchanged on the next re-check; nothing after 7 days.
     assert await eng.recheck_settled(later + timedelta(hours=7)) == 0
     novig.markets["nv-market-1"] = market("WIN")
@@ -900,3 +911,231 @@ async def test_kalshi_only_executor_respects_the_kalshi_switch(live_store):
     set_books(live_store, "kalshi")
     await base.cycle(NOW)
     assert len(kalshi.created) == 1
+
+
+# -- review fixes (2026-12-03) ----------------------------------------------------------------
+
+
+def _summary(**over):
+    base = {
+        "qualified": True,
+        "venue": "novig",
+        "ask": "0.48",
+        "ev_per_contract": "0.03",
+        "fee_per_contract": "0.007",
+        "ticker": "nv-market-1",
+        "side": "UNDER",
+        "market_type": "TOTAL",
+        "strike": "221.5",
+        "outcome_id": OUTCOME,
+    }
+    return {**base, **over}
+
+
+@pytest.mark.parametrize(
+    ("over", "same"),
+    [
+        ({}, True),
+        ({"strike": "221.50"}, True),  # the same line, written differently
+        ({"strike": "219.5"}, False),  # Under 219.5 is not Under 221.5
+        ({"market_type": "SPREAD"}, False),
+        ({"market_type": "MONEY", "strike": None}, False),
+        ({"side": "OVER"}, False),
+    ],
+)
+def test_an_alternative_must_be_the_same_bet(over, same):
+    option = multi_venue.option_from_summary(
+        _summary(**over), selection="UNDER", yes_side=None, market_type="TOTAL", strike="221.5"
+    )
+    assert (option is not None) is same
+
+
+def test_a_moneyline_never_takes_a_spread_with_the_same_side():
+    spread = _summary(side="HOME", market_type="SPREAD", strike="-3.5")
+    assert (
+        multi_venue.option_from_summary(
+            spread, selection="HOME", yes_side="HOME", market_type="MONEY", strike=None
+        )
+        is None
+    )
+    money = _summary(side="HOME", market_type="MONEY", strike=None)
+    assert multi_venue.option_from_summary(
+        money, selection="HOME", yes_side="HOME", market_type="MONEY", strike=None
+    )
+
+
+def _prophetx_alt(**over):
+    return {
+        "qualified": True,
+        "venue": "prophetx",
+        "ask": "0.48780488",
+        "ask_american": "105",
+        "ev_per_contract": "0.05",
+        "fee_per_contract": "0.01",
+        "ticker": "ev:1:2",
+        "side": "HOME",
+        "outcome_id": "strike-1",
+        "venue_quote_age_seconds": "4",
+        **over,
+    }
+
+
+async def test_prophetx_can_win_as_an_alternative_when_its_quote_is_fresh(live_store):
+    arm(live_store)
+    seed_best(
+        live_store,
+        venue="kalshi",
+        ask="0.50",
+        ev="0.02",
+        fee="0.0175",
+        alternatives=[_prophetx_alt()],
+    )
+    prophetx = FakeProphetX()
+    summary = await run(engine(live_store, prophetx=prophetx, books=("prophetx",)), live_store)
+    assert len(prophetx.created) == 1 and summary["orders"][0]["venue"] == "prophetx"
+
+
+async def test_a_prophetx_alternative_without_a_quote_age_is_not_traded(live_store):
+    arm(live_store)
+    alt = _prophetx_alt()
+    del alt["venue_quote_age_seconds"]
+    seed_best(live_store, venue="kalshi", ask="0.50", ev="0.02", fee="0.0175", alternatives=[alt])
+    prophetx = FakeProphetX()
+    await run(engine(live_store, prophetx=prophetx, books=("prophetx",)), live_store)
+    assert prophetx.created == []
+
+
+def test_paper_alternatives_record_the_venue_quote_age():
+    from nfr.paper_best import Candidate
+
+    data = Candidate(index=0, venue="prophetx", qualified=True, reason="").summary(
+        {"venue_quote_age_seconds": "4", "side": "HOME"}
+    )
+    assert data["venue_quote_age_seconds"] == "4"
+
+
+async def test_a_location_refusal_is_not_an_order_error_and_is_reported(live_store):
+    arm(live_store)
+    seed_best(live_store)
+    novig = FakeNovig()
+    novig.answers = [VenueRefusal("x", status=451, code="GEOLOCATION_OUT_OF_BOUNDARY")]
+    eng = engine(live_store, novig=novig)
+    eng.kalshi.consecutive_errors = 2  # one more counted error would disarm
+    await run(eng, live_store)
+    assert eng.kalshi.consecutive_errors == 2 and armed(live_store)
+    status = eng.venue_status(NOW)["novig"]
+    assert status["pause_kind"] == "location"
+    assert status["location_failed_at"] == NOW.isoformat()
+    later = eng.venue_status(NOW + multi_venue.VENUE_PAUSE + timedelta(seconds=1))["novig"]
+    assert later["pause_kind"] is None and later["location_failed_at"] == NOW.isoformat()
+
+
+async def test_a_prophetx_balance_short_of_the_stake_skips(live_store):
+    arm(live_store)
+    seed_best(live_store, venue="prophetx", ask="0.48780488", ev="0.0322", fee="0.01")
+    prophetx = FakeProphetX()
+    prophetx.funds = Decimal("0.40")
+    summary = await run(engine(live_store, prophetx=prophetx), live_store)
+    assert prophetx.created == []
+    assert "balance" in summary["skipped"][0]["reason"]
+
+
+async def test_novig_insufficient_balance_pauses_novig_and_is_not_an_error(live_store):
+    arm(live_store)
+    seed_best(live_store)
+    novig = FakeNovig()
+    novig.answers = [VenueRefusal("x", status=422, code="INSUFFICIENT_BALANCE")]
+    eng = engine(live_store, novig=novig)
+    eng.kalshi.consecutive_errors = 2
+    await run(eng, live_store)
+    assert eng.kalshi.consecutive_errors == 2 and armed(live_store)
+    status = eng.venue_status(NOW)["novig"]
+    assert status["pause_kind"] == "balance" and "add funds" in status["problem"]
+    assert "novig" not in eng.enabled(NOW) and "kalshi" in eng.enabled(NOW)
+
+
+async def test_an_order_that_cannot_be_built_is_a_skip_not_an_error(live_store):
+    arm(live_store)
+    seed_best(live_store)
+    novig = FakeNovig()
+    eng = engine(live_store, novig=novig)
+    eng.kalshi.consecutive_errors = 2
+    original = multi_venue.nv.NovigOrder.body
+
+    def broken(self):
+        raise ValueError("price off the grid")
+
+    multi_venue.nv.NovigOrder.body = broken
+    try:
+        summary = await run(eng, live_store)
+    finally:
+        multi_venue.nv.NovigOrder.body = original
+    assert novig.created == [] and "orders" not in summary
+    assert "nothing sent" in summary["skipped"][0]["reason"]
+    assert eng.kalshi.consecutive_errors == 2 and armed(live_store)
+    assert _row(live_store).status == "skipped"
+
+
+async def test_a_prophetx_read_crash_while_confirming_never_breaks_the_cycle(live_store):
+    arm(live_store)
+    seed_best(live_store, venue="prophetx", ask="0.48780488", ev="0.0322", fee="0.01")
+    prophetx = FakeProphetX()
+    prophetx.states = [RuntimeError("login exploded")]
+    eng = engine(live_store, prophetx=prophetx)
+    summary = await run(eng, live_store)
+    assert summary["orders"][0]["status"] == "acknowledged"
+    assert "login exploded" in eng.last_error
+
+
+async def test_novig_and_prophetx_bookkeeping_runs_without_the_kalshi_key(live_store):
+    calls = []
+
+    class Multi:
+        version, problems = "x", {}
+
+        async def reconcile(self, now):
+            calls.append("reconcile")
+            return 0
+
+        async def settle(self, now):
+            calls.append("settle")
+            return 0
+
+        def enabled(self, now=None):
+            return frozenset()
+
+        def venue_status(self, now=None):
+            return {}
+
+    base = Executor(trader=None, database_url=live_store, environ=ALL)
+    base.multi = Multi()
+    await base.cycle(NOW)
+    assert calls == ["reconcile", "settle"]
+
+
+async def test_the_kalshi_only_executor_honours_live_venues(live_store):
+    arm(live_store)
+    seed_signal(live_store)
+    kalshi = FakeTrader()
+    base = Executor(trader=kalshi, database_url=live_store, environ={**ENABLED, "LIVE_VENUES": ""})
+    summary = await base.cycle(NOW)
+    assert kalshi.created == [] and "LIVE_VENUES" in summary["books"]
+
+
+async def test_a_failing_lookup_is_noted_on_the_unclear_order(live_store):
+    arm(live_store)
+    seed_best(live_store)
+    novig = FakeNovig()
+    novig.answers = [VenueError("timeout", status=None)]
+    eng = engine(live_store, novig=novig)
+    await run(eng, live_store)
+    assert _row(live_store).status == "unknown"
+
+    async def refused(*_a, **_k):
+        raise VenueError("GET /v3/orders: HTTP 401", status=401)
+
+    novig.orders = refused
+    await eng.reconcile(NOW + timedelta(seconds=10))
+    await eng.reconcile(NOW + timedelta(seconds=20))
+    row = _row(live_store)
+    assert row.status == "unknown" and row.error.count("lookup failing") == 1
