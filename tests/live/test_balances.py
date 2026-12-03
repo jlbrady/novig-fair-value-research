@@ -144,8 +144,8 @@ async def test_novig_main_wallet_is_a_signed_get_not_archived(tmp_path):
         return httpx.Response(200, json={"balance": "12.34567"})
 
     class Signer:
-        def headers(self, method, route):
-            assert method == "GET"
+        def headers(self, method, route, query=""):
+            assert method == "GET" and query == ""
             return {"x-novig-signature": "sig"}
 
     store = Store(tmp_path)

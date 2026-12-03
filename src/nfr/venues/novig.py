@@ -16,10 +16,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
+import logging
 import os
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 from pathlib import Path
@@ -32,6 +34,8 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from nfr.safety import assert_novig_read, novig_subaccount_balance_path
+
+logger = logging.getLogger(__name__)
 
 API_BASE = "https://api.novig.com"
 QTY_PER_CONTRACT = Decimal(100)  # one qty unit = $0.01 of payout
@@ -77,15 +81,28 @@ class NovigSigner:
             raise TypeError("Novig ECDSA keys must be P-256")
         self.key_id, self.private_key = key_id, private_key
 
-    def headers(self, method: str, path: str, *, timestamp_ms: int | None = None) -> dict:
+    def headers(
+        self, method: str, path: str, *, query: str = "", timestamp_ms: int | None = None
+    ) -> dict:
         # Paper only: a Novig order, cancel, key or transfer request can never be signed here,
         # and no subaccount route but one subaccount's balance (nfr.safety.assert_novig_read).
+        # ``query``: the exact query string sent (signed in its canonical form, 2026-12-03:
+        # the signed catalog board read takes filters).
+        from nfr.live.novig_trader import canonical_query
+
         assert_novig_read(method, path)
         if "?" in path:
-            raise ValueError("signed Novig reads take no query string")
+            raise ValueError("pass the query separately, not in the path")
         stamp = str(timestamp_ms if timestamp_ms is not None else int(time() * 1000))
         canonical = "\n".join(
-            ["NOVIG-V3", stamp, method.upper(), path, "", sha256(b"").hexdigest()]
+            [
+                "NOVIG-V3",
+                stamp,
+                method.upper(),
+                path,
+                canonical_query(query),
+                sha256(b"").hexdigest(),
+            ]
         ).encode()
         if isinstance(self.private_key, Ed25519PrivateKey):
             signature = self.private_key.sign(canonical)
@@ -142,16 +159,23 @@ class NovigClient:
     ) -> Any:
         if not route.startswith("/v3/") or "://" in route or "?" in route:
             raise ValueError("use a relative /v3/ route and separate params")
-        if signed and (self.signer is None or params):
-            raise NovigReadError("signed Novig reads need a key and take no params")
-        headers = self.signer.headers("GET", route) if signed else {}
+        if signed and self.signer is None:
+            raise NovigReadError("signed Novig reads need a key")
         if self._last_request is not None:
             wait = self.spacing - (monotonic() - self._last_request)
             if wait > 0:
                 await asyncio.sleep(wait)
         self._last_request = monotonic()
+        url, headers = self.api_base + route, {}
+        if signed:
+            # Sent exactly as signed: the query string is built once and used for both.
+            from nfr.live.novig_trader import query_string
+
+            query = query_string(params)
+            headers = self.signer.headers("GET", route, query=query)
+            url, params = url + (f"?{query}" if query else ""), None
         try:
-            response = await self.http.get(self.api_base + route, params=params, headers=headers)
+            response = await self.http.get(url, params=params, headers=headers)
         except httpx.HTTPError as error:
             raise NovigReadError(f"Novig read failed: {type(error).__name__}") from error
         if self.store is not None and record:
@@ -227,6 +251,143 @@ class NovigClient:
 
 
 # -- normalization --------------------------------------------------------------------------
+
+# -- the whole board, signed (executor; latency 2026-12-03) ---------------------------------
+#
+# The public catalog is throttled per IP (refusals after ~8 quick reads, hence 0.5 s pacing)
+# and edge-cached; signed reads use the key's own ``read`` bucket (BASE: 64, refill 16/s,
+# GET /v3/limits 2026-12-03) and one markets request returns every league's markets. The
+# executor (the only process holding the key) writes a snapshot the runner prices from.
+
+CATALOG_EVENTS_PATH = "/v3/catalog/events"
+CATALOG_MARKETS_PATH = "/v3/catalog/markets"
+BOARD_EVERY_SECONDS = 2.0  # one markets read per pass (~0.2 s, 1 read token)
+BOARD_EVENTS_EVERY_SECONDS = 60.0  # the game list (no prices) is reused this long
+BOARD_HORIZON = timedelta(hours=48)
+BOARD_PAGE_LIMIT = 5000
+BOARD_MAX_PAGES = 5
+BOARD_RETRY_SECONDS = 30.0
+SNAPSHOT_MAX_AGE_SECONDS = 15  # the runner falls back to public reads past this
+SNAPSHOT_FILE = "novig_snapshot.json"
+_DROPPED_MARKET_FIELDS = ("volume", "openInterest", "voids")
+
+
+async def _pages(client: NovigClient, route: str, params: dict) -> list[dict]:
+    items: list[dict] = []
+    cursor = None
+    for _ in range(BOARD_MAX_PAGES):
+        page = await client.get(route, {**params, "after": cursor}, signed=True, record=False)
+        items += list((page or {}).get("items") or [])
+        cursor = (page or {}).get("next")
+        if not cursor:
+            break
+    return items
+
+
+class NovigBoard:
+    """Signed GET reads of every listed league's pregame events and their markets."""
+
+    def __init__(self, client: NovigClient, leagues: list[str]):
+        self.client, self.leagues = client, ",".join(sorted(set(leagues)))
+        self._events: list[dict] = []
+        self._events_at: datetime | None = None
+        self.requests = 0
+        self.last_error: str | None = None
+
+    async def snapshot(self, now: datetime | None = None) -> dict:
+        now = now or datetime.now(UTC)
+        if self._events_at is None or (now - self._events_at).total_seconds() >= (
+            BOARD_EVENTS_EVERY_SECONDS
+        ):
+            self._events = await _pages(
+                self.client,
+                CATALOG_EVENTS_PATH,
+                {"league": self.leagues, "status": "OPEN_PREGAME", "limit": BOARD_PAGE_LIMIT},
+            )
+            self._events_at = now
+            self.requests += 1
+        fetched = datetime.now(UTC)
+        markets = await _pages(
+            self.client,
+            CATALOG_MARKETS_PATH,
+            {
+                "league": self.leagues,
+                "marketType": ",".join(SUPPORTED_MARKET_TYPES),
+                "eventStatus": "OPEN_PREGAME",
+                "startsBefore": int((now + BOARD_HORIZON).timestamp() * 1000),
+                "limit": BOARD_PAGE_LIMIT,
+            },
+        )
+        self.requests += 1
+        by_event: dict[str, list[dict]] = {}
+        for market in markets:
+            slim = {k: v for k, v in market.items() if k not in _DROPPED_MARKET_FIELDS}
+            by_event.setdefault(str(market.get("eventId")), []).append(slim)
+        starts_before = now + BOARD_HORIZON
+        events = [
+            e
+            for e in self._events
+            if (start := event_start(e)) is not None and now < start <= starts_before
+        ]
+        return {
+            "fetched_at": fetched.isoformat(),
+            "events": events,
+            "markets_by_event": by_event,
+            "requests": self.requests,
+        }
+
+
+def snapshot_file() -> Path:
+    """Next to the ProphetX snapshot (``nfr.venues.prophetx.snapshot_path``), which both the
+    executor and the runner already resolve to the same shared directory."""
+
+    root = os.environ.get("PAPER_ARTIFACT_DIR") or str(
+        Path(os.environ.get("DATA_DIR") or "data") / "derived"
+    )
+    return Path(root) / SNAPSHOT_FILE
+
+
+def write_board(data: dict, path: Path | None = None) -> None:
+    """Atomic replace, so the runner never reads a torn file."""
+
+    path = path or snapshot_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, separators=(",", ":")))
+    os.replace(tmp, path)
+
+
+def read_board(path: Path | None = None, *, now: datetime | None = None) -> dict | None:
+    """The executor's latest Novig board, or None if absent, unreadable or too old."""
+
+    now = now or datetime.now(UTC)
+    try:
+        data = json.loads((path or snapshot_file()).read_text())
+        fetched = datetime.fromisoformat(data["fetched_at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if fetched.tzinfo is None or not (
+        0 <= (now - fetched).total_seconds() <= SNAPSHOT_MAX_AGE_SECONDS
+    ):
+        return None
+    return data
+
+
+async def board_loop(board: NovigBoard, every: float = BOARD_EVERY_SECONDS) -> None:
+    """Executor background task: refresh forever; failures back off, never raise."""
+
+    while True:  # pragma: no cover - exercised on the server
+        started = monotonic()
+        try:
+            data = await board.snapshot()
+            await asyncio.to_thread(write_board, data)
+            board.last_error = None
+        except Exception as error:  # noqa: BLE001 - paper prices never stop the executor
+            board.last_error = f"{type(error).__name__}: {str(error)[:80]}"
+            logger.warning("novig board read failed: %s", board.last_error)
+            await asyncio.sleep(BOARD_RETRY_SECONDS)
+        await asyncio.sleep(max(0.5, every - (monotonic() - started)))
+
 
 _TEAMS = re.compile(r"^\s*(?P<away>.+?)\s+@\s+(?P<home>.+?)\s*$")
 _SIGNED_NUMBER = re.compile(r"([+-]?\d+(?:\.\d+)?)\s*$")

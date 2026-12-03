@@ -1100,12 +1100,28 @@ async def serve(
             },
         )
         balance_task = asyncio.create_task(balance_loop(executor.balance_watch))
+        # Novig prices for the runner's census: one signed read of the whole board every ~2 s
+        # (nfr.venues.novig.NovigBoard; GET only, the key never leaves this process). Its own
+        # client, so its pacing never delays a settlement read.
+        from nfr.venues.novig import NovigBoard, board_loop
+        from research.venue_census import NOVIG_LEAGUES
+
+        board = (
+            NovigBoard(NovigClient(http, None, novig_signer), list(NOVIG_LEAGUES.values()))
+            if novig_signer is not None
+            else None
+        )
+        board_task = asyncio.create_task(board_loop(board)) if board is not None else None
+        logger.info("novig board reader: %s", "started" if board else _novig_problem)
         seen = wakeup.stamp(settings.data_dir)
         try:
             while True:
                 if balance_task.done():
                     logger.error("balance task stopped; restarting")
                     balance_task = asyncio.create_task(balance_loop(executor.balance_watch))
+                if board_task is not None and board_task.done():
+                    logger.error("novig board task stopped; restarting")
+                    board_task = asyncio.create_task(board_loop(board))
                 if prophetx_task is not None and prophetx_task.done():
                     failure = None if prophetx_task.cancelled() else prophetx_task.exception()
                     logger.error("prophetx snapshot task stopped (%r); restarting", failure)
@@ -1118,5 +1134,7 @@ async def serve(
                 seen = await wait_for_signal(interval, seen, settings.data_dir)
         finally:
             balance_task.cancel()
+            if board_task is not None:
+                board_task.cancel()
             if prophetx_task is not None:
                 prophetx_task.cancel()

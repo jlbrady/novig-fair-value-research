@@ -984,6 +984,7 @@ def _budget_checks(c: _Checks, data_dir: Path, runner: dict, now: datetime) -> d
             f"Per-minute headroom: {per_minute if per_minute is not None else 'unknown'}.",
         )
     _prophetx_check(c, data_dir, now)
+    _novig_board_check(c, data_dir, now)
     return {
         "windows": windows,
         "window_seconds": seconds,
@@ -995,8 +996,9 @@ def _budget_checks(c: _Checks, data_dir: Path, runner: dict, now: datetime) -> d
     }
 
 
-PROPHETX_FRESH_SECONDS = 180  # the executor's reader refreshes every ~30-50 s
+PROPHETX_FRESH_SECONDS = 60  # the executor's reader refreshes every few seconds (2026-12-03)
 PROPHETX_STALE_SECONDS = 900
+NOVIG_BOARD_FRESH_SECONDS = 15  # older: the runner prices Novig from public reads instead
 
 
 def _prophetx_check(c: _Checks, data_dir: Path, now: datetime) -> None:
@@ -1033,6 +1035,33 @@ def _prophetx_check(c: _Checks, data_dir: Path, now: datetime) -> None:
         f"{len(errors)} errors · {int(snap.get('requests') or 0):,} requests since start",
         "No quota: ProphetX allows 1 request/s per endpoint and the reader paces 1.1 s apart. "
         "Stale means the reader stopped (PROPHETX_PAPER_PRICES=0, login or 429 back-off).",
+    )
+
+
+def _novig_board_check(c: _Checks, data_dir: Path, now: datetime) -> None:
+    """The executor's signed Novig board read (``nfr.venues.novig.NovigBoard``, every ~2 s).
+    Judged by the file's age (it is ~1-2 MB; not parsed here)."""
+
+    path = data_dir / "derived" / "novig_snapshot.json"
+    try:
+        age = max(0.0, now.timestamp() - path.stat().st_mtime)
+    except OSError:
+        c.add(
+            "novig_board",
+            "Request budget",
+            "Novig board reader (signed)",
+            "unknown",
+            "No Novig board snapshot yet: the runner reads the public catalog",
+        )
+        return
+    c.add(
+        "novig_board",
+        "Request budget",
+        "Novig board reader (signed)",
+        "ok" if age <= NOVIG_BOARD_FRESH_SECONDS else "warn",
+        f"Board {_duration(age)} old",
+        "One signed read of every Novig market every ~2 s (the key's own allowance: 64, refill "
+        "16/s). Older than 15 s: the runner falls back to the slower public reads.",
     )
 
 

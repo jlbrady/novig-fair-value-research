@@ -280,23 +280,50 @@ async def novig_read_events(client, budget, state: dict, errors: list, games=Non
                 {"venue": NOVIG, "event": venue_event["eventId"], "error": str(error)[:80]}
             )
             continue
-        # Top of book from the market listing itself: each outcome carries its best bid and
-        # its quantity, equal to the book's top level (checked 2026-12-02), so no per-market
-        # book read is needed (they were what tripped Novig's rate limit).
-        books = {
-            venue_market["marketId"]: listing_book(venue_market)
-            for key, market in markets_by_key.items()
-            if market.event.canonical_event_id == event_id
-            for venue_market in [match_market(market, venue_markets)]
-            if venue_market is not None
-        }
-        collected.append(
-            {"event_id": event_id, "event": venue_event, "markets": venue_markets, "books": books}
-        )
+        collected.append(_collected(event_id, venue_event, venue_markets, markets_by_key))
         if exhausted:
             state["stopped"] = True
             break
     return collected
+
+
+def _collected(event_id, venue_event, venue_markets, markets_by_key, fetched_at=None) -> dict:
+    """One matched event's markets and books, as ``novig_rows`` reads them.
+
+    Top of book from the market listing itself: each outcome carries its best bid and its
+    quantity, equal to the book's top level (checked 2026-12-02), so no per-market book read
+    is needed (they were what tripped Novig's rate limit)."""
+
+    books = {
+        venue_market["marketId"]: listing_book(venue_market)
+        for market in markets_by_key.values()
+        if market.event.canonical_event_id == event_id
+        for venue_market in [match_market(market, venue_markets)]
+        if venue_market is not None
+    }
+    item = {"event_id": event_id, "event": venue_event, "markets": venue_markets, "books": books}
+    if fetched_at:
+        item["fetched_at"] = fetched_at
+    return item
+
+
+def novig_board_collect(pairs: dict[str, list], board: dict) -> list[dict]:
+    """Every matched event's markets from the executor's signed board snapshot
+    (``nfr.venues.novig.NovigBoard``): no request, no per-cycle event cap (pure)."""
+
+    markets_by_key = {key: quotes[0].market for key, quotes in pairs.items() if quotes}
+    matched = match_events(markets_by_key, list(board.get("events") or []))
+    by_event = board.get("markets_by_event") or {}
+    return [
+        _collected(
+            event_id,
+            venue_event,
+            list(by_event.get(str(venue_event.get("eventId"))) or []),
+            markets_by_key,
+            fetched_at=board.get("fetched_at"),
+        )
+        for event_id, venue_event in matched.items()
+    ]
 
 
 async def collect_novig(client, budget, pairs: dict[str, list], errors: list) -> list[dict]:
@@ -345,6 +372,8 @@ def novig_rows(
     rows = []
     for item in collected:
         venue_event = item["event"]
+        # From the executor's board snapshot: how old its prices are (public reads: fresh).
+        quote_age = _age(item.get("fetched_at"), now) if item.get("fetched_at") else None
         home_abbr = home_abbreviation(
             [m for m in item["markets"] if m.get("marketType") == "SPREAD"]
         )
@@ -409,6 +438,7 @@ def novig_rows(
                 rows.append(
                     {
                         "received_at": now.isoformat(),
+                        "venue_quote_age_seconds": None if quote_age is None else str(quote_age),
                         "venue": NOVIG,
                         "venue_ticker": venue_market["marketId"],
                         "venue_event_ticker": venue_event["eventId"],
@@ -591,6 +621,18 @@ def prophetx_gap(market, fees: VenueFees, reference) -> str | None:
     return venue_gap("ProphetX", market, fees, reference)
 
 
+def _age(stamp, now: datetime) -> Decimal | None:
+    """Seconds since an ISO time (never negative), or None if absent or unreadable."""
+
+    try:
+        read = datetime.fromisoformat(str(stamp))
+    except ValueError:
+        return None
+    if read.tzinfo is None:
+        return None
+    return max(Decimal(0), Decimal(str((now - read).total_seconds())))
+
+
 def prophetx_rows(
     pairs: dict[str, list],
     snapshot: dict | None,
@@ -603,8 +645,7 @@ def prophetx_rows(
 
     if not snapshot:
         return []
-    fetched = datetime.fromisoformat(snapshot["fetched_at"])
-    quote_age = max(Decimal(0), Decimal(str((now - fetched).total_seconds())))
+    snapshot_age = _age(snapshot.get("fetched_at"), now)
     markets_by_key = {key: quotes[0].market for key, quotes in pairs.items() if quotes}
     matched = match_prophetx_events(markets_by_key, snapshot)
     references = kalshi_references(kalshi_rows)
@@ -619,6 +660,9 @@ def prophetx_rows(
         line = prophetx_line(market, venue_event)
         if line is None:
             continue
+        # When this event's prices were read (2026-12-03); older snapshots: the whole pass.
+        quote_age = _age(venue_event.get("fetched_at"), now)
+        quote_age = snapshot_age if quote_age is None else quote_age
         sides = line.get("sides") or {}
         if sorted(sides) not in (["AWAY", "HOME"], ["OVER", "UNDER"]):
             continue
