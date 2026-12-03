@@ -873,20 +873,46 @@ async def _fast_paper_step(
     return set(chosen)
 
 
-def candidate_games(rows: list[dict]) -> set[tuple]:
-    """Games where some Kalshi or ProphetX side already shows a positive edge before fees
-    (valid reference, robust fair above the ask): the only games where the best-venue strategy
-    can open from those books, and where Novig (cheaper fees) most likely qualifies too."""
+NOVIG_FIRST_GAMES = 2  # games whose Novig markets are read before the first decision
 
-    from nfr.paper_demo import _decimal
+
+def candidate_games(
+    rows: list[dict], novig_fees=None, limit: int = NOVIG_FIRST_GAMES
+) -> set[tuple]:
+    """The few games read on Novig first and decided at once (latency, 2026-12-03).
+
+    A game counts when some Kalshi or ProphetX side (valid reference) is profitable after its
+    own book's fee, or after Novig's fee at the same price (Novig would qualify if it offers
+    that price). The best ``limit`` games by that expected profit per contract are kept; every
+    other game is still read and decided in the second pass, as before.
+    (``fair > ask`` alone matched ~33 of 77 games, more than Novig's 6-event cap, so the
+    first pass was the whole census and nothing got faster.)
+    """
+
+    from nfr.paper_demo import PAPER_ADVERSE_DRIFT, _decimal
+    from nfr.venues.fees import fee_for, load_venue_fees
     from research.venue_census import row_game
 
-    games = set()
+    novig_fees = novig_fees or load_venue_fees()["novig"]
+    best: dict[tuple, Decimal] = {}
     for row in rows:
         fair, ask = _decimal(row.get("robust_fair_probability")), _decimal(row.get("ask"))
-        if row.get("fair_valid") is True and fair is not None and ask is not None and fair > ask:
-            games.add(row_game(row))
-    return games
+        if row.get("fair_valid") is not True or fair is None or ask is None:
+            continue
+        if not Decimal(0) < ask < Decimal(1):
+            continue
+        fees = [_decimal(row.get("fee_per_contract"))]
+        quote = fee_for(novig_fees, price=ask, quantity=Decimal(1))
+        fees.append(None if quote is None else quote.per_contract)
+        for fee in fees:
+            if fee is None:
+                continue
+            profit = fair - PAPER_ADVERSE_DRIFT - ask - fee
+            if profit > 0:
+                game = row_game(row)
+                best[game] = max(best.get(game, profit), profit)
+    ranked = sorted(best, key=lambda g: best[g], reverse=True)
+    return set(ranked[:limit])
 
 
 @dataclass
