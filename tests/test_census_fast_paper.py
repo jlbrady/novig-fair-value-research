@@ -94,14 +94,28 @@ async def test_a_best_venue_entry_wakes_the_live_executor(tmp_path, monkeypatch)
     assert wakeup.stamp(tmp_path) is not None
 
 
-def test_candidate_games_need_a_valid_reference_and_fair_above_the_ask():
+def test_candidate_games_are_the_best_few_profitable_after_a_fee():
     from research.board_census import candidate_games
     from research.venue_census import row_game
 
-    rows = scan()
-    assert candidate_games(rows) == {row_game(rows[0]), row_game(rows[2])} - {None}
-    assert candidate_games([rows[1]]) == set()  # placeholder fair: never a candidate
-    assert candidate_games([{**rows[0], "ask": rows[0]["robust_fair_probability"]}]) == set()
+    def game(n, fair, ask="0.5000", fee="0.0200", **kw):
+        return qualifying_row(
+            home_team=f"Home {n}", robust_fair_probability=fair, fair_probability=fair,
+            ask=ask, fee_per_contract=fee, **kw,
+        )  # fmt: skip
+
+    own = game(1, "0.5400")  # +2c after its own 2c fee
+    novig_only = game(2, "0.5100")  # loses after its own 2c fee, wins after Novig's 0.75c
+    neither = game(3, "0.5050")  # positive before fees only: not a candidate any more
+    placeholder = game(4, "0.9000", fair_valid=False, fair_reason="missing provider timestamp")
+    assert candidate_games([own, novig_only, neither, placeholder]) == {
+        row_game(own),
+        row_game(novig_only),
+    }
+    bigger = game(5, "0.6000")
+    # Only the best two by expected profit are read first; the rest wait for phase 2.
+    assert candidate_games([own, novig_only, bigger]) == {row_game(bigger), row_game(own)}
+    assert candidate_games([own, bigger], limit=1) == {row_game(bigger)}
 
 
 async def test_novig_reads_candidate_games_first_and_they_are_decided_before_the_rest(
