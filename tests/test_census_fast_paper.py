@@ -181,7 +181,7 @@ def test_the_best_step_runs_before_the_sweep_the_full_paper_pass_and_maker():
         "prep = await _start_venue_reads(",
         "_fast_paper_step(",
         "await best_step.store_candidates()",
-        "asyncio.to_thread(store_in_batches, rows, database_url, done)",  # runs alongside...
+        "store_in_batches,",  # started in a thread, runs alongside...
         "await best_step.phase_one()",  # ...the first pass
         "stored_summary = await store_task",
         "await best_step.phase_two(stored_summary)",
