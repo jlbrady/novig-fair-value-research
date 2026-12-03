@@ -10,6 +10,15 @@ process. Every change is appended to ``live_control_events``.
   *after* ``armed_at``: arming never replays old signals.
 * ``disarm`` is always allowed, from the website (no password), the CLI
   (``kalshi-research live-disarm``) or the executor itself (``auto_disarm``) on any anomaly.
+
+Books (owner request 2026-12-03): one switch per book (Kalshi, Novig, ProphetX), stored apart
+from the arm switch (``live_state`` key ``books``) so arming and disarming never change them.
+Real money goes only to books that are switched on here AND allowed on the server
+(``LIVE_VENUES``) AND have a working client; among those, the best +EV one wins. Turning a book
+on follows the arm rule (website, site password); turning one off is always allowed.
+
+* No stored row means Kalshi only (what ran before book switches existed).
+* An unreadable row means **no book**: fail safe.
 """
 
 from __future__ import annotations
@@ -25,6 +34,9 @@ from nfr.persistence.models import LiveControlEventRow, LiveStateRow
 
 CONTROL_KEY = "control"
 HEARTBEAT_KEY = "heartbeat"
+BOOKS_KEY = "books"
+BOOKS = ("kalshi", "novig", "prophetx")
+DEFAULT_BOOKS = frozenset({"kalshi"})
 
 
 @dataclass(frozen=True)
@@ -135,6 +147,56 @@ def disarm(
     now = now or datetime.now(UTC)
     state = ControlState(armed=False, changed_at=now, changed_by=actor, reason=reason)
     return _write(session, state, "auto_disarm" if automatic else "disarm", actor, reason)
+
+
+def read_books(session: Session) -> frozenset[str]:
+    """Books switched on for real money (``DEFAULT_BOOKS`` until the owner changes one)."""
+
+    row = session.get(LiveStateRow, BOOKS_KEY)
+    if row is None:
+        return DEFAULT_BOOKS
+    value = row.value if isinstance(row.value, dict) else None
+    on = value.get("on") if value else None
+    if not isinstance(on, list):
+        return frozenset()  # unreadable: fail safe, nothing trades
+    return frozenset(book for book in on if book in BOOKS)
+
+
+def set_book(
+    session: Session,
+    book: str,
+    on: bool,
+    *,
+    actor: str,
+    note: str | None = None,
+    now: datetime | None = None,
+) -> frozenset[str]:
+    """Switch one book on or off for real money; audited like the arm switch."""
+
+    if book not in BOOKS:
+        raise ValueError(f"unknown book {book!r}")
+    if not isinstance(on, bool):
+        raise TypeError("on must be a bool")
+    now = now or datetime.now(UTC)
+    books = set(read_books(session))
+    books.add(book) if on else books.discard(book)
+    value = {"on": sorted(books), "changed_at": _iso(now), "changed_by": actor[:64]}
+    row = session.get(LiveStateRow, BOOKS_KEY)
+    if row is None:
+        session.add(LiveStateRow(key=BOOKS_KEY, value=value, updated_at=now))
+    else:
+        row.value = value
+        row.updated_at = now
+    session.add(
+        LiveControlEventRow(
+            at=now,
+            action="book_on" if on else "book_off",
+            actor=actor[:64],
+            note=f"{book}{f': {note}' if note else ''}"[:300],
+        )
+    )
+    session.flush()
+    return frozenset(books)
 
 
 def recent_events(session: Session, limit: int = 20) -> list[dict[str, Any]]:

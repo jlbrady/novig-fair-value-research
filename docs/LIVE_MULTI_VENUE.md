@@ -23,6 +23,18 @@ and the website arm switch are both on.
 The api and runner containers get all of these blanked (`docker-compose.backend.yml`,
 `tests/test_safety.py`).
 
+### Book switches (website, owner request 2026-12-03)
+
+The Live page has one switch per book: Kalshi, Novig, ProphetX. Real money goes only to books
+that are **switched on there, allowed on the server (`LIVE_VENUES`) and have a working key**;
+among those, each signal goes to the one with the best expected profit at the live size.
+Switching a book on asks for the site password (like turning real money on); switching one off
+never does. The switches are stored apart from the main switch (`live_state` key `books`), so
+turning real money on or off never changes them, and every change is in the control log
+(`book_on` / `book_off`). Before anyone touches them: Kalshi only. With the server on the
+Kalshi-only strategy (`LIVE_MIRROR_STRATEGY` unset), only the Kalshi switch matters. A book
+switched off while an order is being prepared gets nothing.
+
 ## What it does
 
 It mirrors the best-venue paper strategy `ssd-paper-ev-best` (`nfr.paper_best`), which already

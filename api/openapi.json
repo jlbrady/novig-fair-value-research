@@ -607,8 +607,31 @@
             "type": "string"
           },
           "armed": {
-            "title": "Armed",
-            "type": "boolean"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Armed"
+          },
+          "book": {
+            "anyOf": [
+              {
+                "enum": [
+                  "kalshi",
+                  "novig",
+                  "prophetx"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Book"
           },
           "note": {
             "anyOf": [
@@ -621,11 +644,19 @@
               }
             ],
             "title": "Note"
+          },
+          "on": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "On"
           }
         },
-        "required": [
-          "armed"
-        ],
         "title": "ControlRequest",
         "type": "object"
       },

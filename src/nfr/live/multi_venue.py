@@ -556,6 +556,8 @@ class MultiVenueExecutor:
     last_error: str | None = None
     problems: dict[str, str] = field(default_factory=dict)  # why a venue client is absent
     paused: dict[str, tuple[datetime, str]] = field(default_factory=dict)  # until, why
+    # Books the owner switched on (nfr.live.control.read_books), re-read every trading cycle.
+    books: frozenset[str] = control.DEFAULT_BOOKS
     version: str = MULTI_EXECUTOR_VERSION
 
     @property
@@ -569,7 +571,7 @@ class MultiVenueExecutor:
         self.counters[key] = self.counters.get(key, 0) + 1
 
     def enabled(self, now: datetime | None = None) -> frozenset[str]:
-        """Venues named in LIVE_VENUES whose client is present and that are not paused."""
+        """Books switched on by the owner, allowed in LIVE_VENUES, with a client, not paused."""
 
         present = {
             KALSHI: self.kalshi.trader is not None,
@@ -580,7 +582,9 @@ class MultiVenueExecutor:
         return frozenset(
             v
             for v in live_venues(self.environ)
-            if present.get(v) and not (v in self.paused and self.paused[v][0] > now)
+            if v in self.books
+            and present.get(v)
+            and not (v in self.paused and self.paused[v][0] > now)
         )
 
     def venue_status(self, now: datetime | None = None) -> dict[str, dict[str, Any]]:
@@ -599,6 +603,7 @@ class MultiVenueExecutor:
             pause = self.paused.get(venue)
             paused = pause is not None and pause[0] > now
             out[venue] = {
+                "switched_on": venue in self.books,
                 "in_live_venues": venue in wanted,
                 "client_ready": clients[venue],
                 "trading": venue in enabled,
@@ -615,6 +620,7 @@ class MultiVenueExecutor:
 
     async def trade(self, state: control.ControlState, now: datetime, summary: dict) -> None:
         with self._session() as session:
+            self.books = control.read_books(session)
             signals = best_signals(session, armed_at=state.armed_at, now=now)
             unconfirmed = unconfirmed_orders(session)
         if not signals:
@@ -676,6 +682,9 @@ class MultiVenueExecutor:
             current = control.read_control(session)
             if not current.armed or current.armed_at != state.armed_at:
                 return {**result, "reason": "disarmed", "stop": True}
+            if chosen is not None and chosen.option.venue not in control.read_books(session):
+                # switched off since the cycle began: nothing is sent there
+                reason = f"the {chosen.option.venue} book was switched off"
             if reason is None:
                 snapshot = risk_snapshot(session, now, balance)
                 reason = self._risk_reason(snapshot, chosen)

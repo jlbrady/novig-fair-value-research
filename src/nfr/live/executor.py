@@ -375,7 +375,12 @@ class Executor:
                 if self.multi is not None:
                     await self.multi.trade(state, now, summary)
                 else:
-                    await self.trade(state, now, summary)
+                    with self._session() as session:
+                        kalshi_on = "kalshi" in control.read_books(session)
+                    if kalshi_on:
+                        await self.trade(state, now, summary)
+                    else:
+                        summary["books"] = "the Kalshi book is switched off"
         self._heartbeat(status, enabled, now, summary)
         summary["status"] = status
         return summary
@@ -494,6 +499,12 @@ class Executor:
             current = control.read_control(session)
             if not current.armed or current.armed_at != state.armed_at:
                 return {"demo_trade_id": signal.demo_trade_id, "reason": "disarmed", "stop": True}
+            if "kalshi" not in control.read_books(session):
+                return {
+                    "demo_trade_id": signal.demo_trade_id,
+                    "reason": "the Kalshi book is switched off",
+                    "stop": True,
+                }
             reason = plan.reason or shard_reason
             if reason is None:
                 order_request = limits.OrderRequest(
