@@ -388,3 +388,30 @@ def test_paper_parity_explains_every_signal(api):
     assert by_id[sent]["outcome"] == "ordered" and by_id[sent]["live_venue"] == "prophetx"
     assert "price moved" in by_id[skipped]["reason"]
     assert "not picked up" in by_id[missed]["reason"]
+
+
+def test_status_shows_each_books_balance_with_its_age(api):
+    now = datetime.now(UTC)
+    books = {
+        "kalshi": {
+            "total": "41.20",
+            "shards": {"0": "40.00", "1": "1.20"},
+            "read_at": (now - timedelta(seconds=30)).isoformat(),
+            "error": None,
+        },
+        "prophetx": {"total": "12.35", "read_at": (now - timedelta(minutes=10)).isoformat()},
+        "novig": {"wallet": None, "subaccount": None, "read_at": None, "error": "no key"},
+    }
+    with db.session_scope(api.url) as session:
+        control.write_heartbeat(session, {"status": "disarmed", "book_balances": books}, now=now)
+    balances = api.get("/api/v1/live/status").json()["balances"]
+    assert balances["kalshi"]["shards"] == {"0": "40.00", "1": "1.20"}
+    assert balances["kalshi"]["stale"] is False and 25 <= balances["kalshi"]["age_seconds"] <= 40
+    assert balances["prophetx"]["stale"] is True  # 10 minutes old
+    assert balances["novig"]["error"] == "no key" and balances["novig"]["stale"] is True
+
+
+def test_status_balances_before_the_executor_reports_them(api):
+    balances = api.get("/api/v1/live/status").json()["balances"]
+    assert set(balances) == {"kalshi", "novig", "prophetx"}
+    assert all(b["stale"] and b["error"] for b in balances.values())

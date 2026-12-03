@@ -343,6 +343,9 @@ class Executor:
     # ``serve`` only when LIVE_MIRROR_STRATEGY=ssd-paper-ev-best; it then trades instead of
     # ``trade`` and its Novig/ProphetX bookkeeping runs every cycle.
     multi: Any = None
+    # Each book's balances for the live page (nfr.live.balances.BalanceWatch; read-only GETs
+    # refreshed by its own task once a minute). None: not wired.
+    balance_watch: Any = None
     last_multi_settle_at: datetime | None = None
 
     def _session(self):
@@ -869,6 +872,9 @@ class Executor:
                             "settled": summary["settled"],
                         },
                         "counters": dict(self.counters),
+                        "book_balances": None
+                        if self.balance_watch is None
+                        else dict(self.balance_watch.books),
                         "mirror_strategy": (
                             "ssd-paper-ev-best" if self.multi is not None else PAPER_STRATEGY_ID
                         ),
@@ -1073,10 +1079,28 @@ async def serve(
                 executor.multi.problems,
             )
         from nfr.live import wakeup
+        from nfr.live.balances import BalanceWatch, balance_loop
 
+        # Balances for the live page: read-only GETs in their own task (never delays trading).
+        executor.balance_watch = BalanceWatch(
+            kalshi=trader,
+            prophetx=getattr(executor.multi, "prophetx", None),
+            novig=novig if novig_signer is not None else None,
+            problems={
+                "kalshi": problem,
+                "prophetx": (getattr(executor.multi, "problems", {}) or {}).get("prophetx")
+                or prophetx_problem
+                or ("needs the three-book engine" if executor.multi is None else None),
+                "novig": _novig_problem,
+            },
+        )
+        balance_task = asyncio.create_task(balance_loop(executor.balance_watch))
         seen = wakeup.stamp(settings.data_dir)
         try:
             while True:
+                if balance_task.done():
+                    logger.error("balance task stopped; restarting")
+                    balance_task = asyncio.create_task(balance_loop(executor.balance_watch))
                 if prophetx_task is not None and prophetx_task.done():
                     failure = None if prophetx_task.cancelled() else prophetx_task.exception()
                     logger.error("prophetx snapshot task stopped (%r); restarting", failure)
@@ -1088,5 +1112,6 @@ async def serve(
                     executor.last_error = "cycle failed; see container logs"
                 seen = await wait_for_signal(interval, seen, settings.data_dir)
         finally:
+            balance_task.cancel()
             if prophetx_task is not None:
                 prophetx_task.cancel()

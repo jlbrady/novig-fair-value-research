@@ -44,6 +44,8 @@ TOKEN_VARIABLE = "LIVE_CONTROL_TOKEN"
 MIN_TOKEN_LENGTH = 32
 # The executor writes a heartbeat every ~5 s; arming needs one this recent.
 EXECUTOR_FRESH_SECONDS = 60
+BALANCE_STALE_SECONDS = 300  # the executor refreshes balances every minute
+BALANCE_BOOKS = ("kalshi", "novig", "prophetx")
 
 
 class ControlRequest(BaseModel):
@@ -193,6 +195,27 @@ def executor_readiness(heartbeat: dict | None, now: datetime) -> tuple[bool, str
     if not heartbeat.get("trade_key_loaded"):
         return False, heartbeat.get("trade_key_problem") or "the trade key is not loaded"
     return True, "ready"
+
+
+def book_balances(heartbeat: dict | None, now: datetime) -> dict[str, dict[str, Any]]:
+    """Each book's last balance read by the executor (``nfr.live.balances``), with its age.
+
+    Kalshi: ``total`` and ``shards``; ProphetX: ``total``; Novig: ``wallet`` (main wallet) and
+    ``subaccount`` (not read: a subaccount route, forbidden by the safety tests)."""
+
+    reported = (heartbeat or {}).get("book_balances") or {}
+    out = {}
+    for book in BALANCE_BOOKS:
+        entry = dict(reported.get(book) or {"error": "not reported by the executor yet"})
+        try:
+            read_at = datetime.fromisoformat(str(entry.get("read_at")))
+        except ValueError:
+            read_at = None
+        age = None if read_at is None else max(0.0, (now - read_at).total_seconds())
+        entry["age_seconds"] = None if age is None else round(age)
+        entry["stale"] = age is None or age > BALANCE_STALE_SECONDS
+        out[book] = entry
+    return out
 
 
 def multi_venue_status(heartbeat: dict | None, books: frozenset[str]) -> dict[str, Any]:
@@ -515,6 +538,7 @@ def live_status(session, now: datetime | None = None) -> dict[str, Any]:
             "by_venue": by_venue(venue_rows),
         },
         "multi_venue": multi_venue_status(heartbeat, control.read_books(session)),
+        "balances": book_balances(heartbeat, now),
         "positions": [order_dto(row, labels.get(row.live_order_id)) for row in open_rows],
         "recent_orders": [order_dto(row, labels.get(row.live_order_id)) for row in recent],
         "paper_parity": paper_parity(

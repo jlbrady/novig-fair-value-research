@@ -115,6 +115,9 @@ def load_novig_signer(environ=None) -> tuple[NovigSigner | None, str | None]:
 # -- client (GET only) ----------------------------------------------------------------------
 
 
+ACCOUNT_BALANCE_PATH = "/v3/account/balance"  # main wallet; read-only, management key
+
+
 class NovigClient:
     """Public catalog reads (no key) and, with a signer, signed history reads. GET only."""
 
@@ -130,7 +133,9 @@ class NovigClient:
         self.spacing = MIN_REQUEST_SPACING_SECONDS
         self._last_request: float | None = None
 
-    async def get(self, route: str, params=None, *, signed: bool = False) -> Any:
+    async def get(
+        self, route: str, params=None, *, signed: bool = False, record: bool = True
+    ) -> Any:
         if not route.startswith("/v3/") or "://" in route or "?" in route:
             raise ValueError("use a relative /v3/ route and separate params")
         if signed and (self.signer is None or params):
@@ -145,7 +150,7 @@ class NovigClient:
             response = await self.http.get(self.api_base + route, params=params, headers=headers)
         except httpx.HTTPError as error:
             raise NovigReadError(f"Novig read failed: {type(error).__name__}") from error
-        if self.store is not None:
+        if self.store is not None and record:
             self.store.raw(
                 "novig_rest",
                 response.text,
@@ -180,6 +185,18 @@ class NovigClient:
 
     async def public_market(self, market_id: str) -> dict:
         return await self.get(f"/v3/public/catalog/markets/{market_id}")
+
+    async def account_balance(self) -> Decimal | None:
+        """The main (cash) wallet's balance: a signed GET with the management key (owner
+        request 2026-12-03, live page). Not written to the raw archive."""
+
+        if self.signer is None:
+            raise NovigReadError("Novig key not configured (NOVIG_KEY_ID / NOVIG_KEY_PATH)")
+        payload = await self.get(ACCOUNT_BALANCE_PATH, signed=True, record=False)
+        try:
+            return Decimal(str((payload or {}).get("balance")))
+        except (ArithmeticError, ValueError):
+            return None
 
     async def settled_market(self, market_id: str) -> dict:
         """The market's finalized record: signed history if a key exists, else public."""
