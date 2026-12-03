@@ -932,7 +932,12 @@ class VenuePrep:
             self.novig_first.cancel()
 
 
-async def _start_venue_reads(http, store, budget, pairs, rows, scored_at, risk, venues, errors):
+NOVIG_LISTING_CACHE = "novig_listing_cache.json"
+
+
+async def _start_venue_reads(
+    http, store, budget, pairs, rows, scored_at, risk, venues, errors, listing_cache=None
+):
     from nfr.venues.fees import load_venue_fees
     from nfr.venues.novig import NovigClient
     from nfr.venues.prophetx import read_snapshot
@@ -954,7 +959,7 @@ async def _start_venue_reads(http, store, budget, pairs, rows, scored_at, risk, 
             client = NovigClient(http, store)
 
             async def first_pass():
-                state = await novig_listing(client, budget, pairs, errors)
+                state = await novig_listing(client, budget, pairs, errors, cache=listing_cache)
                 prep.novig_state = state
                 collected = await novig_read_events(
                     client, budget, state, errors, games=prep.candidates
@@ -965,6 +970,154 @@ async def _start_venue_reads(http, store, budget, pairs, rows, scored_at, risk, 
     except Exception as error:  # noqa: BLE001 - a venue never fails the Kalshi steps silently
         prep.error = f"{type(error).__name__}: {str(error)[:160]}"
     return prep
+
+
+class BestRun:
+    """Paper-only venues and the best-venue strategy for one scan, in two phases; failures
+    never touch the Kalshi steps.
+
+    Phase 1 (``phase_one``, latency 2026-12-03): the candidate games (``candidate_games``).
+    Their Kalshi rows are stored on their own, before the bulk store, and they are decided as
+    soon as their Novig markets are read; the live executor is then woken. Phase 2
+    (``phase_two``, after the bulk store): the rest of the Novig census and every other game.
+    ``process_best`` keeps one position per game and the phases hold disjoint games, so the
+    positions are the ones a single pass would open (only the order across games differs,
+    which matters only at the open-position cap). Storing the candidate rows twice is safe:
+    the store is idempotent for identical rows.
+    """
+
+    def __init__(
+        self, http, budget, pairs, rows, scored_at, risk, venues, best, database_url,
+        errors, venue_runs, best_runs, step_errors, index, prep: VenuePrep,
+    ):  # fmt: skip
+        self.http, self.budget, self.pairs, self.rows = http, budget, pairs, list(rows)
+        self.scored_at, self.risk, self.venues, self.best = scored_at, risk, venues, best
+        self.database_url, self.errors, self.venue_runs = database_url, errors, venue_runs
+        self.best_runs, self.step_errors, self.index, self.prep = (
+            best_runs,
+            step_errors,
+            index,
+            prep,
+        )
+        self.games: set = set(prep.candidates)
+        self.client = None
+        self.carry: list = []  # venue rows read in phase 1 but decided in phase 2
+        self.persisted = self.all_rows = 0
+        if prep.error:
+            venue_runs.append({"error": prep.error})
+            step_errors.append({"poll": index, "step": "venues", "error": prep.error})
+
+    def _fail(self, step: str, phase: int, error: Exception, runs: list) -> None:
+        message = f"{type(error).__name__}: {str(error)[:160]}"
+        runs.append({"phase": phase, "error": message})
+        self.step_errors.append({"poll": self.index, "step": step, "error": message})
+
+    def _novig_rows(self, collected) -> list:
+        from nfr.venues.fees import load_venue_fees
+        from research.venue_census import novig_rows
+
+        return novig_rows(
+            self.pairs, collected, self.scored_at, self.risk, load_venue_fees()["novig"], self.rows
+        )
+
+    async def _decide(self, venue_rows, kalshi_rows, kalshi_outcomes, phase) -> None:
+        summary = {"outcomes": []}
+        try:
+            if self.venues:
+                await asyncio.to_thread(append_rows, venue_rows, VENUE_ROWS)
+                summary = await asyncio.to_thread(
+                    persist_scan_rows, venue_rows, database_url=self.database_url
+                )
+            self.persisted += summary.get("observations") or 0
+            self.all_rows += len(venue_rows)
+        except Exception as error:  # noqa: BLE001
+            self._fail("venues", phase, error, self.venue_runs)
+            venue_rows, summary = [], {"outcomes": []}
+        if not self.best or kalshi_outcomes is None:
+            return
+        batch = list(kalshi_rows) + list(venue_rows)
+        if not batch:
+            return
+        try:
+            from nfr.paper_best import process_best
+
+            result = await asyncio.to_thread(
+                process_best,
+                batch,
+                list(kalshi_outcomes) + list(summary["outcomes"]),
+                now=self.scored_at,
+                database_url=self.database_url,
+            )
+            self.best_runs.append({**result, "phase": phase})
+            if (result or {}).get("opened"):
+                wakeup.notify()  # the live executor mirrors this strategy: send it now
+        except Exception as error:  # noqa: BLE001
+            self._fail("best", phase, error, self.best_runs)
+
+    async def phase_one(self, stored_summary: dict | None = None) -> None:
+        """Decide the candidate games. ``stored_summary``: the bulk store's outcomes if it
+        already ran; otherwise the candidate games' Kalshi rows are stored here first."""
+
+        from research.venue_census import row_game
+
+        first_novig: list = []
+        try:
+            if self.prep.novig_first is not None:
+                self.client, collected = await self.prep.novig_first
+                first_novig = self._novig_rows(collected)
+        except Exception as error:  # noqa: BLE001
+            self._fail("venues", 1, error, self.venue_runs)
+        keep = [i for i, row in enumerate(self.rows) if row_game(row) in self.games]
+        kalshi_rows = [self.rows[i] for i in keep]
+        outcomes = None
+        if stored_summary is not None:
+            outcomes = [stored_summary["outcomes"][i] for i in keep]
+        elif self.best and kalshi_rows:
+            try:
+                stored = await asyncio.to_thread(
+                    persist_scan_rows, kalshi_rows, database_url=self.database_url
+                )
+                outcomes = stored["outcomes"]
+            except Exception as error:  # noqa: BLE001 - phase 2 decides these games instead
+                self._fail("persist", 1, error, self.best_runs)
+        elif not kalshi_rows:
+            outcomes = []
+        if outcomes is None and self.best:
+            # Without stored Kalshi rows phase 1 cannot decide: every game moves to phase 2.
+            self.carry, self.games = list(first_novig), set()
+            return
+        px = [r for r in self.prep.prophetx_rows if row_game(r) in self.games]
+        await self._decide(px + first_novig, kalshi_rows, outcomes, 1)
+
+    async def phase_two(self, stored_summary: dict | None) -> None:
+        """The rest of the Novig census and every other game (after the bulk store)."""
+
+        from research.venue_census import novig_read_events, row_game
+
+        second_novig: list = []
+        try:
+            if self.client is not None and self.prep.novig_state is not None:
+                collected = await novig_read_events(
+                    self.client, self.budget, self.prep.novig_state, self.errors
+                )
+                second_novig = self._novig_rows(collected)
+        except Exception as error:  # noqa: BLE001
+            self._fail("venues", 2, error, self.venue_runs)
+        keep = [i for i, row in enumerate(self.rows) if row_game(row) not in self.games]
+        outcomes = None
+        if stored_summary is not None:
+            outcomes = [stored_summary["outcomes"][i] for i in keep]
+        px = [r for r in self.prep.prophetx_rows if row_game(r) not in self.games]
+        await self._decide(
+            px + self.carry + second_novig, [self.rows[i] for i in keep], outcomes, 2
+        )
+        self.venue_runs.append(
+            {
+                "rows": self.all_rows,
+                "persisted": self.persisted,
+                "candidate_games": len(self.games),
+            }
+        )
 
 
 async def _venue_and_best_step(
@@ -986,94 +1139,22 @@ async def _venue_and_best_step(
     index,
     prep: VenuePrep | None = None,
 ):
-    """Paper-only venues and the best-venue strategy; failures never touch the Kalshi steps.
-
-    Two phases (latency, 2026-12-03): the candidate games (``candidate_games``) are decided as
-    soon as their Novig markets are read, and the live executor is woken; the rest of the
-    Novig census is read and decided afterwards. ``process_best`` keeps one position per game
-    and the phases hold disjoint games, so the positions are the ones a single pass would open
-    (only the order across games differs, which matters only at the open-position cap).
-    """
-
-    from research.venue_census import novig_read_events, novig_rows, row_game
+    """Both phases after the bulk store (``BestRun``); the runner itself calls phase one
+    before the bulk store."""
 
     if prep is None:
         prep = await _start_venue_reads(
             http, store, budget, pairs, rows, scored_at, risk, venues, errors
         )
-    from nfr.venues.fees import load_venue_fees
-
-    kalshi_outcomes = list((stored_summary or {}).get("outcomes") or [])
-    persisted, all_rows = 0, 0
-
-    async def decide(venue_rows, games, phase):
-        nonlocal persisted, all_rows
-        summary = {"outcomes": []}
-        try:
-            if venues:
-                await asyncio.to_thread(append_rows, venue_rows, VENUE_ROWS)
-                summary = await asyncio.to_thread(
-                    persist_scan_rows, venue_rows, database_url=database_url
-                )
-            persisted += summary.get("observations") or 0
-            all_rows += len(venue_rows)
-        except Exception as error:  # noqa: BLE001
-            message = f"{type(error).__name__}: {str(error)[:160]}"
-            venue_runs.append({"phase": phase, "error": message})
-            step_errors.append({"poll": index, "step": "venues", "error": message})
-            venue_rows, summary = [], {"outcomes": []}
-        if not best or stored_summary is None:
-            return
-        keep = [i for i, row in enumerate(rows) if (row_game(row) in games) == (phase == 1)]
-        batch = [rows[i] for i in keep] + list(venue_rows)
-        outcomes = [kalshi_outcomes[i] for i in keep] + list(summary["outcomes"])
-        if not batch:
-            return
-        try:
-            from nfr.paper_best import process_best
-
-            result = await asyncio.to_thread(
-                process_best, batch, outcomes, now=scored_at, database_url=database_url
-            )
-            best_runs.append({**result, "phase": phase})
-            if (result or {}).get("opened"):
-                wakeup.notify()  # the live executor mirrors this strategy: send it now
-        except Exception as error:  # noqa: BLE001
-            message = f"{type(error).__name__}: {str(error)[:160]}"
-            best_runs.append({"phase": phase, "error": message})
-            step_errors.append({"poll": index, "step": "best", "error": message})
-
-    if prep.error:
-        venue_runs.append({"error": prep.error})
-        step_errors.append({"poll": index, "step": "venues", "error": prep.error})
-    games = prep.candidates
-    px = prep.prophetx_rows
-    first_novig, second_novig, client = [], [], None
+    step = BestRun(
+        http, budget, pairs, rows, scored_at, risk, venues, best, database_url,
+        errors, venue_runs, best_runs, step_errors, index, prep,
+    )  # fmt: skip
     try:
-        if prep.novig_first is not None:
-            client, collected = await prep.novig_first
-            first_novig = novig_rows(
-                pairs, collected, scored_at, risk, load_venue_fees()["novig"], list(rows)
-            )
-    except Exception as error:  # noqa: BLE001
-        message = f"{type(error).__name__}: {str(error)[:160]}"
-        venue_runs.append({"phase": 1, "error": message})
-        step_errors.append({"poll": index, "step": "venues", "error": message})
-    # Phase 1: the candidate games, with every book's prices for them.
-    await decide([r for r in px if row_game(r) in games] + first_novig, games, 1)
-    # Phase 2: the rest of the Novig census and every other game.
-    try:
-        if client is not None and prep.novig_state is not None:
-            collected = await novig_read_events(client, budget, prep.novig_state, errors)
-            second_novig = novig_rows(
-                pairs, collected, scored_at, risk, load_venue_fees()["novig"], list(rows)
-            )
-    except Exception as error:  # noqa: BLE001
-        message = f"{type(error).__name__}: {str(error)[:160]}"
-        venue_runs.append({"phase": 2, "error": message})
-        step_errors.append({"poll": index, "step": "venues", "error": message})
-    await decide([r for r in px if row_game(r) not in games] + second_novig, games, 2)
-    venue_runs.append({"rows": all_rows, "persisted": persisted, "candidate_games": len(games)})
+        await step.phase_one(stored_summary)
+        await step.phase_two(stored_summary)
+    finally:
+        prep.cancel()
 
 
 async def run(
@@ -1235,16 +1316,38 @@ async def run(
             await asyncio.to_thread(append_rows, rows)
             # Start the venue reads now (ProphetX rows, then Novig for the candidate games
             # first) so they run while the Kalshi rows are stored (latency, 2026-12-03).
-            prep = None
+            prep = best_step = None
             if persist and (venues or best):
                 prep = await _start_venue_reads(
-                    http, store, budget, pairs, rows, scored_at, risk, venues, errors
+                    http,
+                    store,
+                    budget,
+                    pairs,
+                    rows,
+                    scored_at,
+                    risk,
+                    venues,
+                    errors,
+                    listing_cache=settings.data_dir / "derived" / NOVIG_LISTING_CACHE,
                 )
+                best_step = BestRun(
+                    http, budget, pairs, rows, scored_at, risk, venues, best, database_url,
+                    errors, venue_runs, best_runs, step_errors, index, prep,
+                )  # fmt: skip
             fast_rows: set[int] = set()
             if persist and paper:
                 fast_rows = await _fast_paper_step(
                     rows, database_url, scored_at, paper_entries, errors, index
                 )
+            if best_step is not None:
+                # The best-venue strategy (mirrored by the live executor) decides its candidate
+                # games first: their Kalshi rows are stored on their own, so this waits only
+                # for their Novig reads, not for the bulk store (latency, 2026-12-03).
+                try:
+                    await best_step.phase_one()
+                except Exception as error:  # noqa: BLE001 - phase 2 still runs
+                    message = f"{type(error).__name__}: {str(error)[:160]}"
+                    step_errors.append({"poll": index, "step": "best", "error": message})
             if persist:
                 # Each step has its own failure boundary (bug hunt H2): one failing step is
                 # recorded in ``step_errors`` (the runner counts the cycle as failed) and never
@@ -1260,33 +1363,13 @@ async def run(
                     message = f"{type(error).__name__}: {str(error)[:160]}"
                     stored.append({"error": message})
                     step_errors.append({"poll": index, "step": "persist", "error": message})
-                # The best-venue strategy (mirrored by the live executor) decides first, right
-                # after the rows are stored: the sweep, the full Kalshi paper pass and the
-                # maker step don't feed it and used to delay it by ~10 s.
-                if venues or best:
+                # Then every other game, right after the bulk store: the sweep, the full Kalshi
+                # paper pass and the maker step don't feed it and used to delay it by ~10 s.
+                if best_step is not None:
                     try:
-                        await _venue_and_best_step(
-                            http,
-                            store,
-                            budget,
-                            pairs,
-                            rows,
-                            stored_summary,
-                            scored_at,
-                            risk,
-                            venues,
-                            best,
-                            database_url,
-                            errors,
-                            venue_runs,
-                            best_runs,
-                            step_errors,
-                            index,
-                            prep=prep,
-                        )
+                        await best_step.phase_two(stored_summary)
                     finally:
-                        if prep is not None:
-                            prep.cancel()
+                        prep.cancel()
                 # Lines that stop being observed (a withdrawn Pinnacle alternate, a market
                 # that delists) never get a row that moves them out of "active", and nothing
                 # else expires opportunities whose event has started. Sweep both every cycle.

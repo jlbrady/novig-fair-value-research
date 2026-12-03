@@ -134,7 +134,7 @@ async def test_novig_reads_candidate_games_first_and_they_are_decided_before_the
     calls = []
     monkeypatch.setattr(novig, "NovigClient", lambda http, store: "client")
 
-    async def listing(client, budget, pairs, errors):
+    async def listing(client, budget, pairs, errors, **kwargs):
         calls.append("listing")
         return {"markets_by_key": {}, "matched": {}, "stopped": False, "read": []}
 
@@ -168,16 +168,132 @@ async def test_novig_reads_candidate_games_first_and_they_are_decided_before_the
 
 
 def test_the_best_step_runs_before_the_sweep_the_full_paper_pass_and_maker():
-    """Order inside the runner's cycle: venue reads start -> store -> best venue -> sweep ->
-    paper -> maker."""
+    """Order inside the runner's cycle: venue reads start -> Kalshi fast path -> best phase 1
+    (candidate games, own small store) -> bulk store -> best phase 2 -> sweep -> paper ->
+    maker."""
 
     import inspect
 
     import research.board_census as census
 
     source = inspect.getsource(census.run)
-    best = source.index("await _venue_and_best_step(")
-    assert source.index("persist_scan_rows, rows, database_url=database_url") < best
-    for later in ("_sweep_silent_opportunities", "process_maker_cycle,", "rest_rows, rest_summary"):
-        assert best < source.index(later), later
-    assert source.index("prep = await _start_venue_reads(") < source.index("_fast_paper_step(")
+    order = [
+        "prep = await _start_venue_reads(",
+        "_fast_paper_step(",
+        "await best_step.phase_one()",
+        "persist_scan_rows, rows, database_url=database_url",
+        "await best_step.phase_two(stored_summary)",
+        "_sweep_silent_opportunities",
+        "rest_rows, rest_summary",
+        "process_maker_cycle,",
+    ]
+    positions = [source.index(marker) for marker in order]
+    assert positions == sorted(positions)
+
+
+async def test_phase_one_stores_its_own_kalshi_rows_and_decides_before_the_bulk_store(
+    tmp_path, monkeypatch
+):
+    from research.board_census import BestRun, VenuePrep, candidate_games
+    from research.venue_census import row_game
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    other = qualifying_row(index=7, home_team="Other", fair_valid=False, fair_reason="stale")
+    rows = [*scan(), other]
+    prep = VenuePrep(candidates=candidate_games(rows))
+    assert row_game(other) not in prep.candidates
+    best_runs, step_errors = [], []
+    step = BestRun(
+        None, None, {}, rows, NOW, None, (), True, None, [], [], best_runs, step_errors, 0, prep
+    )
+    await step.phase_one()  # no bulk store yet
+    assert step_errors == [] and best_runs[0]["phase"] == 1 and best_runs[0]["opened"] == 1
+    assert wakeup.stamp(tmp_path) is not None
+    with db.session_scope() as session:  # only the candidate game's rows were stored so far
+        assert session.scalar(select(func.count(DemoTradeRow.demo_trade_id))) == 1
+    stored = persist_scan_rows(rows)  # the bulk store (idempotent for phase 1's rows)
+    await step.phase_two(stored)
+    assert step_errors == [] and [b["phase"] for b in best_runs] == [1, 2]
+    assert best_runs[1]["opened"] == 0  # the other game: no valid reference
+    with db.session_scope() as session:
+        assert session.scalar(select(func.count(DemoTradeRow.demo_trade_id))) == 1
+
+
+async def test_phase_one_failing_to_store_moves_every_game_to_phase_two(tmp_path, monkeypatch):
+    import research.board_census as census
+    from research.board_census import BestRun, VenuePrep, candidate_games
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    rows = scan()
+    real = census.persist_scan_rows
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(census, "persist_scan_rows", broken)
+    best_runs, step_errors = [], []
+    step = BestRun(
+        None, None, {}, rows, NOW, None, (), True, None, [], [], best_runs, step_errors, 0,
+        VenuePrep(candidates=candidate_games(rows)),
+    )  # fmt: skip
+    await step.phase_one()
+    assert step.games == set() and [e["step"] for e in step_errors] == ["persist"]
+    monkeypatch.setattr(census, "persist_scan_rows", real)
+    await step.phase_two(real(rows))
+    assert best_runs[-1]["phase"] == 2 and best_runs[-1]["opened"] == 1
+
+
+class _Listing:
+    def __init__(self, events):
+        self.events_by_league, self.calls = events, []
+
+    async def events(self, league):
+        self.calls.append(league)
+        return self.events_by_league.get(league, [])
+
+
+class _Budget:
+    def reserve(self, provider):
+        pass
+
+
+async def test_novig_game_lists_are_cached_for_five_minutes_and_started_games_dropped(
+    tmp_path, monkeypatch
+):
+    from datetime import timedelta
+
+    import research.venue_census as census
+
+    seen = []
+    monkeypatch.setattr(census, "match_events", lambda markets, events: seen.append(events) or {})
+    from types import SimpleNamespace
+
+    from research.venue_census import NOVIG_LISTING_TTL_SECONDS, novig_listing
+
+    market = SimpleNamespace(event=SimpleNamespace(league="NBA", canonical_event_id="e1"))
+    pairs = {"k": [SimpleNamespace(market=market)]}
+    soon = int((NOW + timedelta(hours=2)).timestamp() * 1000)
+    started = int((NOW + timedelta(minutes=2)).timestamp() * 1000)
+    listed = [
+        {"eventId": "a", "league": "NBA", "description": "A @ B", "startsTs": soon},
+        {"eventId": "b", "league": "NBA", "description": "C @ D", "startsTs": started},
+    ]
+    client, cache = _Listing({"NBA": listed}), tmp_path / "novig_listing_cache.json"
+
+    state = await novig_listing(client, _Budget(), pairs, [], cache=cache, now=NOW)
+    assert client.calls == ["NBA"] and state["listing_reads"] == 1 and cache.exists()
+    assert "price" not in cache.read_text() and "outcomes" not in cache.read_text()
+
+    later = NOW + timedelta(minutes=4)
+    state = await novig_listing(client, _Budget(), pairs, [], cache=cache, now=later)
+    assert client.calls == ["NBA"] and state["listing_reads"] == 0  # served from the cache
+
+    expired = NOW + timedelta(seconds=NOVIG_LISTING_TTL_SECONDS + 1)
+    state = await novig_listing(client, _Budget(), pairs, [], cache=cache, now=expired)
+    assert client.calls == ["NBA", "NBA"] and state["listing_reads"] == 1
+
+    # A game that has started by now is dropped from a cached list (never matched).
+    await novig_listing(
+        client, _Budget(), pairs, [], cache=cache, now=expired + timedelta(minutes=3)
+    )
+    assert [e["eventId"] for e in seen[-1]] == ["a"]

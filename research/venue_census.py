@@ -14,10 +14,12 @@ Pinnacle fair is flagged as a mapping failure, never an edge.
 
 from __future__ import annotations
 
+import json
 import re
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 from nfr.budget import BudgetExceeded
@@ -152,28 +154,90 @@ def event_game(event) -> tuple:
     return game_identity(event.league, event.home_team, event.away_team, event.scheduled_start)
 
 
-async def novig_listing(client, budget, pairs: dict[str, list], errors: list) -> dict:
-    """List Novig's events for this cycle's leagues (one GET per league) and match them.
+NOVIG_LISTING_TTL_SECONDS = 300  # game lists only (ids, teams, start): never prices
 
-    Returns ``{"markets_by_key", "matched", "stopped", "read"}``; ``stopped`` means no more
-    Novig reads this cycle (rate limited or out of budget)."""
 
+def _read_listing_cache(path, now: datetime) -> dict:
+    """``{league: events}`` still fresh in the cache file; anything unreadable is ignored."""
+
+    if path is None:
+        return {}
+    try:
+        data = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return {}
+    fresh = {}
+    for league, entry in (data or {}).items():
+        try:
+            fetched = datetime.fromisoformat(entry["fetched_at"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if fetched.tzinfo is not None and 0 <= (now - fetched).total_seconds() <= (
+            NOVIG_LISTING_TTL_SECONDS
+        ):
+            fresh[league] = entry
+    return fresh
+
+
+def _write_listing_cache(path, entries: dict) -> None:
+    if path is None or not entries:
+        return
+    path = Path(path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(entries))
+        tmp.replace(path)
+    except OSError:
+        pass  # a cache that cannot be written only costs the reads next cycle
+
+
+async def novig_listing(
+    client, budget, pairs: dict[str, list], errors: list, *, cache=None, now=None
+) -> dict:
+    """List Novig's pregame games for this cycle's leagues (one GET per league) and match them.
+
+    ``cache``: a JSON file of each league's game list, reused for NOVIG_LISTING_TTL_SECONDS
+    (latency, 2026-12-03). It holds game ids, teams and start times only; prices always come
+    from the per-game market reads. Games that have started are dropped from a cached list.
+    Returns ``{"markets_by_key", "matched", "stopped", "read", "listing_reads"}``; ``stopped``
+    means no more Novig reads this cycle (rate limited or out of budget)."""
+
+    now = now or datetime.now(UTC)
     markets_by_key = {key: quotes[0].market for key, quotes in pairs.items() if quotes}
     leagues = sorted({m.event.league for m in markets_by_key.values()} & set(NOVIG_LEAGUES))
+    cached = _read_listing_cache(cache, now)
+    entries = dict(cached)
     events: list[dict] = []
-    state = {"markets_by_key": markets_by_key, "matched": {}, "stopped": False, "read": []}
+    state = {
+        "markets_by_key": markets_by_key,
+        "matched": {},
+        "stopped": False,
+        "read": [],
+        "listing_reads": 0,
+    }
     for league in leagues:
+        if league in cached:
+            events += [
+                e for e in cached[league].get("events") or [] if (event_start(e) or now) > now
+            ]
+            continue
         try:
             budget.reserve("novig_rest")
-            events += await client.events(NOVIG_LEAGUES[league])
+            listed = await client.events(NOVIG_LEAGUES[league])
+            state["listing_reads"] += 1
+            events += listed
+            entries[league] = {"fetched_at": now.isoformat(), "events": listed}
         except BudgetExceeded:
             break
         except NovigRateLimited as error:
             errors.append({"venue": NOVIG, "league": league, "error": str(error)[:80]})
             state["stopped"] = True
+            _write_listing_cache(cache, entries)
             return state  # rate limited: no more Novig reads this cycle
         except NovigReadError as error:
             errors.append({"venue": NOVIG, "league": league, "error": str(error)[:80]})
+    _write_listing_cache(cache, entries)
     state["matched"] = match_events(markets_by_key, events)
     return state
 
