@@ -629,7 +629,15 @@ def test_no_deploy_record_is_ok():
 
 @pytest.mark.parametrize(
     ("days", "status"),
-    [(30.0, "ok"), (11.0, "ok"), (7.6, "ok"), (7.4, "warn"), (7.0, "warn"), (5.5, "warn"), (4.9, "critical")],
+    [
+        (30.0, "ok"),
+        (11.0, "ok"),
+        (7.6, "ok"),
+        (7.4, "warn"),
+        (7.0, "warn"),
+        (5.5, "warn"),
+        (4.9, "critical"),
+    ],
 )
 def test_disk_warns_at_seven_days_or_less(tmp_path, days, status):
     c = system._Checks()
