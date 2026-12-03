@@ -34,7 +34,7 @@ from decimal import Decimal
 from hashlib import sha256
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from nfr.config import Strategy
 from nfr.kalshi import fee_per_contract
@@ -71,7 +71,12 @@ NOVIG_SETTLE_MAX_MARKETS = 5
 NOVIG_SETTLE_TIMEOUT_SECONDS = 15
 SETTLE_MAX_MARKETS = 10
 UNKNOWN_GIVE_UP_SECONDS = 120
-OPEN_STATUSES = ("pending_submit", "unknown")
+# "acknowledged": a Novig/ProphetX order the venue accepted whose outcome is still being read
+# (nfr.live.multi_venue). Every open status blocks the next order, on every venue.
+OPEN_STATUSES = ("pending_submit", "unknown", "acknowledged")
+# Rows this (Kalshi) executor reconciles and settles: NULL venue = Kalshi (every order before
+# multi-venue trading). Novig/ProphetX rows belong to nfr.live.multi_venue.
+KALSHI_ROWS = or_(LiveOrderRow.venue.is_(None), LiveOrderRow.venue == "kalshi")
 
 
 @dataclass(frozen=True)
@@ -300,6 +305,10 @@ class Executor:
     # of the best-venue paper strategy; never trades. None when no Novig client is wired.
     novig: Any = None
     last_novig_settle_at: datetime | None = None
+    # Multi-venue engine (nfr.live.multi_venue.MultiVenueExecutor; built, not live). Set by
+    # ``serve`` only when LIVE_MIRROR_STRATEGY=ssd-paper-ev-best; it then trades instead of
+    # ``trade`` and its Novig/ProphetX bookkeeping runs every cycle.
+    multi: Any = None
 
     def _session(self):
         return db.session_scope(self.database_url)
@@ -325,7 +334,11 @@ class Executor:
                 SETTLE_EVERY_SECONDS
             ):
                 summary["settled"] = await self.settle(now)
+                if self.multi is not None:
+                    summary["settled"] += await self._multi_step(self.multi.settle, now)
                 self.last_settle_at = now
+            if self.multi is not None:
+                summary["reconciled"] += await self._multi_step(self.multi.reconcile, now)
         # Only with the Novig key: the public catalog drops settled markets (HTTP 404), so
         # without it the runner settles Novig positions from the equivalent Kalshi contract.
         if getattr(self.novig, "signer", None) is not None and (
@@ -359,10 +372,22 @@ class Executor:
                 status = "disarmed"
             else:
                 status = "armed"
-                await self.trade(state, now, summary)
+                if self.multi is not None:
+                    await self.multi.trade(state, now, summary)
+                else:
+                    await self.trade(state, now, summary)
         self._heartbeat(status, enabled, now, summary)
         summary["status"] = status
         return summary
+
+    async def _multi_step(self, step, now: datetime) -> int:
+        """Run a multi-venue bookkeeping step; a venue read failure never stops the cycle."""
+
+        try:
+            return int(await step(now) or 0)
+        except Exception as error:  # noqa: BLE001 - bookkeeping; trading stays blocked if needed
+            self.last_error = f"multi-venue {getattr(step, '__name__', 'step')}: {error}"[:300]
+            return 0
 
     async def trade(self, state: control.ControlState, now: datetime, summary: dict) -> None:
         """One order in flight at a time: an order that filled must have its fills and venue
@@ -576,7 +601,9 @@ class Executor:
             result["stop"] = True
         return result
 
-    def _submission_failed(self, row, error: VenueError, now, result) -> dict:
+    def _submission_failed(
+        self, row, error: VenueError, now, result, venue: str = "Kalshi"
+    ) -> dict:
         self.last_error = str(error)
         with self._session() as session:
             stored = session.get(LiveOrderRow, row.live_order_id)
@@ -588,12 +615,12 @@ class Executor:
         if error.ambiguous:
             self._disarm(
                 f"order {row.client_order_id} was sent but not confirmed ({error}); "
-                "check the Kalshi account before turning real money back on",
+                f"check the {venue} account before turning real money back on",
                 now,
             )
             result["stop"] = True
         elif error.auth:
-            self._disarm(f"Kalshi refused the trade key ({error})", now)
+            self._disarm(f"{venue} refused the trade key ({error})", now)
             result["stop"] = True
         else:
             self.consecutive_errors += 1
@@ -616,6 +643,7 @@ class Executor:
                 (row.live_order_id, row.venue_order_id, row.status, row.venue_ticker)
                 for row in session.scalars(
                     select(LiveOrderRow).where(
+                        KALSHI_ROWS,
                         LiveOrderRow.fills_reconciled.is_(False),
                         LiveOrderRow.status.in_(("filled", "partial", "unknown")),
                     )
@@ -718,6 +746,7 @@ class Executor:
                 for row in session.scalars(
                     select(LiveOrderRow)
                     .where(
+                        KALSHI_ROWS,
                         LiveOrderRow.position_status == "open",
                         LiveOrderRow.scheduled_start <= now,
                     )
@@ -779,6 +808,19 @@ class Executor:
                             "settled": summary["settled"],
                         },
                         "counters": dict(self.counters),
+                        "mirror_strategy": (
+                            "ssd-paper-ev-best" if self.multi is not None else PAPER_STRATEGY_ID
+                        ),
+                        "multi_venue": None
+                        if self.multi is None
+                        else {
+                            "version": self.multi.version,
+                            "venues_enabled": sorted(self.multi.enabled()),
+                            "venue_problems": dict(self.multi.problems),
+                            "venues": self.multi.venue_status(now),
+                            "counters": dict(self.multi.counters),
+                            "last_error": self.multi.last_error,
+                        },
                     },
                     now=now,
                 )
@@ -893,6 +935,30 @@ async def wait_for_signal(interval: float, seen: int | None, data_dir=None) -> i
         await asyncio.sleep(min(wakeup.WAKE_POLL_SECONDS, remaining))
 
 
+def build_multi_venue(
+    http, executor: Executor, prophetx_reader, prophetx_problem
+):  # pragma: no cover
+    """The multi-venue engine for ``serve`` (docs/LIVE_MULTI_VENUE.md). Each venue client is
+    built only if its key is present; ``LIVE_VENUES`` still decides which may trade."""
+
+    from nfr.live.multi_venue import MultiVenueExecutor
+    from nfr.live.novig_trader import NovigTrader, load_novig_trade_signer
+    from nfr.live.prophetx_trader import ProphetXTrader
+    from nfr.venues.fees import load_venue_fees
+
+    novig_signer, novig_problem = load_novig_trade_signer()
+    return MultiVenueExecutor(
+        kalshi=executor,
+        fees_by_venue=load_venue_fees(),
+        novig=NovigTrader(http, novig_signer) if novig_signer else None,
+        prophetx=ProphetXTrader(http, prophetx_reader) if prophetx_reader else None,
+        environ=executor.environ,
+        problems={
+            k: v for k, v in {"novig": novig_problem, "prophetx": prophetx_problem}.items() if v
+        },
+    )
+
+
 async def serve(
     interval: float = 5.0, *, database_url: str | None = None
 ) -> None:  # pragma: no cover
@@ -927,6 +993,15 @@ async def serve(
             asyncio.create_task(snapshot_loop(prophetx)) if prophetx is not None else None
         )
         logger.info("prophetx paper prices: %s", prophetx_problem or "reader started")
+        from nfr.safety import BEST_MIRROR, live_mirror_strategy
+
+        if live_mirror_strategy() == BEST_MIRROR:
+            executor.multi = build_multi_venue(http, executor, prophetx, prophetx_problem)
+            logger.info(
+                "multi-venue mirror: venues enabled %s; problems %s",
+                sorted(executor.multi.enabled()),
+                executor.multi.problems,
+            )
         from nfr.live import wakeup
 
         seen = wakeup.stamp(settings.data_dir)

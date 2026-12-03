@@ -84,6 +84,7 @@ def init_db(database_url: str | None = None) -> None:
     Base.metadata.create_all(engine)
     _migrate_paper_trade_provenance(engine)
     _migrate_observation_read_path(engine)
+    _migrate_live_order_venue(engine)
     with engine.begin() as connection:
         connection.execute(
             text(
@@ -153,6 +154,22 @@ def _migrate_paper_trade_provenance(engine: Engine) -> None:
                 "WHERE status IN ('won', 'lost', 'push', 'void', 'closed') "
                 "AND (settlement_status IS NULL OR settlement_status = 'pending')"
             )
+        )
+
+
+def _migrate_live_order_venue(engine: Engine) -> None:
+    """Multi-venue live orders (2026-12-02): additive nullable columns; NULL = Kalshi."""
+
+    tables = set(inspect(engine).get_table_names())
+    if "live_orders" not in tables:
+        return
+    existing = {column["name"] for column in inspect(engine).get_columns("live_orders")}
+    with engine.begin() as connection:
+        for name, sql_type in {"venue": "VARCHAR(16)", "venue_outcome_id": "VARCHAR(96)"}.items():
+            if name not in existing:
+                connection.execute(text(f"ALTER TABLE live_orders ADD COLUMN {name} {sql_type}"))
+        connection.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_live_orders_venue ON live_orders (venue)")
         )
 
 

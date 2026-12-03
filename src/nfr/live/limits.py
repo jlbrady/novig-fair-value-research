@@ -124,6 +124,37 @@ def check_order(snapshot: RiskSnapshot, order: OrderRequest) -> str | None:
     return None
 
 
+def check_stake_order(snapshot: RiskSnapshot, game_key: str | None, stake: Decimal) -> str | None:
+    """``check_order`` for a venue that takes a USD stake rather than contracts (ProphetX).
+
+    The same caps, none relaxed: the stake is the whole amount at risk, at most
+    ``LIVE_STAKE``; open positions, one per game, the daily loss and the balance as above.
+    """
+
+    stake = Decimal(stake)
+    if stake <= ZERO:
+        return "stake must be positive"
+    if stake > LIVE_STAKE:
+        return f"stake ${stake} exceeds the ${LIVE_STAKE} bet size"
+    if snapshot.open_positions >= LIVE_MAX_OPEN_POSITIONS:
+        return f"{snapshot.open_positions} open positions (limit {LIVE_MAX_OPEN_POSITIONS})"
+    if game_key is not None and game_key in snapshot.open_game_keys:
+        return f"already holding a position on game {game_key} (limit 1 per game)"
+    if snapshot.realized_loss_today >= LIVE_MAX_DAILY_LOSS:
+        return (
+            f"daily loss limit reached: ${snapshot.realized_loss_today} realized today "
+            f"(limit ${LIVE_MAX_DAILY_LOSS}); resumes at 00:00 UTC"
+        )
+    if snapshot.realized_loss_today + stake > LIVE_MAX_DAILY_LOSS:
+        return (
+            f"this order could lose ${stake}; with ${snapshot.realized_loss_today} "
+            f"already lost today that would pass the ${LIVE_MAX_DAILY_LOSS} daily limit"
+        )
+    if snapshot.balance is not None and snapshot.balance < stake:
+        return f"venue balance ${snapshot.balance} does not cover ${stake}"
+    return None
+
+
 def limits_summary() -> dict[str, str | int]:
     return {
         "stake_per_order": str(LIVE_STAKE),

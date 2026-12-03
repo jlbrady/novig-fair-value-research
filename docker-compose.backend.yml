@@ -24,7 +24,11 @@ services:
       LIVE_EXECUTION_ENABLED: ""
       NOVIG_KEY_ID: ""
       NOVIG_KEY_PATH: ""
+      NOVIG_TRADE_KEY_ID: ""
+      NOVIG_TRADE_KEY_PATH: ""
       PROPHETX_API_KEY: ""
+      LIVE_VENUES: ""
+      LIVE_MIRROR_STRATEGY: ""
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
@@ -53,7 +57,11 @@ services:
       # executor's snapshot file (the runner holds no ProphetX key).
       NOVIG_KEY_ID: ""
       NOVIG_KEY_PATH: ""
+      NOVIG_TRADE_KEY_ID: ""
+      NOVIG_TRADE_KEY_PATH: ""
       PROPHETX_API_KEY: ""
+      LIVE_VENUES: ""
+      LIVE_MIRROR_STRATEGY: ""
     volumes:
       - ./data:/data
     command:
@@ -83,6 +91,10 @@ services:
       # Novig key (owner decision 2026-12-01, the Kalshi pattern): executor only, used for
       # GET reads of Novig results to settle paper positions; the signer refuses anything else.
       NOVIG_KEY_PATH: /run/secrets/live/novig.pem
+      # Multi-venue live trading (built, not live; docs/LIVE_MULTI_VENUE.md): the Novig
+      # TRADING key file, installed only by the owner. NOVIG_TRADE_KEY_ID, LIVE_VENUES and
+      # LIVE_MIRROR_STRATEGY come only from the owner's .env (unset: Kalshi only, as before).
+      NOVIG_TRADE_KEY_PATH: /run/secrets/live/novig-trade.pem
       PROPHETX_API_KEY: ""
       OWLS_INSIGHT_API_KEY: ""
       ODDS_API_KEY: ""

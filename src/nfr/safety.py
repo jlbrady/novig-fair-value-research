@@ -35,6 +35,25 @@ ORDER_CREATE_PATH = "/trade-api/v2/portfolio/events/orders"
 ALLOWED_SIGNED_WRITES = frozenset({("POST", ORDER_CREATE_PATH)})
 LIVE_SWITCH_VARIABLE = "LIVE_EXECUTION_ENABLED"
 
+# Multi-venue live trading (owner request 2026-12-02, docs/LIVE_MULTI_VENUE.md). Each venue's
+# client may send exactly one write, its order-create route, and only when the venue is named
+# in the server's LIVE_VENUES (default: Kalshi alone, i.e. unchanged). Exact paths, no
+# prefixes; cancel, batch, key, subaccount and funds routes stay unsignable everywhere.
+LIVE_VENUES_VARIABLE = "LIVE_VENUES"
+KNOWN_LIVE_VENUES = frozenset({"kalshi", "novig", "prophetx"})
+DEFAULT_LIVE_VENUES = frozenset({"kalshi"})
+NOVIG_ORDER_CREATE_PATH = "/v3/orders"
+PROPHETX_ORDER_CREATE_PATH = "/partner/v4/mm/submit_order"
+# Which paper strategy the executor mirrors. Anything but exactly the best-venue strategy id
+# means the Kalshi-only strategy (the behaviour before multi-venue trading).
+LIVE_MIRROR_VARIABLE = "LIVE_MIRROR_STRATEGY"
+KALSHI_MIRROR = "ssd-paper-ev"
+BEST_MIRROR = "ssd-paper-ev-best"
+VENUE_ORDER_WRITES = {
+    "novig": ("POST", NOVIG_ORDER_CREATE_PATH),
+    "prophetx": ("POST", PROPHETX_ORDER_CREATE_PATH),
+}
+
 
 class LiveTradingDisabled(PermissionError):
     """Raised for any attempt to authenticate a venue request this build does not allow."""
@@ -88,3 +107,37 @@ def credential_exposure(environ=None) -> dict[str, bool]:
         "prophetx_api_key": bool((env.get("PROPHETX_API_KEY") or "").strip()),
         "odds_api_key": bool((env.get("ODDS_API_KEY") or "").strip()),
     }
+
+
+def live_venues(environ=None) -> frozenset[str]:
+    """Venues the executor may send real orders to: ``LIVE_VENUES`` (comma-separated).
+
+    Unset means Kalshi only (the behaviour before multi-venue trading). Unknown names are
+    ignored, never guessed; an empty or all-unknown value means no venue at all.
+    """
+
+    env = os.environ if environ is None else environ
+    raw = env.get(LIVE_VENUES_VARIABLE)
+    if raw is None:
+        return DEFAULT_LIVE_VENUES
+    names = {part.strip().lower() for part in raw.split(",") if part.strip()}
+    return frozenset(names & KNOWN_LIVE_VENUES)
+
+
+def assert_venue_write(venue: str, method: str, path: str) -> None:
+    """A Novig/ProphetX client may sign exactly its venue's order-create route (else raise)."""
+
+    allowed = VENUE_ORDER_WRITES.get(venue)
+    if allowed is None or (str(method).upper(), path) != allowed:
+        raise LiveTradingDisabled(
+            f"refusing to send {str(method).upper()} {path} to {venue}: the only write allowed "
+            f"there is {allowed[0] + ' ' + allowed[1] if allowed else 'none'}"
+        )
+
+
+def live_mirror_strategy(environ=None) -> str:
+    """``ssd-paper-ev-best`` only if ``LIVE_MIRROR_STRATEGY`` is exactly that, else Kalshi's."""
+
+    env = os.environ if environ is None else environ
+    value = (env.get(LIVE_MIRROR_VARIABLE) or "").strip()
+    return BEST_MIRROR if value == BEST_MIRROR else KALSHI_MIRROR

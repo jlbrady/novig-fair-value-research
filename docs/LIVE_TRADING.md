@@ -60,6 +60,9 @@ website ── password ──▶ /api/live/control ─▶ API POST /api/v1/live
 * Fills are reconciled from `GET /portfolio/fills` (exact cost and fees) and the position's
   sign from `GET /portfolio/positions`; settlement reads the market result, like paper.
 
+Multi-venue trading (Kalshi + Novig + ProphetX, best +EV venue) is built but not live: see
+`docs/LIVE_MULTI_VENUE.md`.
+
 ## Gates (all must be open for an order)
 
 1. **Build**: `nfr.kalshi.Signer` signs `GET` plus exactly `POST /trade-api/v2/portfolio/events/orders`.

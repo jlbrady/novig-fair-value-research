@@ -336,6 +336,21 @@ class ProphetXReader:
         finally:
             await self._sleep(REQUEST_SPACING_SECONDS)  # paced, success or not
 
+    async def bearer(self) -> str:
+        """The session token, logging in first if needed. Shared with the live ProphetX trader
+        (``nfr.live.prophetx_trader``) so the account keeps one login call site and session."""
+
+        if self._token is None or self._clock() > self._token_expires - TOKEN_MARGIN_SECONDS:
+            await self._login()
+        if self._token is None:  # pragma: no cover - _login raises instead
+            raise ProphetXLoginError("no ProphetX session")
+        return self._token
+
+    def drop_session(self) -> None:
+        """Forget the token (after a 401) so the next call logs in again."""
+
+        self._token = None
+
     async def _get(self, path: str, params: dict) -> Any:
         assert_read_only("GET")
         if path not in READ_PATHS:

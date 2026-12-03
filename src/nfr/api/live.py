@@ -53,9 +53,16 @@ def _money(value: Any) -> str | None:
     return None if value is None else str(Decimal(value).quantize(Decimal("0.01")))
 
 
+VENUES = ("kalshi", "novig", "prophetx")
+
+
 def order_dto(row: LiveOrderRow) -> dict[str, Any]:
+    response = row.venue_response if isinstance(row.venue_response, dict) else {}
     return {
         "live_order_id": row.live_order_id,
+        "venue": row.venue or "kalshi",  # NULL: every order before multi-venue trading
+        "venue_order_id": row.venue_order_id,
+        "corrections": list(response.get("corrections") or []),
         "demo_trade_id": row.demo_trade_id,
         "strategy_version": row.strategy_version,
         "ticker": row.venue_ticker,
@@ -99,6 +106,63 @@ def executor_readiness(heartbeat: dict | None, now: datetime) -> tuple[bool, str
     return True, "ready"
 
 
+def multi_venue_status(heartbeat: dict | None) -> dict[str, Any]:
+    """Which venues real money would use, from the executor's heartbeat (read-only)."""
+
+    beat = heartbeat or {}
+    multi = beat.get("multi_venue")
+    if multi and multi.get("venues"):
+        venues = multi["venues"]
+    else:
+        off = "multi-venue engine off: LIVE_MIRROR_STRATEGY is not ssd-paper-ev-best"
+        venues = {
+            "kalshi": {
+                "in_live_venues": True,
+                "client_ready": bool(beat.get("trade_key_loaded")),
+                "trading": bool(beat.get("trade_key_loaded")),
+                "problem": None if beat.get("trade_key_loaded") else beat.get("trade_key_problem"),
+            },
+            **{
+                venue: {
+                    "in_live_venues": False,
+                    "client_ready": False,
+                    "trading": False,
+                    "problem": off,
+                }
+                for venue in ("novig", "prophetx")
+            },
+        }
+    return {
+        "active": bool(multi),
+        "mirror_strategy": beat.get("mirror_strategy") or "ssd-paper-ev",
+        "version": (multi or {}).get("version"),
+        "venues": venues,
+        "counters": (multi or {}).get("counters") or {},
+        "last_error": (multi or {}).get("last_error"),
+    }
+
+
+def by_venue(rows: list[LiveOrderRow]) -> dict[str, dict[str, Any]]:
+    out = {
+        v: {"orders": 0, "open": 0, "settled": 0, "net_pnl": Decimal(0), "regraded": 0}
+        for v in VENUES
+    }
+    for row in rows:
+        entry = out.setdefault(
+            row.venue or "kalshi",
+            {"orders": 0, "open": 0, "settled": 0, "net_pnl": Decimal(0), "regraded": 0},
+        )
+        if row.status != "skipped":
+            entry["orders"] += 1
+        entry["open"] += row.position_status == "open"
+        if row.position_status == "settled":
+            entry["settled"] += 1
+            entry["net_pnl"] += Decimal(row.net_pnl or 0)
+        response = row.venue_response if isinstance(row.venue_response, dict) else {}
+        entry["regraded"] += bool(response.get("corrections"))
+    return {v: {**e, "net_pnl": _money(e["net_pnl"])} for v, e in out.items()}
+
+
 def live_status(session, now: datetime | None = None) -> dict[str, Any]:
     now = now or datetime.now(UTC)
     state = control.read_control(session)
@@ -123,6 +187,7 @@ def live_status(session, now: datetime | None = None) -> dict[str, Any]:
     settled = session.scalars(
         select(LiveOrderRow.net_pnl).where(LiveOrderRow.position_status == "settled")
     ).all()
+    venue_rows = session.scalars(select(LiveOrderRow).where(LiveOrderRow.status != "skipped")).all()
     loss_used = snapshot.realized_loss_today
     token_set = len(os.environ.get(TOKEN_VARIABLE, "").strip()) >= MIN_TOKEN_LENGTH
     gates = [
@@ -216,7 +281,9 @@ def live_status(session, now: datetime | None = None) -> dict[str, Any]:
         "totals": {
             "settled_positions": len(settled),
             "net_pnl": _money(sum((Decimal(v) for v in settled if v is not None), Decimal(0))),
+            "by_venue": by_venue(venue_rows),
         },
+        "multi_venue": multi_venue_status(heartbeat),
         "positions": [order_dto(row) for row in open_rows],
         "recent_orders": [order_dto(row) for row in recent],
         "events": control.recent_events(session, 20),

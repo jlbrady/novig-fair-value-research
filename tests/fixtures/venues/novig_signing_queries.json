@@ -1,0 +1,155 @@
+{
+ "source": "https://docs.novig.com/api-reference/spec-files/signing-vectors.json (read 2026-12-02); query line only, no keys",
+ "vectors": [
+  {
+   "id": "ed25519_get_absent_query_empty_body",
+   "query": "",
+   "canonical_query": ""
+  },
+  {
+   "id": "ed25519_post_empty_body",
+   "query": "",
+   "canonical_query": ""
+  },
+  {
+   "id": "ed25519_post_json_body",
+   "query": "",
+   "canonical_query": ""
+  },
+  {
+   "id": "ed25519_post_empty_json_object",
+   "query": "",
+   "canonical_query": ""
+  },
+  {
+   "id": "ed25519_get_trailing_slash",
+   "query": "",
+   "canonical_query": ""
+  },
+  {
+   "id": "ed25519_get_no_trailing_slash",
+   "query": "",
+   "canonical_query": ""
+  },
+  {
+   "id": "ed25519_get_path_not_decoded",
+   "query": "",
+   "canonical_query": ""
+  },
+  {
+   "id": "ed25519_get_simple_query",
+   "query": "status=open&limit=50",
+   "canonical_query": "limit=50&status=open"
+  },
+  {
+   "id": "ed25519_get_query_sort_by_name",
+   "query": "apple=1&Zebra=2",
+   "canonical_query": "Zebra=2&apple=1"
+  },
+  {
+   "id": "ed25519_get_duplicate_query_params",
+   "query": "status=open&status=closed",
+   "canonical_query": "status=closed&status=open"
+  },
+  {
+   "id": "ed25519_get_triple_duplicate_param",
+   "query": "league=nfl&league=nba&league=mlb",
+   "canonical_query": "league=mlb&league=nba&league=nfl"
+  },
+  {
+   "id": "ed25519_get_space_as_percent20",
+   "query": "q=New%20York",
+   "canonical_query": "q=New%20York"
+  },
+  {
+   "id": "ed25519_get_bare_plus_not_decoded_as_space",
+   "query": "q=foo+bar",
+   "canonical_query": "q=foo%2Bbar"
+  },
+  {
+   "id": "ed25519_get_preencoded_plus_roundtrip",
+   "query": "q=foo%2Bbar",
+   "canonical_query": "q=foo%2Bbar"
+  },
+  {
+   "id": "ed25519_get_lowercase_hex_normalised",
+   "query": "path=%2ftmp%2ffile",
+   "canonical_query": "path=%2Ftmp%2Ffile"
+  },
+  {
+   "id": "ed25519_get_non_ascii_query_value",
+   "query": "lang=%C3%BC",
+   "canonical_query": "lang=%C3%BC"
+  },
+  {
+   "id": "ed25519_get_emoji_query",
+   "query": "emoji=%F0%9F%98%80",
+   "canonical_query": "emoji=%F0%9F%98%80"
+  },
+  {
+   "id": "ed25519_put_with_body_and_query",
+   "query": "dry_run=false",
+   "canonical_query": "dry_run=false"
+  },
+  {
+   "id": "ed25519_delete_no_body",
+   "query": "",
+   "canonical_query": ""
+  },
+  {
+   "id": "ed25519_patch_body",
+   "query": "",
+   "canonical_query": ""
+  },
+  {
+   "id": "ed25519_get_equals_in_query_value",
+   "query": "token=abc=",
+   "canonical_query": "token=abc%3D"
+  },
+  {
+   "id": "ed25519_get_bare_query_param",
+   "query": "flag",
+   "canonical_query": "flag="
+  },
+  {
+   "id": "ed25519_post_large_body",
+   "query": "",
+   "canonical_query": ""
+  },
+  {
+   "id": "ed25519_get_tilde_unreserved",
+   "query": "path=%7Ehome&tag=a~b",
+   "canonical_query": "path=~home&tag=a~b"
+  },
+  {
+   "id": "ecdsa_p256_get_absent_query_empty_body",
+   "query": "",
+   "canonical_query": ""
+  },
+  {
+   "id": "ecdsa_p256_post_json_body",
+   "query": "",
+   "canonical_query": ""
+  },
+  {
+   "id": "ecdsa_p256_get_trailing_slash",
+   "query": "",
+   "canonical_query": ""
+  },
+  {
+   "id": "ecdsa_p256_get_duplicate_query_params",
+   "query": "status=open&status=closed",
+   "canonical_query": "status=closed&status=open"
+  },
+  {
+   "id": "ecdsa_p256_get_non_ascii_query_value",
+   "query": "lang=%C3%BC",
+   "canonical_query": "lang=%C3%BC"
+  },
+  {
+   "id": "ecdsa_p256_post_empty_json_object",
+   "query": "",
+   "canonical_query": ""
+  }
+ ]
+}
