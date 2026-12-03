@@ -73,7 +73,7 @@ class BalanceWatch:
         if self.novig is None:
             entry["subaccount_error"] = self.problems.get("novig") or "no novig key loaded"
         elif self.novig_subaccount is None:
-            entry["subaccount_error"] = "no trading key ID (NOVIG_TRADE_KEY_ID) on the server"
+            entry["subaccount_error"] = "NOVIG_TRADE_KEY_ID is not set on the server"
         else:
             try:
                 value = await self.novig.subaccount_balance(self.novig_subaccount)
