@@ -553,7 +553,8 @@ def test_a_running_deploy_pauses_the_checks_it_affects_on_purpose(tmp_path):
     # The forecast ignores the backup's dip and counts days from the free space before it.
     assert result.disk_forecast["bytes_per_day"] == pytest.approx(2.4 * GB, rel=0.05)
     assert result.disk_forecast["days_until_full"] == pytest.approx(26.6 / 2.4, abs=0.3)
-    assert checks["disk"].status == "warn"  # ~11 days left is a real warning, not ~1 day
+    # ~11 days left: not a warning (owner: warn at 7 days or less), and never "~1 day"
+    assert checks["disk"].status == "ok"
     assert result.deploy["active"] is True
 
 
@@ -624,3 +625,24 @@ def test_stale_and_failed_deploys_warn_and_pause_nothing(tmp_path):
 
 def test_no_deploy_record_is_ok():
     assert system.deploy_state(Path("/nonexistent"), NOW)["active"] is False
+
+
+@pytest.mark.parametrize(
+    ("days", "status"),
+    [
+        (30.0, "ok"),
+        (11.0, "ok"),
+        (7.6, "ok"),
+        (7.4, "warn"),
+        (7.0, "warn"),
+        (5.5, "warn"),
+        (4.9, "critical"),
+    ],
+)
+def test_disk_warns_at_seven_days_or_less(tmp_path, days, status):
+    c = system._Checks()
+    host = {"disk": {"free_bytes": 60 * GB, "total_bytes": 80 * GB}}
+    forecast = {"days_until_full": days, "bytes_per_day": 2 * GB, "window_hours": 24}
+    system._storage_checks(c, host, forecast, tmp_path, NOW)
+    disk = next(item for item in c.items if item.id == "disk")
+    assert disk.status == status
