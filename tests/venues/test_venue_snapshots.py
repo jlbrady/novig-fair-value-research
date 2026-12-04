@@ -25,6 +25,7 @@ from nfr.venues.novig import (
     CATALOG_EVENTS_PATH,
     CATALOG_MARKETS_PATH,
     SNAPSHOT_MAX_AGE_SECONDS,
+    SNAPSHOT_MAX_AHEAD_SECONDS,
     NovigBoard,
     NovigClient,
     NovigSigner,
@@ -144,6 +145,11 @@ def test_the_board_file_is_used_only_while_fresh(tmp_path):
     assert read_board(path, now=NOW + timedelta(seconds=SNAPSHOT_MAX_AGE_SECONDS)) is not None
     assert read_board(path, now=NOW + timedelta(seconds=SNAPSHOT_MAX_AGE_SECONDS + 1)) is None
     assert read_board(tmp_path / "missing.json", now=NOW) is None
+    # Production 2026-12-04: the executor rewrites the board every ~2 s, so it is often a
+    # moment newer than the runner's scan time. That board is fresher, not invalid.
+    assert read_board(path, now=NOW - timedelta(seconds=1)) is not None
+    assert read_board(path, now=NOW - timedelta(seconds=SNAPSHOT_MAX_AHEAD_SECONDS)) is not None
+    assert read_board(path, now=NOW - timedelta(seconds=SNAPSHOT_MAX_AHEAD_SECONDS + 1)) is None
     assert not list(tmp_path.glob("*.tmp"))
 
 
