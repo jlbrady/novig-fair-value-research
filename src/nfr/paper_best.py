@@ -85,7 +85,7 @@ def game_keys(row: Mapping[str, Any]) -> set[str]:
 
 
 def position_quantity(venue: str, ask: Decimal, fees: VenueFees) -> Decimal:
-    """Contracts the $1 stake buys on ``venue`` (never a stake above $1)."""
+    """Contracts the ``BEST_STAKE`` stake buys on ``venue`` (never a stake above it)."""
 
     raw = BEST_STAKE / ask
     if fees.whole_contracts:
@@ -137,7 +137,7 @@ class Candidate:
 def assess_candidate(
     row: Mapping[str, Any], index: int, *, now: datetime, fees_by_venue: dict[str, VenueFees]
 ) -> Candidate:
-    """The 2.5.0 qualification rules at a $1 stake on this row's venue (pure)."""
+    """The 2.5.0 qualification rules at the ``BEST_STAKE`` stake on this row's venue (pure)."""
 
     venue = row_venue(row)
     ask = _decimal(row.get("ask"))
@@ -190,7 +190,7 @@ def assess_candidate(
         return no(f"${BEST_STAKE} buys no whole contract at {ask}")
     candidate.stake = quantity * ask
     if liquidity is None or liquidity < quantity:
-        return no("displayed ask size does not cover the $1 quantity")
+        return no(f"displayed ask size does not cover the ${BEST_STAKE} quantity")
     fee = fee_for(
         fees,
         price=ask,
@@ -203,7 +203,7 @@ def assess_candidate(
         ),
     )
     if fee is None:
-        return no("fee could not be computed at the $1 quantity")
+        return no(f"fee could not be computed at the ${BEST_STAKE} quantity")
     candidate.fee_per_contract, candidate.fee_basis = fee.per_contract, fee.basis
     candidate.ev_per_contract = robust - ask - fee.per_contract
     candidate.expected_profit = quantity * candidate.ev_per_contract
@@ -267,7 +267,7 @@ def process_best(
     fees_by_venue: dict[str, VenueFees] | None = None,
     session=None,
 ) -> dict[str, Any]:
-    """Open at most one $1 position per event across venues for one scan.
+    """Open at most one ``BEST_STAKE`` position per event across venues for one scan.
 
     ``outcomes`` are the store's per-row outcomes (opportunity and observation ids), aligned
     with ``rows``; Kalshi and venue rows may come from separate ``record_scan`` calls.

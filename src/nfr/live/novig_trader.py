@@ -237,6 +237,8 @@ def book_offer(book: dict, outcome_id: str, limit: Decimal) -> tuple[Decimal | N
                 qty = Decimal(str(level["qty"]))
             except (KeyError, TypeError, ValueError, InvalidOperation):
                 continue
+            if not (bid.is_finite() and qty.is_finite()):
+                continue  # "NaN"/"Infinity" parse, but cannot be compared
             if not Decimal(0) < bid < ONE or qty <= 0:
                 continue
             cost = ONE - bid

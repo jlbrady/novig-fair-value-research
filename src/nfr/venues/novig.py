@@ -297,8 +297,10 @@ async def _pages(client: NovigClient, route: str, params: dict) -> list[dict]:
         items += list((page or {}).get("items") or [])
         cursor = (page or {}).get("next")
         if not cursor:
-            break
-    return items
+            return items
+    # Pages left unread: a partial board would price the missing games as "no Novig market".
+    # Raise instead; the board goes stale and the runner falls back to public reads.
+    raise NovigReadError(f"Novig board has more than {BOARD_MAX_PAGES} pages of {route}")
 
 
 class NovigBoard:

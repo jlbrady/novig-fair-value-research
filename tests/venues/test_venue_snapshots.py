@@ -22,12 +22,14 @@ from nfr.safety import LiveTradingDisabled
 from nfr.venues.fees import load_venue_fees
 from nfr.venues.novig import (
     BOARD_EVENTS_EVERY_SECONDS,
+    BOARD_MAX_PAGES,
     CATALOG_EVENTS_PATH,
     CATALOG_MARKETS_PATH,
     SNAPSHOT_MAX_AGE_SECONDS,
     SNAPSHOT_MAX_AHEAD_SECONDS,
     NovigBoard,
     NovigClient,
+    NovigReadError,
     NovigSigner,
     read_board,
     write_board,
@@ -107,6 +109,20 @@ class FakeCatalog:
         if params.get("after") is None:
             return {"items": self.markets[:1], "next": "page2"}
         return {"items": self.markets[1:], "next": None}
+
+
+class EndlessCatalog(FakeCatalog):
+    async def get(self, route, params=None, *, signed=False, record=True):
+        self.calls.append((route, dict(params or {}), signed, record))
+        return {"items": self.markets[:1], "next": "more"}
+
+
+async def test_a_board_with_more_pages_than_the_cap_raises_rather_than_dropping_markets():
+    events, markets = board_inputs()
+    catalog = EndlessCatalog(events, markets)
+    with pytest.raises(NovigReadError, match="more than"):
+        await NovigBoard(catalog, ["NFL"]).snapshot(now=NOW)
+    assert len(catalog.calls) == BOARD_MAX_PAGES  # the events route, capped too
 
 
 def board_inputs():
