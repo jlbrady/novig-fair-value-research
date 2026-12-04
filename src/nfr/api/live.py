@@ -403,7 +403,7 @@ def paper_parity(session, now: datetime, strategy_id: str) -> dict[str, Any]:
         "hours": PARITY_HOURS,
         "counts": counts,
         "items": items,
-        "note": "Paper trades $10 and every signal; real money trades $1 and only while it is on. "
+        "note": "Paper trades $10 and every signal; real money trades $10 and only while it is on. "
         "Each skip is the executor's own recorded reason.",
     }
 

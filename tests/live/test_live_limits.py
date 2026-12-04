@@ -27,8 +27,9 @@ def order(price="0.50", count=None, game="KXNBA:G1"):
     )
 
 
+@pytest.mark.production_stake
 def test_the_owner_limits_are_exactly_as_decided():
-    assert limits.LIVE_STAKE == D("1.00")  # trial size (owner, 2026-12-01)
+    assert limits.LIVE_STAKE == D("10.00")  # owner, 2026-12-04
     assert limits.LIVE_MAX_DAILY_LOSS == D("100.00")
     assert limits.LIVE_MAX_OPEN_POSITIONS == 50
     assert limits.LIVE_MAX_OPEN_PER_GAME == 1
@@ -152,9 +153,27 @@ def test_utc_day_boundaries():
         limits.utc_day_start(datetime(2026, 12, 5))  # noqa: DTZ001 - naive on purpose
 
 
+@pytest.mark.production_stake
+@pytest.mark.parametrize(
+    ("price", "contracts"), [("0.50", 20), ("0.49", 20), ("0.33", 30), ("0.99", 10)]
+)
+def test_production_orders_buy_what_ten_dollars_buys(price, contracts):
+    count = order_count(D(price))
+    assert count == contracts
+    assert count * D(price) <= D("10.00") < (count + 1) * D(price)
+    assert check_order(snap(), order(price)) is None
+
+
+@pytest.mark.production_stake
+def test_production_orders_never_cost_more_than_ten_dollars():
+    reason = check_order(snap(), order("0.50", count="21"))  # $10.50 of contracts
+    assert reason and "exceeds the $10.00 bet size" in reason
+
+
+@pytest.mark.production_stake
 def test_limits_summary_is_what_the_dashboard_shows():
     summary = limits.limits_summary()
-    assert summary["stake_per_order"] == "1.00"
+    assert summary["stake_per_order"] == "10.00"
     assert summary["max_daily_loss"] == "100.00"
     assert summary["max_open_positions"] == 50
     assert summary["day_boundary"] == "00:00 UTC"

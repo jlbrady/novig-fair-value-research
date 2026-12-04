@@ -40,6 +40,7 @@ def post(api, armed, token=TOKEN, **body):
     return api.post("/api/v1/live/control", json={"armed": armed, **body}, headers=headers)
 
 
+@pytest.mark.production_stake
 def test_status_defaults_to_paper_with_real_money_off(api):
     body = api.get("/api/v1/live/status").json()
     assert body["mode"] == "paper"
@@ -47,7 +48,7 @@ def test_status_defaults_to_paper_with_real_money_off(api):
     assert body["execution_mode"] == "gated-live"
     assert body["trading_active"] is False
     assert body["can_arm"] is False and "never reported" in body["can_arm_reason"]
-    assert body["limits"]["stake_per_order"] == "1.00"
+    assert body["limits"]["stake_per_order"] == "10.00"
     assert body["limits"]["max_daily_loss"] == "100.00"
     assert body["limits"]["max_open_positions"] == 50
     assert body["today"]["loss_remaining"] == "100.00"

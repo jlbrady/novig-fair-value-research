@@ -14,14 +14,14 @@ deploys, key rotation, nginx, backups): [`SERVER_OPERATIONS.md`](SERVER_OPERATIO
 
 | Setting | Value | Where |
 | --- | --- | --- |
-| Bet size | **$1** of contract cost per order for the trial (owner, 2026-12-01; first decided at $10). Fees on top; paper keeps $10 | `nfr.live.limits.LIVE_STAKE` |
+| Bet size | **$10** of contract cost per order (owner, 2026-12-04; a $1 trial ran 2026-12-01 → 12-04). Fees on top; paper is also $10 | `nfr.live.limits.LIVE_STAKE` |
 | Daily loss limit | $100 of net realized loss per UTC day | `LIVE_MAX_DAILY_LOSS` |
 | Open positions | 50 | `LIVE_MAX_OPEN_POSITIONS` |
 | Real-money switch | OFF by default; the owner turns it on (site password) | `nfr.live.control` |
 
-**Fees at the live size.** Kalshi rounds each order's debit up to the cent, so a $1 order pays
-more fee per contract than the paper strategy's $10 (one contract at 50¢: 2¢ instead of
-1.75¢). The executor re-prices each signal's expected profit with the fee at the live size
+**Fees at the live size.** Kalshi rounds each order's debit up to the cent. During the $1 trial
+this made a live order pay more fee per contract than the paper strategy's $10 (one contract
+at 50¢: 2¢ instead of 1.75¢); at $10 live and paper sizes match again. The executor re-prices each signal's expected profit with the fee at the live size
 (rate implied from the paper trade's own fee, which only overstates it) and skips signals that
 are no longer positive. Expect the live record to take fewer trades than paper.
 

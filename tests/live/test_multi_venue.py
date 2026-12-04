@@ -67,6 +67,18 @@ def test_each_venue_is_priced_at_the_live_one_dollar_size():
     assert prophetx.fee_per_contract == pytest.approx(D("0.53") * D("0.02") / prophetx.contracts)
 
 
+@pytest.mark.production_stake
+def test_each_venue_is_priced_at_the_production_ten_dollar_size():
+    kalshi = multi_venue.live_size(option("kalshi", "0.49", "0.53", fee="0.0175"), FEES["kalshi"])
+    assert kalshi.reason is None and kalshi.contracts == 20 and kalshi.stake == D("9.80")
+    novig = multi_venue.live_size(option("novig", "0.485", "0.53"), FEES["novig"])
+    assert novig.reason is None and novig.contracts == 20 and novig.stake == D("9.700")
+    prophetx = multi_venue.live_size(
+        option("prophetx", "0.48780488", "0.53", american="105"), FEES["prophetx"]
+    )
+    assert prophetx.reason is None and prophetx.stake == D("10.00")
+
+
 def test_the_best_expected_profit_at_the_live_size_wins_among_enabled_venues():
     options = [
         option("kalshi", "0.49", "0.53", fee="0.0175"),

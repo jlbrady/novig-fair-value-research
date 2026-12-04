@@ -6,6 +6,12 @@ same version number when the two ship together.
 
 ## Unreleased
 
+### Changed (live bet size $1 → $10, owner request, 2026-12-04)
+
+- `nfr.live.limits.LIVE_STAKE` is now $10 of contract cost per order (fees on top) on every
+  live venue, ending the $1 trial. Other limits are unchanged: $100/day realized loss, 50 open
+  positions, one per game, venue balance must cover the order (Kalshi per exchange shard).
+
 ### Added (Novig trading subaccount balance, owner-requested safety change, 2026-12-03)
 
 - Live page, Novig card: the trading subaccount's balance next to the main wallet. One
