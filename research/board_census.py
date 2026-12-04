@@ -926,7 +926,11 @@ class VenuePrep:
     prophetx_rows: list = field(default_factory=list)
     candidates: set = field(default_factory=set)
     novig_state: dict | None = None
-    novig_first: asyncio.Task | None = None
+    novig_first: asyncio.Future | None = None
+    # From the executor's signed board snapshot: the other games' Novig data, already in hand
+    # (phase 2 makes no request). None: phase 2 reads the public catalog as before.
+    novig_rest: list | None = None
+    novig_source: str | None = None  # "board" | "public"
     error: str | None = None
 
     def cancel(self) -> None:
@@ -935,15 +939,24 @@ class VenuePrep:
 
 
 NOVIG_LISTING_CACHE = "novig_listing_cache.json"
+# With the executor's board snapshot no Novig request waits, so the first pass can take every
+# profitable candidate, not just the best two (it still stores only their Kalshi rows first).
+BOARD_FIRST_GAMES = 12
 
 
 async def _start_venue_reads(
     http, store, budget, pairs, rows, scored_at, risk, venues, errors, listing_cache=None
 ):
     from nfr.venues.fees import load_venue_fees
-    from nfr.venues.novig import NovigClient
+    from nfr.venues.novig import NovigClient, read_board
     from nfr.venues.prophetx import read_snapshot
-    from research.venue_census import novig_listing, novig_read_events, prophetx_rows
+    from research.venue_census import (
+        event_game,
+        novig_board_collect,
+        novig_listing,
+        novig_read_events,
+        prophetx_rows,
+    )
 
     prep = VenuePrep()
     try:
@@ -956,8 +969,26 @@ async def _start_venue_reads(
             prep.prophetx_rows = prophetx_rows(
                 pairs, snapshot, scored_at, risk, load_venue_fees()["prophetx"], list(rows)
             )
-        prep.candidates = candidate_games(list(rows) + prep.prophetx_rows)
+        board = None
         if "novig" in venues:
+            # Prices from the executor's signed board read (no request from the runner); a
+            # missing or stale board falls back to the public catalog, as before.
+            # (venue_runs[-1]["novig_source"] says which; /system watches the board's age.)
+            board = await asyncio.to_thread(read_board, now=scored_at)
+        limit = BOARD_FIRST_GAMES if board is not None else NOVIG_FIRST_GAMES
+        prep.candidates = candidate_games(list(rows) + prep.prophetx_rows, limit=limit)
+        if board is not None:
+            events = {
+                q[0].market.event.canonical_event_id: q[0].market.event for q in pairs.values() if q
+            }
+            collected = novig_board_collect(pairs, board)
+            first = [c for c in collected if event_game(events[c["event_id"]]) in prep.candidates]
+            prep.novig_rest = [c for c in collected if c not in first]
+            done = asyncio.get_running_loop().create_future()
+            done.set_result((None, first))
+            prep.novig_first, prep.novig_source = done, "board"
+        elif "novig" in venues:
+            prep.novig_source = "public"
             client = NovigClient(http, store)
 
             async def first_pass():
@@ -1197,7 +1228,9 @@ class BestRun:
 
         second_novig: list = []
         try:
-            if self.client is not None and self.prep.novig_state is not None:
+            if self.prep.novig_rest is not None:
+                second_novig = self._novig_rows(self.prep.novig_rest)
+            elif self.client is not None and self.prep.novig_state is not None:
                 collected = await novig_read_events(
                     self.client, self.budget, self.prep.novig_state, self.errors
                 )
@@ -1217,6 +1250,7 @@ class BestRun:
                 "rows": self.all_rows,
                 "persisted": self.persisted,
                 "candidate_games": len(self.games),
+                "novig_source": self.prep.novig_source,
             }
         )
 

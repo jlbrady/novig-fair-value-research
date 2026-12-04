@@ -45,8 +45,12 @@ READ_PATHS = frozenset(
 )
 DEFAULT_KEY_PATH = "/run/secrets/live/prophetx.json"
 PAPER_PRICES_SWITCH = "PROPHETX_PAPER_PRICES"
-REQUEST_SPACING_SECONDS = 1.1
-SNAPSHOT_EVERY_SECONDS = 30.0
+REQUEST_SPACING_SECONDS = 1.1  # per endpoint: ProphetX allows one request a second each
+# Prices are re-read continuously (latency, 2026-12-03): a pass is ~2-3 paced price reads, the
+# game lists (no prices) are reused for EVENT_LIST_REFRESH_SECONDS.
+SNAPSHOT_EVERY_SECONDS = 3.0
+SNAPSHOT_RETRY_SECONDS = 30.0  # after a failed pass (429 or outage)
+EVENT_LIST_REFRESH_SECONDS = 300.0
 SNAPSHOT_MAX_AGE_SECONDS = 90  # the census ignores an older snapshot
 TOKEN_MARGIN_SECONDS = 120  # log in again this long before the session expires
 TOURNAMENT_REFRESH_SECONDS = 1800
@@ -318,6 +322,8 @@ class ProphetXReader:
         self._login_lock = asyncio.Lock()
         self._tournaments: dict[str, int] = {}
         self._tournaments_at = 0.0
+        self._events: dict[str, tuple[float, list[dict]]] = {}  # league -> (read at, events)
+        self._next_slot: dict[str, float] = {}  # endpoint -> earliest next request (monotonic)
         self.requests = 0
         self.last_error: str | None = None
 
@@ -363,16 +369,25 @@ class ProphetXReader:
 
         self._token = None
 
+    async def _pace(self, path: str) -> None:
+        """One request a second per endpoint; each caller reserves its slot before sleeping."""
+
+        now = time.monotonic()
+        slot = max(now, self._next_slot.get(path, now))
+        self._next_slot[path] = slot + REQUEST_SPACING_SECONDS
+        if slot > now:
+            await self._sleep(slot - now)
+
     async def _get(self, path: str, params: dict) -> Any:
         assert_read_only("GET")
         if path not in READ_PATHS:
             raise ProphetXReadError(f"not a ProphetX read endpoint: {path}")
         await self._ensure_session()
+        await self._pace(path)
         response = await self._http.get(
             self._base + path, params=params, headers={"Authorization": f"Bearer {self._token}"}
         )
         self.requests += 1
-        await self._sleep(REQUEST_SPACING_SECONDS)
         if response.status_code == 401:
             self._token = None
         if response.status_code != 200:
@@ -395,22 +410,39 @@ class ProphetXReader:
         self._tournaments_at = self._clock()
         return self._tournaments
 
+    async def league_events(self, league: str, tournament_id: int) -> list[dict]:
+        """A league's listed events (ids, teams, start; no prices), reused for
+        EVENT_LIST_REFRESH_SECONDS."""
+
+        cached = self._events.get(league)
+        if cached and self._clock() - cached[0] < EVENT_LIST_REFRESH_SECONDS:
+            return cached[1]
+        data = await self._get("/mm/get_sport_events", {"tournament_id": tournament_id})
+        events = list((data or {}).get("sport_events") or [])
+        self._events[league] = (self._clock(), events)
+        return events
+
     async def snapshot(self, now: datetime | None = None) -> dict:
-        """Every listed league's pregame events (within the horizon) and their main lines."""
+        """Every listed league's pregame events (within the horizon) and their main lines.
+
+        Prices come from ``get_multiple_markets`` for up to 50 events per request across
+        leagues; each event carries ``fetched_at``, when its prices were read. The snapshot's
+        ``fetched_at`` is the oldest of those (the census and the live gate judge that)."""
 
         now = now or datetime.now(UTC)
         started_at = datetime.now(UTC)
         out: dict[str, Any] = {"leagues": {}, "errors": []}
+        wanted: list[tuple[str, dict]] = []
         for league, tournament_id in (await self.tournaments()).items():
+            out["leagues"][league] = []
             try:
-                data = await self._get("/mm/get_sport_events", {"tournament_id": tournament_id})
+                listed = await self.league_events(league, tournament_id)
             except ProphetXLoginError:
                 raise  # no per-league retry of a failed login
             except ProphetXReadError as error:
                 out["errors"].append({"league": league, "error": str(error)[:80]})
                 continue
-            events = []
-            for event in (data or {}).get("sport_events") or []:
+            for event in listed:
                 if event.get("status") != "not_started" or is_womens(event):
                     continue
                 try:
@@ -420,27 +452,30 @@ class ProphetXReader:
                 if start.tzinfo is None:
                     continue  # an unzoned time cannot be compared; skip, never guess
                 if 0 <= (start - now).total_seconds() <= HORIZON_SECONDS:
-                    events.append(event)
-            normalized = []
-            for i in range(0, len(events), EVENTS_PER_MARKETS_CALL):
-                chunk = events[i : i + EVENTS_PER_MARKETS_CALL]
-                try:
-                    markets = await self._get(
-                        "/v4/mm/get_multiple_markets",
-                        {"event_ids": ",".join(str(e["event_id"]) for e in chunk)},
-                    )
-                except ProphetXLoginError:
-                    raise
-                except ProphetXReadError as error:
+                    wanted.append((league, event))
+        stamps = []
+        for i in range(0, len(wanted), EVENTS_PER_MARKETS_CALL):
+            chunk = wanted[i : i + EVENTS_PER_MARKETS_CALL]
+            read_at = datetime.now(UTC)
+            try:
+                markets = await self._get(
+                    "/v4/mm/get_multiple_markets",
+                    {"event_ids": ",".join(str(e["event_id"]) for _, e in chunk)},
+                )
+            except ProphetXLoginError:
+                raise
+            except ProphetXReadError as error:
+                for league in sorted({league for league, _ in chunk}):
                     out["errors"].append({"league": league, "error": str(error)[:80]})
-                    continue
-                for event in chunk:
-                    item = normalize_event(event, (markets or {}).get(str(event["event_id"])) or [])
-                    if item is not None:
-                        normalized.append(item)
-            out["leagues"][league] = normalized
-        # Stamped with the start: the census judges the oldest price in the snapshot.
-        out["fetched_at"] = started_at.isoformat()
+                continue
+            stamps.append(read_at)
+            for league, event in chunk:
+                item = normalize_event(event, (markets or {}).get(str(event["event_id"])) or [])
+                if item is not None:
+                    item["fetched_at"] = read_at.isoformat()
+                    out["leagues"][league].append(item)
+        # The oldest price read in this pass (the pass start if nothing was read).
+        out["fetched_at"] = min(stamps, default=started_at).isoformat()
         out["requests"] = self.requests
         return out
 
@@ -480,5 +515,5 @@ async def snapshot_loop(reader: ProphetXReader, *, every: float = SNAPSHOT_EVERY
         except Exception as error:  # noqa: BLE001 - paper prices never stop the executor
             reader.last_error = f"{type(error).__name__}: {str(error)[:80]}"
             logger.warning("prophetx snapshot failed: %s", reader.last_error)
-            await asyncio.sleep(every)  # 429 or outage: wait a whole extra cycle
-        await asyncio.sleep(max(1.0, every - (time.monotonic() - started)))
+            await asyncio.sleep(SNAPSHOT_RETRY_SECONDS)  # 429 or outage: back off
+        await asyncio.sleep(max(0.5, every - (time.monotonic() - started)))
