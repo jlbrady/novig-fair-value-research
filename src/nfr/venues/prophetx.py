@@ -48,7 +48,10 @@ PAPER_PRICES_SWITCH = "PROPHETX_PAPER_PRICES"
 REQUEST_SPACING_SECONDS = 1.1  # per endpoint: ProphetX allows one request a second each
 # Prices are re-read continuously (latency, 2026-12-03): a pass is ~2-3 paced price reads, the
 # game lists (no prices) are reused for EVENT_LIST_REFRESH_SECONDS.
-SNAPSHOT_EVERY_SECONDS = 3.0
+# Every 10 s, not 3 (2026-12-04): each pass decodes several MB of market JSON (~1.3 CPU-seconds
+# on the 1-vCPU server); at 3 s that held the server at ~60% CPU. Prices stay well inside the
+# 30 s live gate (nfr.live.multi_venue.PROPHETX_MAX_QUOTE_AGE_SECONDS).
+SNAPSHOT_EVERY_SECONDS = 10.0
 SNAPSHOT_RETRY_SECONDS = 30.0  # after a failed pass (429 or outage)
 EVENT_LIST_REFRESH_SECONDS = 300.0
 SNAPSHOT_MAX_AGE_SECONDS = 90  # the census ignores an older snapshot
@@ -71,6 +74,10 @@ WOMENS_MARKERS = ("women", "(w)", " wbb", "lady ")
 
 class ProphetXReadError(RuntimeError):
     pass
+
+
+class ProphetXRateLimited(ProphetXReadError):
+    """HTTP 429: the snapshot loop backs off instead of asking again."""
 
 
 class ProphetXLoginError(ProphetXReadError):
@@ -390,12 +397,17 @@ class ProphetXReader:
         self.requests += 1
         if response.status_code == 401:
             self._token = None
+        if response.status_code == 429:
+            raise ProphetXRateLimited(f"{path} HTTP 429")
         if response.status_code != 200:
             raise ProphetXReadError(f"{path} HTTP {response.status_code}")
         try:
-            return (response.json() or {}).get("data")
+            # Off the event loop: the market responses are several MB, and the executor's
+            # trading cycle shares this loop.
+            body = await asyncio.to_thread(response.json)
         except ValueError as error:
             raise ProphetXReadError(f"{path} returned a non-JSON body") from error
+        return (body or {}).get("data")
 
     async def tournaments(self) -> dict[str, int]:
         if self._tournaments and self._clock() - self._tournaments_at < TOURNAMENT_REFRESH_SECONDS:
@@ -437,8 +449,8 @@ class ProphetXReader:
             out["leagues"][league] = []
             try:
                 listed = await self.league_events(league, tournament_id)
-            except ProphetXLoginError:
-                raise  # no per-league retry of a failed login
+            except (ProphetXLoginError, ProphetXRateLimited):
+                raise  # no per-league retry of a failed login; a 429 backs the loop off
             except ProphetXReadError as error:
                 out["errors"].append({"league": league, "error": str(error)[:80]})
                 continue
@@ -462,7 +474,7 @@ class ProphetXReader:
                     "/v4/mm/get_multiple_markets",
                     {"event_ids": ",".join(str(e["event_id"]) for _, e in chunk)},
                 )
-            except ProphetXLoginError:
+            except (ProphetXLoginError, ProphetXRateLimited):
                 raise
             except ProphetXReadError as error:
                 for league in sorted({league for league, _ in chunk}):
@@ -474,6 +486,10 @@ class ProphetXReader:
                 if item is not None:
                     item["fetched_at"] = read_at.isoformat()
                     out["leagues"][league].append(item)
+        if wanted and not stamps:
+            # Every price read failed: raise, so the loop backs off and the last good snapshot
+            # ages out (the census reports it stale) instead of an empty one looking fresh.
+            raise ProphetXReadError(f"every price read failed: {out['errors'][:1]}")
         # The oldest price read in this pass (the pass start if nothing was read).
         out["fetched_at"] = min(stamps, default=started_at).isoformat()
         out["requests"] = self.requests

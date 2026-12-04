@@ -162,6 +162,20 @@ def test_novig_book_offer_crosses_the_other_outcomes_bids():
     assert nv.book_offer({"orders": {OUTCOME: []}}, OUTCOME, D("0.5")) == (None, D(0))
 
 
+def test_novig_book_offer_skips_a_malformed_level_instead_of_raising():
+    book = {
+        "orders": {
+            OUTCOME: [],
+            OTHER: [
+                {"price": "NaN", "qty": 100},
+                {"price": "0.515", "qty": "NaN"},
+                {"price": "0.515", "qty": 19600},
+            ],
+        }
+    }
+    assert nv.book_offer(book, OUTCOME, D("0.485")) == (D("0.485"), D("196"))
+
+
 def trader(*responses):
     http = Http(*responses)
     return nv.NovigTrader(http, nv.NovigTradeSigner("kid", Ed25519PrivateKey.generate())), http

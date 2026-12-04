@@ -604,11 +604,25 @@ async def test_the_reader_refuses_any_path_outside_the_read_list():
             await reader._get(path, {})
 
 
-async def test_a_429_is_reported_per_league_not_raised():
+async def test_a_429_raises_so_the_loop_backs_off_instead_of_writing_an_empty_snapshot():
+    # 2026-12-04 review: reported per league, a 429 was retried every pass (3 s) and the
+    # empty snapshot looked fresh. It now raises; snapshot_loop waits SNAPSHOT_RETRY_SECONDS.
+    from nfr.venues.prophetx import ProphetXRateLimited
+
     http = FakeProphetX(statuses={"/v4/mm/get_multiple_markets": 429})
     reader, _ = reader_for(http)
-    data = await reader.snapshot(now=NOW)
-    assert data["leagues"]["NBA"] == [] and "429" in data["errors"][0]["error"]
+    with pytest.raises(ProphetXRateLimited):
+        await reader.snapshot(now=NOW)
+
+
+async def test_every_price_read_failing_raises_rather_than_an_empty_fresh_snapshot():
+    from nfr.venues.prophetx import ProphetXRateLimited, ProphetXReadError
+
+    http = FakeProphetX(statuses={"/v4/mm/get_multiple_markets": 500})
+    reader, _ = reader_for(http)
+    with pytest.raises(ProphetXReadError) as raised:
+        await reader.snapshot(now=NOW)
+    assert not isinstance(raised.value, ProphetXRateLimited)
 
 
 def test_the_reader_is_on_with_a_key_file_and_off_only_by_the_owner_switch(tmp_path, monkeypatch):

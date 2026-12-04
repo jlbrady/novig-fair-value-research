@@ -95,7 +95,7 @@ def open_demo_trade(
     """Open a simulated position at the opportunity's latest observed price.
 
     ``entry_fee_per_contract`` overrides the observation's fee when the strategy priced the
-    fee at a different position size (the $1 best-venue strategy); the other new keywords
+    fee at a different position size (the best-venue strategy, ``nfr.paper_best``); the other new keywords
     are recorded only for that strategy. Omitted, behaviour is exactly as before.
     """
     stake = Decimal(stake)
