@@ -282,6 +282,9 @@ BOARD_PAGE_LIMIT = 5000
 BOARD_MAX_PAGES = 5
 BOARD_RETRY_SECONDS = 30.0
 SNAPSHOT_MAX_AGE_SECONDS = 15  # the runner falls back to public reads past this
+# The executor rewrites the board every ~2 s, so it is often a moment newer than the runner's
+# scan time: that is fresher, not invalid. Only a board implausibly far ahead is refused.
+SNAPSHOT_MAX_AHEAD_SECONDS = 60
 SNAPSHOT_FILE = "novig_snapshot.json"
 _DROPPED_MARKET_FIELDS = ("volume", "openInterest", "voids")
 
@@ -381,7 +384,7 @@ def read_board(path: Path | None = None, *, now: datetime | None = None) -> dict
     except (OSError, ValueError, KeyError, TypeError):
         return None
     if fetched.tzinfo is None or not (
-        0 <= (now - fetched).total_seconds() <= SNAPSHOT_MAX_AGE_SECONDS
+        -SNAPSHOT_MAX_AHEAD_SECONDS <= (now - fetched).total_seconds() <= SNAPSHOT_MAX_AGE_SECONDS
     ):
         return None
     return data
