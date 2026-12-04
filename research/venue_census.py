@@ -29,6 +29,7 @@ from nfr.three_way import is_three_way_league
 from nfr.venues import NOVIG, PROPHETX
 from nfr.venues.fees import VenueFees, fee_for
 from nfr.venues.novig import (
+    NOVIG_LEAGUES,
     SUPPORTED_MARKET_TYPES,
     NovigRateLimited,
     NovigReadError,
@@ -46,18 +47,6 @@ POSITION_STAKE = Decimal("10.00")  # rows price the fee at the real $10 position
 START_WINDOW = timedelta(hours=2)  # Novig startsTs is the real start (Kalshi's is the end)
 MIDPOINT_REJECT = Decimal("0.10")  # Kalshi's median |fair - mid| is ~0.55c
 # Our league code -> Novig's (GET /v3/public/types/leagues, probed 2026-12-01).
-NOVIG_LEAGUES = {
-    "NFL": "NFL",
-    "NBA": "NBA",
-    "NHL": "NHL",
-    "MLB": "MLB",
-    "NCAAF": "NCAAF",
-    "NCAAB": "NCAAB",
-    "ATP": "ATP",
-    "WTA": "WTA",
-    "EPL": "EPL",
-    "UCL": "Champions League",
-}
 # Exact name pairs where the venue writes a team differently from Pinnacle: the reviewed
 # college table (nfr.venues.team_names; pro names are identical). Never fuzzy.
 NOVIG_ALIASES: dict[str, dict[str, str]] = venue_aliases()
