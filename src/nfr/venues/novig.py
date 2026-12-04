@@ -261,6 +261,20 @@ class NovigClient:
 
 CATALOG_EVENTS_PATH = "/v3/catalog/events"
 CATALOG_MARKETS_PATH = "/v3/catalog/markets"
+# Our league -> Novig league name. Lives here (not in research/) because the executor image
+# reads the whole board for these leagues and ships only the nfr package.
+NOVIG_LEAGUES = {
+    "NFL": "NFL",
+    "NBA": "NBA",
+    "NHL": "NHL",
+    "MLB": "MLB",
+    "NCAAF": "NCAAF",
+    "NCAAB": "NCAAB",
+    "ATP": "ATP",
+    "WTA": "WTA",
+    "EPL": "EPL",
+    "UCL": "Champions League",
+}
 BOARD_EVERY_SECONDS = 2.0  # one markets read per pass (~0.2 s, 1 read token)
 BOARD_EVENTS_EVERY_SECONDS = 60.0  # the game list (no prices) is reused this long
 BOARD_HORIZON = timedelta(hours=48)
