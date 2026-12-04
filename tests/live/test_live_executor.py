@@ -133,6 +133,20 @@ async def test_an_armed_executor_mirrors_a_fresh_yes_signal(live_store, trader):
     assert ("balances",) in trader.reads
 
 
+@pytest.mark.production_stake
+async def test_a_production_order_sends_what_ten_dollars_buys(live_store, trader):
+    arm(live_store)
+    seed_signal(live_store, price="0.4300")
+    await executor(live_store, trader).cycle(NOW)
+
+    [sent] = trader.created
+    body = sent.body()
+    assert body["side"] == "bid" and body["price"] == "0.4300" and body["count"] == "23.00"
+    [row] = orders(live_store)
+    assert row.status == "filled" and row.filled_count == 23
+    assert row.max_cost == D("9.89") and row.max_cost <= D("10.00") == limits.LIVE_STAKE
+
+
 async def test_a_no_selection_sells_yes_at_the_complement(live_store, trader):
     arm(live_store)
     seed_signal(live_store, selection="AWAY", yes_side="HOME", price="0.3800")
