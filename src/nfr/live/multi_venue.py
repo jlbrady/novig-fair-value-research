@@ -8,7 +8,7 @@ What it does, per paper signal of the best-venue strategy:
 
 1. **Options.** The paper trade names the venue with the most expected profit and stores the
    other venues' qualified candidates (``entry_alternatives``). Each becomes a venue option.
-2. **Selection (best +EV).** Every option is re-priced at the live size ($1,
+2. **Selection (best +EV).** Every option is re-priced at the live size ($10,
    ``limits.LIVE_STAKE``) with that venue's fee at that size. Options on venues not enabled for
    real money (``LIVE_VENUES``, Kalshi only by default) or not positive at the live size are
    dropped. The rest are ranked by expected profit per position, then displayed liquidity,
@@ -17,7 +17,7 @@ What it does, per paper signal of the best-venue strategy:
    past the paper price, the next-best option is tried. Never chased. ProphetX has no cheap
    book read (one request per second per endpoint), and its fill-or-kill limit order cannot
    fill worse than the paper price, so a stale price just doesn't fill.
-4. **Limits.** Every venue shares one risk book: the existing $1 bet size, 50 open positions,
+4. **Limits.** Every venue shares one risk book: the existing $10 bet size, 50 open positions,
    one position per game (keyed on the Kalshi game, which every option maps to), the $100
    daily loss and one order in flight (``nfr.live.executor.unconfirmed_orders``).
 5. **Send.** Exactly one order on one venue: Kalshi IOC (``KalshiTrader``), Novig IOC
@@ -211,7 +211,7 @@ def option_from_summary(
 
 
 def live_size(option: VenueOption, fees: VenueFees | None) -> LiveSize:
-    """The option at the live $1 size, with that venue's fee at that size (pure)."""
+    """The option at the live $10 size, with that venue's fee at that size (pure)."""
 
     def no(reason: str, contracts=ZERO, stake=ZERO, fee=ZERO) -> LiveSize:
         return LiveSize(option, contracts, stake, fee, ZERO, ZERO, reason)

@@ -20,6 +20,18 @@ ENABLED = {"LIVE_EXECUTION_ENABLED": "1"}
 _ids = count(1)
 
 
+@pytest.fixture(autouse=True)
+def trial_stake(request, monkeypatch):
+    """Most real-money tests were written for the $1 trial and their arithmetic (contract
+    counts, costs, fees) assumes it, so they run at $1. Tests marked ``production_stake`` run at
+    the real ``LIVE_STAKE`` ($10 since 2026-12-04) and pin that value and its sizing."""
+
+    if request.node.get_closest_marker("production_stake") is None:
+        from nfr.live import limits
+
+        monkeypatch.setattr(limits, "LIVE_STAKE", Decimal("1.00"))
+
+
 @pytest.fixture
 def live_store(tmp_path, monkeypatch):
     url = f"sqlite:///{tmp_path / 'live.db'}"

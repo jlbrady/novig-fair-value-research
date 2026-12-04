@@ -47,7 +47,7 @@ paper trade:
    market type and the same line: an Under 219.5 never stands in for an Under 221.5, and a
    spread never stands in for a moneyline (review fix 2026-12-03; before it, side alone was
    compared).
-2. **Best +EV at the live size.** It re-prices every option at $1 (`limits.LIVE_STAKE`), using
+2. **Best +EV at the live size.** It re-prices every option at the live size, $10 (`limits.LIVE_STAKE`), using
    that venue's fee at that size:
    - Kalshi: whole contracts, with the fee rounded up to the cent per order.
    - Novig: whole $1 contracts, fee 0.03·P(1−P)·N rounded up to $0.00001.
@@ -62,7 +62,7 @@ paper trade:
    ProphetX is not re-read: its endpoints allow 1 req/s, and its fill-or-kill limit at the
    paper price cannot fill worse. Its paper quote must be at most 30 s old.
 4. **One risk book across venues.** The existing limits, unchanged:
-   - $1 per order and 50 open positions.
+   - $10 per order (`LIVE_STAKE`) and 50 open positions.
    - **One position per game.** Every option carries its Kalshi game key, so a Kalshi
      position blocks a Novig or ProphetX one on the same game.
    - $100 realized daily loss.
@@ -133,7 +133,7 @@ paper trade:
   fund, transfer) and any percent-encoded path (`assert_novig_read`); `tests/test_safety.py`
   pins the route, the guard and its one caller, `NovigClient.subaccount_balance`.
 - `limits.check_stake_order`: ProphetX takes a USD stake, not whole contracts, so it gets the
-  same caps as `check_order` (stake ≤ $1, positions, per game, daily loss, balance). No
+  same caps as `check_order` (stake ≤ `LIVE_STAKE`, positions, per game, daily loss, balance). No
   existing limit changed.
 - The Kalshi executor now reconciles and settles only Kalshi rows. `live_orders.venue` NULL
   means Kalshi; the column was added by an additive migration.

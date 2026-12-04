@@ -5,8 +5,8 @@ builds a ``RiskSnapshot`` from the database and asks ``check_order`` before each
 
 Limits:
 
-* ``LIVE_STAKE``: $1 of contract cost per order for the trial (owner, 2026-12-01; the
-  original decision was $10). Whole contracts at the limit price; fees are on top, as in paper
+* ``LIVE_STAKE``: $10 of contract cost per order (owner, 2026-12-04; a $1 trial ran from
+  2026-12-01, and the original decision was $10). Whole contracts at the limit price; fees are on top, as in paper
   trading. One order never costs more than ``LIVE_STAKE`` plus fees. Paper keeps its own $10.
 * ``LIVE_MAX_DAILY_LOSS``: $100 of *realized* net loss per UTC day. No order is sent if the
   day's realized loss plus this order's whole cost (it could lose everything) would exceed
@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, time, timedelta
 from decimal import ROUND_FLOOR, Decimal
 
-LIVE_STAKE = Decimal("1.00")  # trial size (owner, 2026-12-01); was 10.00
+LIVE_STAKE = Decimal("10.00")  # owner, 2026-12-04 (was the $1 trial from 2026-12-01)
 LIVE_MAX_DAILY_LOSS = Decimal("100.00")
 LIVE_MAX_OPEN_POSITIONS = 50
 LIVE_MAX_OPEN_PER_GAME = 1
@@ -48,9 +48,11 @@ ONE = Decimal(1)
 CONTRACT = Decimal(1)
 
 
-def order_count(price: Decimal, stake: Decimal = LIVE_STAKE) -> Decimal:
-    """Whole contracts whose cost at ``price`` stays within ``stake``; 0 if none fits."""
+def order_count(price: Decimal, stake: Decimal | None = None) -> Decimal:
+    """Whole contracts whose cost at ``price`` stays within ``stake`` (default ``LIVE_STAKE``,
+    read at call time); 0 if none fits."""
 
+    stake = LIVE_STAKE if stake is None else stake
     price = Decimal(price)
     if not ZERO < price < ONE:
         raise ValueError(f"contract price must be in (0, 1), got {price}")
