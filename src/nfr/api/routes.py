@@ -281,22 +281,72 @@ def health_clock() -> datetime:
 # they are cached for HEALTH_AGGREGATE_TTL_SECONDS and refreshed by one background thread
 # while the cached copy is served. Ingest freshness, what health is for, stays exact: the
 # newest ingest of each known source is an index seek on every call.
+#
+# 2026-12-05: even cached, the refresh re-scanned the whole observations table once a minute
+# while the site was open (5.8 s CPU and ~33 s of disk reads on the 12.9 GB store, evicting
+# the runner's pages). On SQLite the refresh now reads only rows added since the last one
+# (``rowid`` is an index seek; rows are append-only, so rowids only grow) and adds them in. A
+# full recount still runs every HEALTH_FULL_RECOUNT_SECONDS and whenever the newest rowid
+# went down, so a deletion (a future retention job) is reflected within that period.
 HEALTH_AGGREGATE_TTL_SECONDS = 60.0
+HEALTH_FULL_RECOUNT_SECONDS = 6 * 3600.0
 _health_aggregates: dict[str, dict] = {}
 _health_lock = threading.Lock()
 _health_refreshing: set[str] = set()
 
 
-def _compute_health_aggregates(session) -> dict:
+def _small_counts(session) -> dict:
+    return {
+        "opportunities": session.scalar(select(func.count()).select_from(OpportunityRow)) or 0,
+        "trades": session.scalar(select(func.count()).select_from(DemoTradeRow)) or 0,
+    }
+
+
+def _compute_health_aggregates(session, previous: dict | None = None) -> dict:
+    """Store-wide counts and sets; incremental from ``previous`` where that is exact."""
+
+    now = time.monotonic()
+    sqlite = session.get_bind().dialect.name == "sqlite"
+    newest = session.scalar(text("SELECT MAX(rowid) FROM observations")) if sqlite else None
+    if (
+        previous is not None
+        and newest is not None
+        and previous.get("max_rowid") is not None
+        and newest >= previous["max_rowid"]
+        and now - previous.get("full_at", 0.0) < HEALTH_FULL_RECOUNT_SECONDS
+    ):
+        # Bounded above by the rowid just read: a row committed after it has a larger rowid
+        # (one writer at a time) and is counted by the next refresh, never twice or never.
+        added, sources, environments = session.execute(
+            text(
+                "SELECT COUNT(*), GROUP_CONCAT(DISTINCT source),"
+                " GROUP_CONCAT(DISTINCT data_environment)"
+                " FROM observations WHERE rowid > :low AND rowid <= :high"
+            ),
+            {"low": previous["max_rowid"], "high": newest},
+        ).one()
+        return {
+            "at": now,
+            "full_at": previous["full_at"],
+            "max_rowid": newest,
+            "counts": {
+                **_small_counts(session),
+                "observations": previous["counts"]["observations"] + int(added or 0),
+            },
+            "environments": set(previous["environments"])
+            | set((environments or "").split(",")) - {""},
+            "sources": sorted(set(previous["sources"]) | set((sources or "").split(",")) - {""}),
+        }
     sources = sorted(
         value for (value,) in session.execute(select(ObservationRow.source).distinct()).all()
     )
     return {
-        "at": time.monotonic(),
+        "at": now,
+        "full_at": now,
+        "max_rowid": newest,
         "counts": {
-            "opportunities": session.scalar(select(func.count()).select_from(OpportunityRow)) or 0,
+            **_small_counts(session),
             "observations": session.scalar(select(func.count()).select_from(ObservationRow)) or 0,
-            "trades": session.scalar(select(func.count()).select_from(DemoTradeRow)) or 0,
         },
         "environments": {
             value
@@ -310,8 +360,10 @@ def _compute_health_aggregates(session) -> dict:
 
 def _refresh_health_aggregates(key: str) -> None:
     try:
+        with _health_lock:
+            previous = _health_aggregates.get(key)
         with db.session_scope(read_only=True) as session:
-            value = _compute_health_aggregates(session)
+            value = _compute_health_aggregates(session, previous)
         with _health_lock:
             _health_aggregates[key] = value
     except Exception:  # the cached copy stays; the next health call retries
