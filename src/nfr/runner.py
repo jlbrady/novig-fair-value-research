@@ -15,8 +15,8 @@ settlement — supplied by the caller. The runner:
 
 The provider plan allows 300,000 Owls REST requests per month (400/minute) and Kalshi
 public REST reads at no more than 12 requests/second aggregate (exception, owner 2026-12-05:
-the census worker's ~17 series listings run in parallel, starts 50 ms apart = Kalshi's
-20/s Basic read rate; research.board_census). The scheduler checks every
+the census worker's ~17 series listings run in parallel, paced against Kalshi's read token
+bucket; research.board_census). The scheduler checks every
 minute and each cycle is capped at six rotated Owls league reads, which stays below the
 monthly average even if every minute runs. ``config/runner.yaml`` may lower the six-hour
 ceiling; a higher number is refused. There is no live order path here — paper only.

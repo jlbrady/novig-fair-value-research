@@ -125,11 +125,55 @@ async def test_after_a_429_the_rest_of_the_cycle_is_spaced_out(monkeypatch):
     assert min(gaps[-3:]) >= 0.09  # spaced out once the 429 was seen
 
 
-async def test_by_default_all_pages_run_in_parallel_at_kalshis_20_per_second():
-    fake = FakeKalshi({f"S{i}": 1 for i in range(17)}, delay=1.2)
-    await bc._discover_markets(fake, budget(), [f"S{i}" for i in range(17)], 0, [], [])
+async def test_starts_follow_kalshis_token_bucket_burst_then_refill_rate():
+    # Bucket 600, refill 200/s, cost 60: 9 starts at once (one request's margin), then one
+    # every 0.3 s; never two starts closer than the 50 ms floor.
+    fake = FakeKalshi({f"S{i}": 1 for i in range(13)}, delay=2.0)
+    await bc._discover_markets(
+        fake, budget(), [f"S{i}" for i in range(13)], 0, [], [], listing_cost=60
+    )
     starts = sorted(t for *_, t in fake.calls)
-    gaps = [b - a for a, b in pairwise(starts)]
-    assert min(gaps) >= 0.045  # never faster than 20 starts/s
-    assert starts[-1] - starts[0] < 16 * 0.05 + 0.2
-    assert fake.max_in_flight == 17  # no cap on requests in flight
+    offsets = [round(t - starts[0], 2) for t in starts]
+    assert all(b - a >= 0.045 for a, b in pairwise(starts))
+    assert offsets[8] < 0.5  # the burst: 9 starts within ~0.4 s
+    # Refill during the burst buys one more start; after that, cost / refill = 0.3 s apart.
+    tail = [b - a for a, b in pairwise(starts[10:])]
+    assert tail and all(0.25 <= gap <= 0.35 for gap in tail)
+    # Tokens spent never exceed what Kalshi's bucket would hold at any start.
+    for i, at in enumerate(offsets):
+        assert (i + 1) * 60 <= 600 + at * 200 + 1e-6
+
+
+async def test_the_cost_is_learned_from_kalshis_header(tmp_path):
+    path = tmp_path / "cost.json"
+    fake = FakeKalshi({"A": 1})
+    fake.rate_limits = {"/markets": {"x-ratelimit-cost": "50"}}
+    await bc._discover_markets(fake, budget(), ["A"], 0, [], [], cost_path=path)
+    assert bc.load_listing_cost(path) == 50
+
+
+async def test_a_429_raises_the_assumed_cost_for_the_next_cycle(tmp_path, monkeypatch):
+    monkeypatch.setattr(bc, "KALSHI_429_RETRY_DELAY_SECONDS", 0)
+    path = tmp_path / "cost.json"
+    assert bc.load_listing_cost(path) == bc.KALSHI_LISTING_COST_DEFAULT
+    fake = FakeKalshi({"A": 1})
+    first = [True]
+
+    async def markets(**params):
+        if first[0]:
+            first[0] = False
+            raise RuntimeError("Kalshi read HTTP 429; response retained")
+        return await FakeKalshi.markets(fake, **params)
+
+    fake.markets = markets
+    await bc._discover_markets(fake, budget(), ["A"], 0, [], [], cost_path=path)
+    assert bc.load_listing_cost(path) == bc.KALSHI_LISTING_COST_DEFAULT + 10
+
+
+def test_a_missing_or_bad_cost_file_falls_back_to_the_default(tmp_path):
+    bad = tmp_path / "cost.json"
+    bad.write_text("{nope")
+    assert bc.load_listing_cost(bad) == bc.KALSHI_LISTING_COST_DEFAULT
+    assert bc.load_listing_cost(None) == bc.KALSHI_LISTING_COST_DEFAULT
+    assert bc.learn_listing_cost(None, 60, "70", False) == 70
+    assert bc.learn_listing_cost(None, 60, None, False) == 60  # never lowered by guesswork

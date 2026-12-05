@@ -223,6 +223,9 @@ class KalshiClient:
 
     def __init__(self, http, settings, store, signer=None):
         self.http, self.settings, self.store, self.signer = http, settings, store, signer
+        # Kalshi's rate-limit headers by route, from the latest response that carried any
+        # (cacheable 200s usually carry none; a 429 always does). Includes x-ratelimit-cost.
+        self.rate_limits: dict[str, dict[str, str]] = {}
 
     def auth(self):
         if self.signer is None:
@@ -244,25 +247,25 @@ class KalshiClient:
         except httpx.HTTPError as error:
             raise KalshiReadError(f"Kalshi read failed: {type(error).__name__}") from error
         received = datetime.now(UTC)
+        rate_limit = {
+            key.lower(): value
+            for key, value in response.headers.items()
+            if key.lower()
+            in {
+                "retry-after",
+                "x-ratelimit-cost",
+                "x-ratelimit-limit",
+                "x-ratelimit-remaining",
+                "x-ratelimit-reset",
+            }
+        }
+        if rate_limit:
+            self.rate_limits[route] = rate_limit
         self.store.raw(
             "kalshi_rest",
             response.text,
             received,
-            {
-                "route": route,
-                "status": response.status_code,
-                "rate_limit_headers": {
-                    key.lower(): value
-                    for key, value in response.headers.items()
-                    if key.lower()
-                    in {
-                        "retry-after",
-                        "x-ratelimit-limit",
-                        "x-ratelimit-remaining",
-                        "x-ratelimit-reset",
-                    }
-                },
-            },
+            {"route": route, "status": response.status_code, "rate_limit_headers": rate_limit},
         )
         if response.status_code != 200:
             raise RuntimeError(f"Kalshi read HTTP {response.status_code}; response retained")

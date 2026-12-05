@@ -94,18 +94,59 @@ SCORING_VERSION = "v3-robust-devig"
 EVALUATION_STAKE = Decimal("10.00")
 KALSHI_DISCOVERY_INTERVAL_SECONDS = 1.1  # pause after a failed page read
 # Series listings are read concurrently (2026-12-05 reaction-time work; owner decision: the safe
-# maximum in parallel, minimum safe spacing, under Kalshi's limit). Kalshi's Basic read budget
-# is a token bucket of ~20 default-cost requests/s (200 tokens/s, 10 per request) holding up to
-# 3 s (~60 requests). Starts 50 ms apart are exactly 20/s, so discovery stays under the limit
-# even when the bucket is empty; no cap on requests in flight (a cycle lists ~17 pages: 14
-# series plus a few second pages). This is above the 12/s ceiling this project kept for Kalshi
-# public reads (nfr.runner.KALSHI_REST_PER_SECOND_ALLOWANCE), by owner decision. Further pages
-# follow each series' cursor in order. Safety net: once any listing in the cycle is answered
-# 429, the remaining starts in that cycle are spaced KALSHI_DISCOVERY_FALLBACK_SPACING_SECONDS
-# apart (the 429 itself is retried once after 2 s, as before).
+# maximum in parallel, minimum safe spacing, under Kalshi's limit). Kalshi meters reads with a
+# token bucket; its 429 headers show 600 tokens refilling at 200/s (x-ratelimit-reset matched
+# (600 - remaining) / 200 exactly). A /markets listing costs far more than the default 10
+# tokens: 50 ms spacing (20/s) drew two 429s every cycle, refused with 31-46 tokens left.
+# Kalshi publishes no /markets cost, so starts are paced against that bucket at an assumed
+# cost, learned from the x-ratelimit-cost header when Kalshi sends one and raised by 10 after
+# any cycle with a 429 (data/derived/kalshi_listing_cost.json). A full bucket allows a burst
+# (600 / cost requests), then one start per cost / 200 s. This is above the 12/s ceiling this
+# project kept for Kalshi public reads (nfr.runner.KALSHI_REST_PER_SECOND_ALLOWANCE), by owner
+# decision. Further pages follow each series' cursor in order. Safety net: once any listing in
+# the cycle is answered 429, the remaining starts in that cycle are also spaced at least
+# KALSHI_DISCOVERY_FALLBACK_SPACING_SECONDS apart (the 429 is retried once after 2 s).
 KALSHI_DISCOVERY_CONCURRENCY = 32
-KALSHI_DISCOVERY_SPACING_SECONDS = 0.05
+KALSHI_DISCOVERY_SPACING_SECONDS = 0.05  # never closer than 20 starts/s
 KALSHI_DISCOVERY_FALLBACK_SPACING_SECONDS = 0.25
+KALSHI_READ_BUCKET_TOKENS = 600
+KALSHI_READ_REFILL_PER_SECOND = 200
+KALSHI_LISTING_COST_DEFAULT = 60  # tokens; refused with 46 left, so above 46
+KALSHI_LISTING_COST_STEP = 10
+KALSHI_LISTING_COST_MAX = 600
+KALSHI_LISTING_COST_FILE = "kalshi_listing_cost.json"
+
+
+def load_listing_cost(path: Path | None) -> int:
+    try:
+        cost = int(json.loads(Path(path).read_text())["cost"]) if path else None
+    except (OSError, ValueError, KeyError, TypeError):
+        cost = None
+    return min(KALSHI_LISTING_COST_MAX, max(1, cost or KALSHI_LISTING_COST_DEFAULT))
+
+
+def learn_listing_cost(path: Path | None, cost: int, header: str | None, throttled: bool) -> int:
+    """The cost to assume next cycle: Kalshi's own header if it sent one, else this cycle's
+    cost raised by a step after a 429 (never lowered without the header)."""
+
+    learned = cost
+    try:
+        if header is not None:
+            learned = int(float(header))
+    except ValueError:
+        pass
+    if throttled and (header is None or learned <= cost):
+        learned = max(learned, cost) + KALSHI_LISTING_COST_STEP
+    learned = min(KALSHI_LISTING_COST_MAX, max(1, learned))
+    if path is not None and learned != cost:
+        try:
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            Path(path).write_text(json.dumps({"cost": learned, "header": header}))
+        except OSError:
+            pass
+    return learned
+
+
 KALSHI_429_RETRY_DELAY_SECONDS = 2.0
 KALSHI_MAX_DISCOVERY_ATTEMPTS = 2
 KALSHI_MAX_PAGES_PER_SERIES = 4
@@ -852,8 +893,13 @@ async def _discover_markets(
     *,
     concurrency=KALSHI_DISCOVERY_CONCURRENCY,
     spacing=KALSHI_DISCOVERY_SPACING_SECONDS,
+    listing_cost=None,
+    cost_path=None,
+    bucket_tokens=KALSHI_READ_BUCKET_TOKENS,
+    refill=KALSHI_READ_REFILL_PER_SECOND,
 ):
-    """Every active market of ``series``, in series order, reading series concurrently.
+    """Every active market of ``series``, in series order, reading series concurrently and
+    pacing starts against Kalshi's read bucket (see KALSHI_READ_BUCKET_TOKENS).
 
     Follows each listing cursor (bug hunt H4: full college slates exceed one 1000-market page).
     A further page is read only while reads remain for every series whose first page is not
@@ -863,18 +909,33 @@ async def _discover_markets(
 
     loop = asyncio.get_running_loop()
     gate = asyncio.Semaphore(max(1, concurrency))
-    next_start = [loop.time()]
     first_pending = set(range(len(series)))
     out_of_budget = object()
     retries_before = len(retries)
+    cost = load_listing_cost(cost_path) if listing_cost is None else listing_cost
+    # Local mirror of Kalshi's bucket, assumed full at the cycle start (the previous listings
+    # were ~60 s ago) less one request's margin. Starts are scheduled serially, so a start
+    # only ever takes tokens that will be there.
+    bucket = {"tokens": float(max(0, bucket_tokens - cost)), "at": loop.time()}
+    schedule = {"next": loop.time()}
+
+    def take_slot() -> float:
+        """The time this request may start (reserves its tokens)."""
+        now = loop.time()
+        start = max(now, schedule["next"])
+        tokens = min(bucket_tokens, bucket["tokens"] + (start - bucket["at"]) * refill)
+        if tokens < cost:
+            start += (cost - tokens) / refill
+            tokens = cost
+        bucket["tokens"], bucket["at"] = tokens - cost, start
+        throttled = len(retries) > retries_before  # a 429 was seen this cycle
+        gap = max(spacing, KALSHI_DISCOVERY_FALLBACK_SPACING_SECONDS) if throttled else spacing
+        schedule["next"] = start + gap
+        return start
 
     async def paced_page(position, ticker, cursor, page):
         async with gate:
-            throttled = len(retries) > retries_before  # a 429 was seen this cycle
-            start = max(loop.time(), next_start[0])
-            next_start[0] = start + (
-                max(spacing, KALSHI_DISCOVERY_FALLBACK_SPACING_SECONDS) if throttled else spacing
-            )
+            start = take_slot()
             if start > loop.time():
                 await asyncio.sleep(start - loop.time())
             # The budget check and _read_market_page's reservation run with no await between
@@ -916,6 +977,10 @@ async def _discover_markets(
         return found
 
     listed = await asyncio.gather(*(one_series(i, t) for i, t in enumerate(series)))
+    header = (
+        (getattr(client, "rate_limits", None) or {}).get("/markets", {}).get("x-ratelimit-cost")
+    )
+    learn_listing_cost(cost_path, cost, header, len(retries) > retries_before)
     return [market for found in listed for market in found]
 
 
@@ -1561,7 +1626,15 @@ async def run(
             requested_series.extend(series)
             deferred_series_by_league = plan["deferred_by_league"]
             adaptive_runs.append(plan)
-            markets = await _discover_markets(client, budget, series, index, errors, retries)
+            markets = await _discover_markets(
+                client,
+                budget,
+                series,
+                index,
+                errors,
+                retries,
+                cost_path=settings.data_dir / "derived" / KALSHI_LISTING_COST_FILE,
+            )
             mark("kalshi")
             # Ask the executor for this cycle's Novig board now: it is read while the Kalshi
             # rows below are scored and saved, then waited for in _start_venue_reads.
@@ -1840,6 +1913,9 @@ async def run(
         "discovery_concurrency": KALSHI_DISCOVERY_CONCURRENCY,
         "discovery_spacing_seconds": KALSHI_DISCOVERY_SPACING_SECONDS,
         "discovery_fallback_spacing_seconds": KALSHI_DISCOVERY_FALLBACK_SPACING_SECONDS,
+        "discovery_listing_cost_next_cycle": load_listing_cost(
+            settings.data_dir / "derived" / KALSHI_LISTING_COST_FILE
+        ),
         "phase_seconds": phase_marks,
         "coverage_by_league": coverage_by_league(
             scanned_leagues,
