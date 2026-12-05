@@ -498,7 +498,85 @@ def report(
 
 # clv-trades-v2 (2026-11-16): the close is scored on the robust fair, and must be strictly
 # after the entry. clv-trades-v1 used the proportional fair (bug hunt H1, M13).
-TRADE_METHODOLOGY_VERSION = "clv-trades-v2"
+# clv-trades-v3 (2026-12-05): the close also comes from Pinnacle's closing ladder stored per
+# trade (nfr.trade_close): its exact line first, else the venue observation (v2), else the
+# line converted from the closing ladder (nfr.line_conversion). ``close_source`` says which.
+TRADE_METHODOLOGY_VERSION = "clv-trades-v3"
+TRADE_CLOSE_RULE = (
+    "Pinnacle's closing ladder at the trade's own line (read within the close window before "
+    "the start); else the last valid venue observation strictly after the entry and before the "
+    "start, within the window; else the line converted from the closing ladder"
+)
+# Entry lead: minutes from the entry to the scheduled start.
+ENTRY_LEAD_BUCKETS = ((120, ">2h"), (30, "30m-2h"), (0, "<30m"))
+
+
+def entry_lead_bucket(minutes: Decimal | None) -> str:
+    if minutes is None:
+        return "unknown"
+    return next((name for floor, name in ENTRY_LEAD_BUCKETS if minutes > floor), "<30m")
+
+
+def merge_trade_close(
+    evaluated: dict[str, Any],
+    close: Any,
+    *,
+    entry_price: Decimal,
+    entry_fee: Decimal,
+    scheduled_start: datetime,
+) -> dict[str, Any]:
+    """Fold a stored ``TradeCloseRow`` into a ``clv-trades-v2`` evaluation (pure).
+
+    Priority: Pinnacle exact line, then the v2 venue observation, then the converted line.
+    """
+
+    extra: dict[str, Any] = {
+        "close_source": "venue_observation" if evaluated["status"] == "closed" else None,
+        "close_method": close.method if close is not None else None,
+        "close_reason": close.reason if close is not None else None,
+        "conversion_points": _text(close.conversion_points) if close is not None else None,
+        "conversion_version": close.conversion_version if close is not None else None,
+        "entry_main_line": _text(close.entry_main_line) if close is not None else None,
+        "close_main_line": _text(close.close_main_line) if close is not None else None,
+        "line_move": _text(close.line_move) if close is not None else None,
+    }
+    usable = close is not None and close.method in ("exact", "converted")
+    if not usable or (close.method == "converted" and evaluated["status"] == "closed"):
+        return {**evaluated, **extra}
+    close_fair = Decimal(close.close_fair_probability)
+    entry_fair = (
+        Decimal(evaluated["entry_fair_probability"])
+        if evaluated.get("entry_fair_probability") is not None
+        else None
+    )
+    proportional = (
+        Decimal(close.close_fair_proportional)
+        if close.close_fair_proportional is not None
+        else None
+    )
+    minutes = (
+        Decimal(str((scheduled_start - close.close_observed_at).total_seconds())) / Decimal(60)
+        if close.close_observed_at is not None
+        else None
+    )
+    return {
+        **evaluated,
+        **extra,
+        "status": "closed",
+        "close_source": f"pinnacle_{close.method}",
+        "close_observation_id": None,
+        "close_observed_at": _iso(close.close_observed_at),
+        "close_minutes_before_start": _text(minutes),
+        "close_fair_probability": _text(close_fair),
+        "gross_clv": _text(close_fair - entry_price),
+        "net_clv": _text(close_fair - entry_price - entry_fee),
+        "net_clv_proportional": _text(
+            proportional - entry_price - entry_fee if proportional is not None else None
+        ),
+        "fair_move": _text(close_fair - entry_fair if entry_fair is not None else None),
+    }
+
+
 TRADE_ENTRY_RULE = (
     "the paper trade's own simulated fill: entry price and fee per contract at the trade's quantity"
 )
@@ -637,13 +715,14 @@ def trade_report(
     settle. It is evidence about the entries, not realised P&L.
     """
 
-    from nfr.persistence.models import DemoTradeRow
+    from nfr.persistence.models import DemoTradeRow, TradeCloseRow
 
     now = now or datetime.now(UTC)
     if now.tzinfo is None:
         raise ValueError("naive datetime refused")
 
     def run(scoped) -> dict[str, Any]:
+        closes = {row.demo_trade_id: row for row in scoped.scalars(select(TradeCloseRow))}
         statement = (
             select(DemoTradeRow, MarketRow, EventRow)
             .join(MarketRow, MarketRow.market_id == DemoTradeRow.market_id)
@@ -681,6 +760,15 @@ def trade_report(
                 close_window=close_window,
                 entry_observation=_entry_observation(scoped, trade),
             )
+            evaluated = merge_trade_close(
+                evaluated,
+                closes.get(trade.demo_trade_id),
+                entry_price=Decimal(trade.entry_price),
+                entry_fee=Decimal(trade.entry_fee_per_contract or 0),
+                scheduled_start=event.scheduled_start,
+            )
+            entered = trade.entry_observed_at or trade.opened_at
+            lead = Decimal(str((event.scheduled_start - entered).total_seconds())) / Decimal(60)
             items.append(
                 {
                     "demo_trade_id": trade.demo_trade_id,
@@ -699,6 +787,8 @@ def trade_report(
                     "selection": trade.selection,
                     "venue_ticker": market.venue_ticker,
                     "scheduled_start": _iso(event.scheduled_start),
+                    "entry_lead_minutes": _text(lead),
+                    "entry_lead": entry_lead_bucket(lead),
                     **evaluated,
                 }
             )
@@ -706,7 +796,7 @@ def trade_report(
         def split(key: str) -> dict[str, Any]:
             groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
             for item in items:
-                groups[item[key]].append(item)
+                groups[item[key] or "none"].append(item)
             return {name: _cohort_summary(group) for name, group in sorted(groups.items())}
 
         clean = [item for item in items if item["entry_audit"] == "clean"]
@@ -718,13 +808,15 @@ def trade_report(
             "close_window_minutes": int(close_window.total_seconds() // 60),
             "min_events_for_evidence": MIN_EVENTS_FOR_EVIDENCE,
             "entry_rule": TRADE_ENTRY_RULE,
-            "close_rule": CLOSE_RULE,
+            "close_rule": TRADE_CLOSE_RULE,
             "summary": _cohort_summary(items),
             "clean_summary": _cohort_summary(clean),
             "by_strategy": split("strategy_id"),
             "by_strategy_version": split("strategy_version"),
             "by_entry_audit": split("entry_audit"),
             "by_line_source": split("line_source"),
+            "by_close_source": split("close_source"),
+            "by_entry_lead": split("entry_lead"),
             "items": sorted(
                 items,
                 key=lambda item: (item["status"] != "closed", item["scheduled_start"]),

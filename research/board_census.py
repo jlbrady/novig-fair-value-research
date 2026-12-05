@@ -52,6 +52,7 @@ from nfr.kalshi import KalshiClient, fee_per_contract
 from nfr.live import wakeup
 from nfr.owls import OwlsInsight
 from nfr.pipeline import persist_scan_rows
+from nfr.providers import main_line_of
 from nfr.sports import PAPER_LEAGUE_PRIORITY, PROFILES, profile, proposals, settlement_policy
 from nfr.storage import Store, dumps
 from nfr.three_way import contract_sides as three_way_contract_sides
@@ -365,6 +366,24 @@ def contract_sides(market_type, *, league=None, yes_side=None):
     return ("OVER", "UNDER") if market_type == "TOTAL" else ("HOME", "AWAY")
 
 
+def record_closes(quotes, now, risk, database_url=None):
+    """Keep this read's Pinnacle ladders for games about to start and score started trades."""
+
+    from nfr.persistence import db
+    from nfr.trade_close import (
+        LADDER_WINDOW,
+        ladder_snapshots,
+        record_ladders,
+        record_trade_closes,
+    )
+
+    snapshots = ladder_snapshots(quotes, now, risk, starting_within=LADDER_WINDOW)
+    with db.session_scope(database_url) as session:
+        ladders = record_ladders(session, snapshots, now)
+        scored = record_trade_closes(session, now)
+    return {"ladders": ladders, "scored": scored}
+
+
 def _sweep_silent_opportunities(now, database_url=None):
     from nfr.persistence import db
     from nfr.services.record import expire_silent_opportunities
@@ -477,6 +496,8 @@ def dislocation_rows(pairs, markets, now, risk, strategy, multipliers):
                     ),
                     "scoring_version": SCORING_VERSION,
                     "line_source": line_source,
+                    # Where Pinnacle\'s main line stood at this read (nfr.trade_close line move).
+                    "main_line": main_line_of(quotes),
                     "evaluated_quantity": str(quantity) if quantity is not None else None,
                     "fee_per_contract": str(fee) if fee is not None else None,
                     "fee_multiplier": str(multiplier),
@@ -1344,7 +1365,7 @@ async def run(
     requested_series = []
     deferred_series_by_league = {}
     adaptive_runs = []
-    paper_entries, settlements, maker_cycles = [], [], []
+    paper_entries, settlements, maker_cycles, closes = [], [], [], []
     sweeps: list = []
     step_errors: list[dict[str, Any]] = []
     owls_feed: dict[str, dict] = {}
@@ -1624,6 +1645,18 @@ async def run(
                             step_errors.append(
                                 {"poll": index, "step": "venue_settlement", "error": message}
                             )
+                    # Closing ladders and trade closes (nfr.trade_close): this cycle's quotes
+                    # only, no extra request. Its own failure boundary.
+                    try:
+                        closes.append(
+                            await asyncio.to_thread(
+                                record_closes, quotes, scored_at, risk, database_url
+                            )
+                        )
+                    except Exception as error:  # noqa: BLE001
+                        message = f"{type(error).__name__}: {str(error)[:160]}"
+                        closes.append({"error": message})
+                        step_errors.append({"poll": index, "step": "close", "error": message})
             if index + 1 < polls:
                 await asyncio.sleep(interval)
     # Retain urgency hints for leagues deferred this cycle; replace hints for every
@@ -1669,6 +1702,7 @@ async def run(
         **({"best": best_runs} if best else {}),
         "opportunity_sweeps": sweeps,
         "settlements": settlements,
+        "trade_closes": closes,
         # Any failed store/paper/settlement step fails the cycle for the runner (bug hunt H2).
         "step_errors": step_errors,
         "cycle_ok": not step_errors,

@@ -377,3 +377,59 @@ class LiveControlEventRow(Base):
     action: Mapped[str] = mapped_column(String(24))  # arm | disarm | auto_disarm
     actor: Mapped[str] = mapped_column(String(64))
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ReferenceLadderRow(Base):
+    """Pinnacle's latest pre-start ladder of one game's spread or total (``nfr.trade_close``).
+
+    One row per event and market type, overwritten by each runner cycle that reads the league
+    while the event starts within ``nfr.trade_close.LADDER_WINDOW``; never written after the
+    start, so after it the row is the closing ladder. ``lines`` maps each strike (home-anchored
+    point, or the total) to its line source, validity and the HOME / OVER probability under
+    each de-vig method. ``game_total`` is the game's main total at the same read (it scales the
+    points-to-probability conversion). Paper evidence only: nothing trades on it.
+    """
+
+    __tablename__ = "reference_ladders"
+
+    ladder_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    event_id: Mapped[str] = mapped_column(ForeignKey("events.event_id"), index=True)
+    market_type: Mapped[str] = mapped_column(String(24))
+    observed_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    main_strike: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    game_total: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    lines: Mapped[dict[str, Any]] = mapped_column(JSONText, default=dict)
+    data_environment: Mapped[str] = mapped_column(String(16), default="live", index=True)
+
+
+class TradeCloseRow(Base):
+    """The close of one paper trade (``nfr.trade_close``): written once, after its start.
+
+    Kept beside the trade rather than on it, so a trade's own fields never change. ``method``:
+    ``exact`` (Pinnacle quoted the trade's own line at the close), ``converted`` (the line was
+    off Pinnacle's main line and unquoted, so its probability is converted from the closing
+    main line, ``conversion_version``) or ``none`` (``reason`` says why). ``line_move`` is the
+    move of Pinnacle's main line from entry to close in points, positive when it moved toward
+    the trade's side.
+    """
+
+    __tablename__ = "trade_closes"
+
+    demo_trade_id: Mapped[str] = mapped_column(
+        ForeignKey("demo_trades.demo_trade_id"), primary_key=True
+    )
+    methodology_version: Mapped[str] = mapped_column(String(32))
+    method: Mapped[str] = mapped_column(String(16), index=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    scored_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    close_observed_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    close_fair_probability: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    close_fair_proportional: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    entry_fair_probability: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    net_clv: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    conversion_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    conversion_points: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    entry_main_line: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    close_main_line: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    line_move: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    source: Mapped[str] = mapped_column(String(24), default="runner")

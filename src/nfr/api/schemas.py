@@ -510,13 +510,25 @@ class TradeClosingLineItemDTO(DTO):
     venue_move: OptionalNumber = None
     entry_fair_probability_proportional: OptionalNumber = None
     net_clv_proportional: OptionalNumber = None
+    # clv-trades-v3 (nfr.trade_close): where the close came from and the line move.
+    entry_lead_minutes: OptionalNumber = None
+    entry_lead: str | None = None
+    close_source: str | None = None
+    close_method: str | None = None
+    close_reason: str | None = None
+    conversion_points: OptionalNumber = None
+    conversion_version: str | None = None
+    entry_main_line: OptionalNumber = None
+    close_main_line: OptionalNumber = None
+    line_move: OptionalNumber = None
 
 
 class TradeClosingLineReportDTO(DTO):
-    """Closing-line value of the paper trades themselves (``clv-trades-v2``: robust fair).
+    """Closing-line value of the paper trades themselves (``clv-trades-v3``: robust fair).
 
-    Scores each simulated fill against the last valid reference before the start. Evidence
-    about the entries; not realised profit.
+    Scores each simulated fill against Pinnacle's close of its own line (``close_source``:
+    exact, venue observation, or converted from the closing ladder). Evidence about the
+    entries; not realised profit.
     """
 
     methodology_version: str
@@ -533,6 +545,8 @@ class TradeClosingLineReportDTO(DTO):
     by_strategy_version: dict[str, ClosingLineCohortDTO]
     by_entry_audit: dict[str, ClosingLineCohortDTO]
     by_line_source: dict[str, ClosingLineCohortDTO]
+    by_close_source: dict[str, ClosingLineCohortDTO] = Field(default_factory=dict)
+    by_entry_lead: dict[str, ClosingLineCohortDTO] = Field(default_factory=dict)
     items: list[TradeClosingLineItemDTO]
 
 

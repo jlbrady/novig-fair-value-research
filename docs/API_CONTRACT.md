@@ -87,7 +87,7 @@ state from a venue-authoritative settlement. See
 | GET | `/api/v1/system/health` | end-to-end health: server, storage, data pipeline, request budget and API, as judged checks |
 | GET | `/api/v1/evaluation/closing-line` | closing-line value (`clv-v2`, robust fair) of fee-clearing candidates; evidence, not P&L |
 | GET | `/api/v1/paper/maker/orders` | simulated resting orders of `ssd-paper-maker` (retired 2026-11-15): counts by status, fill rate excluding retirement cancels, `active`, `retirement_reason`, `retired_cancelled`, recent orders (`status`, `environment`, `limit`) |
-| GET | `/api/v1/evaluation/closing-line/trades` | closing-line value (`clv-trades-v2`, robust fair) of the paper trades themselves, by version, entry audit and line source |
+| GET | `/api/v1/evaluation/closing-line/trades` | closing-line value (`clv-trades-v3`, robust fair) of the paper trades themselves, by version, entry audit, line source, close source and entry lead |
 
 ### Query parameters
 
@@ -112,14 +112,31 @@ max 200), `offset`.
 (ISO-8601 with offset; ignore entries observed earlier).
 `/evaluation/closing-line/trades`: `environment`, `close_window_minutes` (1–180, default 30).
 
-### Paper-trade closing-line value (`clv-trades-v2`)
+### Paper-trade closing-line value (`clv-trades-v3`)
 
 Scores each paper trade at its own simulated fill (entry price and fee per contract at the
-trade's quantity) against the last valid reference observation of the same market side
-strictly before the start, strictly after the entry and within the close window. Net CLV =
-close **robust** fair − entry price − fee; `net_clv_proportional` is the same on the
-proportional de-vig (the `clv-trades-v1` figure, which was biased toward "edge"). `clean_summary` excludes trades with an `entry_audit` flag.
-Averages are clustered by event as in `clv-v1`; 30 events is the evidence bar. Cached 60 s.
+trade's quantity) against the close of its own line. Net CLV = close **robust** fair − entry
+price − fee; `net_clv_proportional` is the same on the proportional de-vig (the
+`clv-trades-v1` figure, which was biased toward "edge"). `clean_summary` excludes trades with
+an `entry_audit` flag. Averages are clustered by event as in `clv-v1`; 30 events is the
+evidence bar. Cached 60 s.
+
+The close comes from, in order (`close_source`):
+
+1. `pinnacle_exact`: Pinnacle's closing ladder (`nfr.trade_close`, stored per game by the
+   runner in the hour before the start, last read within the close window) quotes the trade's
+   own line.
+2. `venue_observation` (`clv-trades-v2`): the last valid observation of the same market side
+   strictly after the entry and before the start, within the close window.
+3. `pinnacle_converted`: the line is off the closing ladder; its probability is converted from
+   the nearest quoted line (`nfr.line_conversion`, `config/line_conversion.json`: fitted on
+   Pinnacle's own ladders, validated out of sample, used only within each league's validated
+   distance `max_points`). `conversion_points` is the distance converted.
+
+Each item also carries `entry_lead_minutes` / `entry_lead` (`>2h`, `30m-2h`, `<30m`), the
+stored close's `close_method` / `close_reason`, and `entry_main_line`, `close_main_line` and
+`line_move` (Pinnacle's main line move from entry to close in points, positive toward the
+trade's side). `by_close_source` and `by_entry_lead` split the summary.
 
 ### Closing-line value (`clv-v2`)
 

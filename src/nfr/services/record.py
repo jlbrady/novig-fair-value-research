@@ -290,6 +290,8 @@ def record_row(
             # reference was Pinnacle's main or an alternate line, and the allowance diagnostic.
             "scoring_version",
             "line_source",
+            # Pinnacle's main line at the same read (nfr.trade_close line move).
+            "main_line",
             "allowance_adjusted_edge",
             "robust_fair_probability",
         )

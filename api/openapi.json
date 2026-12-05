@@ -3232,6 +3232,28 @@
             ],
             "title": "Close Fair Probability"
           },
+          "close_main_line": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Main Line"
+          },
+          "close_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Method"
+          },
           "close_minutes_before_start": {
             "anyOf": [
               {
@@ -3264,6 +3286,50 @@
               }
             ],
             "title": "Close Observed At"
+          },
+          "close_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Reason"
+          },
+          "close_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Source"
+          },
+          "conversion_points": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversion Points"
+          },
+          "conversion_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversion Version"
           },
           "demo_trade_id": {
             "title": "Demo Trade Id",
@@ -3302,6 +3368,39 @@
           "entry_fee_per_contract": {
             "title": "Entry Fee Per Contract",
             "type": "number"
+          },
+          "entry_lead": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Lead"
+          },
+          "entry_lead_minutes": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Lead Minutes"
+          },
+          "entry_main_line": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Main Line"
           },
           "entry_observed_at": {
             "title": "Entry Observed At",
@@ -3351,6 +3450,17 @@
           "league": {
             "title": "League",
             "type": "string"
+          },
+          "line_move": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line Move"
           },
           "line_source": {
             "title": "Line Source",
@@ -3468,13 +3578,27 @@
       },
       "TradeClosingLineReportDTO": {
         "additionalProperties": false,
-        "description": "Closing-line value of the paper trades themselves (``clv-trades-v2``: robust fair).\n\nScores each simulated fill against the last valid reference before the start. Evidence\nabout the entries; not realised profit.",
+        "description": "Closing-line value of the paper trades themselves (``clv-trades-v3``: robust fair).\n\nScores each simulated fill against Pinnacle's close of its own line (``close_source``:\nexact, venue observation, or converted from the closing ladder). Evidence about the\nentries; not realised profit.",
         "properties": {
+          "by_close_source": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ClosingLineCohortDTO"
+            },
+            "title": "By Close Source",
+            "type": "object"
+          },
           "by_entry_audit": {
             "additionalProperties": {
               "$ref": "#/components/schemas/ClosingLineCohortDTO"
             },
             "title": "By Entry Audit",
+            "type": "object"
+          },
+          "by_entry_lead": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ClosingLineCohortDTO"
+            },
+            "title": "By Entry Lead",
             "type": "object"
           },
           "by_line_source": {
@@ -4241,7 +4365,7 @@
     },
     "/api/v1/evaluation/closing-line/trades": {
       "get": {
-        "description": "Closing-line value of the paper trades themselves (``clv-trades-v2``).\n\nEach simulated fill is scored against the last valid reference before its event starts,\nsplit by strategy version, entry audit and line source. Evidence, not realised P&L.",
+        "description": "Closing-line value of the paper trades themselves (``clv-trades-v3``).\n\nEach simulated fill is scored against Pinnacle's close of its own line (exact, else the\nvenue observation, else converted from the closing ladder: ``close_source``), split by\nstrategy version, entry audit, line source, close source and entry lead. Evidence, not\nrealised P&L.",
         "operationId": "trade_closing_line_report_api_v1_evaluation_closing_line_trades_get",
         "parameters": [
           {

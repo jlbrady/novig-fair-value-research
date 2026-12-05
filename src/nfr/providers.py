@@ -430,3 +430,19 @@ class OddsAPI:
         for f in failures:
             self.store.append("normalized/rejections", f)
         return quotes
+
+
+def main_line_of(quotes):
+    """Pinnacle's main line (text) recorded on a market's quotes at normalisation, or ``None``.
+
+    Every quote of a read carries its market's main line, alternates included, so a row priced
+    from an alternate still records where the main line stood (``nfr.trade_close`` line move).
+    """
+    return next(
+        (
+            str(q.provider_metadata["main_line"])
+            for q in quotes
+            if q.provider_metadata.get("main_line") not in (None, "None")
+        ),
+        None,
+    )
