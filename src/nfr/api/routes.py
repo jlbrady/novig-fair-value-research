@@ -941,10 +941,12 @@ def trade_closing_line_report(
     strategy_id: str | None = None,
     venue: Annotated[str | None, Query(pattern="^(kalshi|novig|prophetx|all)$")] = None,
 ) -> TradeClosingLineReportDTO:
-    """Closing-line value of the paper trades themselves (``clv-trades-v2``).
+    """Closing-line value of the paper trades themselves (``clv-trades-v3``).
 
-    Each simulated fill is scored against the last valid reference before its event starts,
-    split by strategy version, entry audit and line source. Evidence, not realised P&L.
+    Each simulated fill is scored against Pinnacle's close of its own line (exact, else the
+    venue observation, else converted from the closing ladder: ``close_source``), split by
+    strategy version, entry audit, line source, close source and entry lead. Evidence, not
+    realised P&L.
     """
 
     resolved = _environment(environment or default_environment())

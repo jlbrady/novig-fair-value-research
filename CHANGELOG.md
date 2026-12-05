@@ -6,6 +6,27 @@ same version number when the two ship together.
 
 ## Unreleased
 
+### Added (closing value for every paper trade, owner request, 2026-12-05)
+
+- The runner keeps Pinnacle's latest ladder (moneyline, spread, total) of every game in the
+  hour before it starts (`reference_ladders`) from the reads it already makes, and scores each
+  started paper trade once (`trade_closes`, `nfr.trade_close`): `exact` when the closing ladder
+  quotes the trade's line, `converted` when it does not (`nfr.line_conversion`), else `none`
+  with the reason. A third of finished spread/total trades had no close because their line had
+  moved onto an untimestamped Pinnacle alternate the pricer rightly ignores; the venue market
+  no longer needs to be read near the start either.
+- Points → probability conversion (`config/line_conversion.json`, `line-conversion-v1`): a
+  weighted discrete normal per league and market type (sigma scales with the game total;
+  key-number weights such as NFL 3 and 7; no ties on spreads), fitted on ~650k saved Pinnacle
+  ladder lines (`research/extract_ladders.py`, `research/fit_line_conversion.py`) and
+  validated 5-fold by game with the production code; each league converts only within the
+  distance it validated at.
+- Observations record Pinnacle's main line (`allowances.main_line`), so each trade's line move
+  from entry to close is measured. `/evaluation/closing-line/trades` is `clv-trades-v3`:
+  `close_source`, `line_move`, `entry_lead`, and `by_close_source` / `by_entry_lead` splits.
+- `research/backfill_trade_closes.py` scores earlier trades by replaying saved Owls reads
+  through the production normaliser (zero requests).
+
 ### Changed (live bet size $1 → $10, owner request, 2026-12-04)
 
 - `nfr.live.limits.LIVE_STAKE` is now $10 of contract cost per order (fees on top) on every

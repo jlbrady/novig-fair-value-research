@@ -24,6 +24,7 @@ from typing import Any
 
 from nfr.budget import BudgetExceeded
 from nfr.fair_value import estimate
+from nfr.providers import main_line_of
 from nfr.sports import settlement_policy
 from nfr.three_way import is_three_way_league
 from nfr.venues import NOVIG, PROPHETX
@@ -478,6 +479,8 @@ def novig_rows(
                         else None,
                         "scoring_version": SCORING_VERSION,
                         "line_source": line_source,
+                        # Where Pinnacle\'s main line stood at this read (nfr.trade_close line move).
+                        "main_line": main_line_of(quotes),
                         "evaluated_quantity": str(quantity) if quantity is not None else None,
                         "fee_per_contract": str(fee.per_contract) if fee else None,
                         "fee_basis": fee.basis if fee else None,
@@ -742,6 +745,8 @@ def prophetx_rows(
                     "scored_after_receipt": bool(latest_receipt <= now) if latest_receipt else None,
                     "scoring_version": SCORING_VERSION,
                     "line_source": line_source,
+                    # Where Pinnacle\'s main line stood at this read (nfr.trade_close line move).
+                    "main_line": main_line_of(quotes),
                     "evaluated_quantity": str(quantity) if quantity is not None else None,
                     "fee_per_contract": str(fee.per_contract) if fee else None,
                     "fee_basis": fee.basis if fee else None,

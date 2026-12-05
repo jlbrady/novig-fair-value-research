@@ -1,0 +1,585 @@
+{
+ "fitted_at": "2026-12-05T06:14:23+00:00",
+ "ladder_reads": {
+  "first": "2026-09-17T06:18:51.694000+00:00",
+  "last": "2026-12-05T05:41:27.498000+00:00",
+  "snapshots": 199811
+ },
+ "method": "weighted discrete normal; sigma = a + b * game total; key-number weights w(k) (|k| for spreads, no ties); validated 5-fold by game with the production code; max_points = furthest distance before the first band (with >= 100 held-out pairs) whose mean absolute error exceeds 0.02 or whose bias exceeds 0.005",
+ "models": {
+  "NBA:SPREAD": {
+   "a": 10.5317,
+   "b": -0.000567,
+   "fitted_games": 62,
+   "fitted_pairs": 12604,
+   "max_points": 2,
+   "sigma": 10.5906,
+   "validation": {
+    "0-1": {
+     "bias": 0.00012,
+     "games": 62,
+     "mean_abs_error": 0.00239,
+     "pairs": 1483,
+     "unconverted_mean_abs_error": 0.03989
+    },
+    "1-2": {
+     "bias": -0.00024,
+     "games": 61,
+     "mean_abs_error": 0.00446,
+     "pairs": 1342,
+     "unconverted_mean_abs_error": 0.07368
+    },
+    "2-3.5": {
+     "bias": 0.00723,
+     "games": 14,
+     "mean_abs_error": 0.02783,
+     "pairs": 60,
+     "unconverted_mean_abs_error": 0.05698
+    },
+    "3.5-7": {
+     "bias": 0.01115,
+     "games": 14,
+     "mean_abs_error": 0.0335,
+     "pairs": 115,
+     "unconverted_mean_abs_error": 0.08375
+    }
+   },
+   "weights": {
+    "10": 1.021,
+    "11": 0.912,
+    "12": 0.913,
+    "13": 1.03,
+    "14": 0.897,
+    "15": 1.022,
+    "16": 0.904,
+    "17": 0.901,
+    "2": 0.904,
+    "3": 1.012,
+    "4": 1.035,
+    "5": 0.913,
+    "6": 0.9,
+    "7": 0.91,
+    "8": 1.03,
+    "9": 1.018
+   }
+  },
+  "NBA:TOTAL": {
+   "a": 15.8291,
+   "b": 0.007135,
+   "fitted_games": 61,
+   "fitted_pairs": 12077,
+   "max_points": 2,
+   "sigma": 17.4158,
+   "validation": {
+    "0-1": {
+     "bias": 0.00013,
+     "games": 60,
+     "mean_abs_error": 0.00099,
+     "pairs": 1513,
+     "unconverted_mean_abs_error": 0.02301
+    },
+    "1-2": {
+     "bias": 9e-05,
+     "games": 60,
+     "mean_abs_error": 0.00148,
+     "pairs": 1482,
+     "unconverted_mean_abs_error": 0.04557
+    },
+    "2-3.5": {
+     "bias": 0.00349,
+     "games": 3,
+     "mean_abs_error": 0.00798,
+     "pairs": 4,
+     "unconverted_mean_abs_error": 0.06083
+    },
+    "3.5-7": {
+     "bias": 0.01688,
+     "games": 1,
+     "mean_abs_error": 0.01688,
+     "pairs": 1,
+     "unconverted_mean_abs_error": 0.07527
+    }
+   },
+   "weights": {
+    "205": 0.977,
+    "206": 0.963,
+    "207": 0.98,
+    "208": 0.997,
+    "211": 1.017,
+    "212": 0.992,
+    "213": 1.024,
+    "214": 1.024,
+    "215": 0.973,
+    "216": 0.975,
+    "217": 0.97,
+    "218": 1.011,
+    "219": 0.984,
+    "220": 0.988,
+    "221": 1.007,
+    "222": 1.016,
+    "223": 1.016,
+    "224": 0.984,
+    "225": 1.011,
+    "226": 1.0,
+    "227": 0.996,
+    "228": 0.985,
+    "229": 0.979,
+    "230": 0.986,
+    "231": 1.028,
+    "232": 0.969,
+    "233": 1.012,
+    "234": 1.022,
+    "235": 1.022,
+    "236": 0.988,
+    "237": 0.998,
+    "238": 1.007,
+    "239": 0.999,
+    "240": 0.992,
+    "241": 0.998,
+    "242": 0.942,
+    "243": 0.987
+   }
+  },
+  "NCAAB:SPREAD": {
+   "a": 8.9047,
+   "b": -0.000407,
+   "fitted_games": 78,
+   "fitted_pairs": 10365,
+   "max_points": 2,
+   "sigma": 9.0568,
+   "validation": {
+    "0-1": {
+     "bias": -0.00021,
+     "games": 76,
+     "mean_abs_error": 0.00307,
+     "pairs": 1648,
+     "unconverted_mean_abs_error": 0.04667
+    },
+    "1-2": {
+     "bias": 0.00057,
+     "games": 70,
+     "mean_abs_error": 0.00657,
+     "pairs": 1260,
+     "unconverted_mean_abs_error": 0.08577
+    },
+    "2-3.5": {
+     "bias": -0.01447,
+     "games": 14,
+     "mean_abs_error": 0.03592,
+     "pairs": 92,
+     "unconverted_mean_abs_error": 0.05875
+    }
+   },
+   "weights": {
+    "10": 0.875,
+    "11": 0.876,
+    "12": 1.022,
+    "13": 1.072,
+    "14": 0.858,
+    "2": 1.026,
+    "23": 0.967,
+    "24": 0.971,
+    "25": 0.977,
+    "26": 0.958,
+    "3": 1.031,
+    "30": 0.958,
+    "31": 0.968,
+    "32": 0.977,
+    "33": 0.958,
+    "37": 1.066,
+    "38": 1.019,
+    "4": 1.025,
+    "5": 0.875,
+    "6": 1.049,
+    "7": 0.882,
+    "8": 1.022,
+    "9": 1.051
+   }
+  },
+  "NCAAB:TOTAL": {
+   "a": 16.0502,
+   "b": -0.003946,
+   "fitted_games": 73,
+   "fitted_pairs": 14728,
+   "max_points": 2,
+   "sigma": 15.4359,
+   "validation": {
+    "0-1": {
+     "bias": 2e-05,
+     "games": 71,
+     "mean_abs_error": 0.00198,
+     "pairs": 1561,
+     "unconverted_mean_abs_error": 0.02642
+    },
+    "1-2": {
+     "bias": 0.00019,
+     "games": 67,
+     "mean_abs_error": 0.00324,
+     "pairs": 1439,
+     "unconverted_mean_abs_error": 0.05027
+    }
+   },
+   "weights": {
+    "128": 0.886,
+    "129": 0.975,
+    "130": 1.154,
+    "131": 1.008,
+    "132": 0.931,
+    "133": 0.99,
+    "134": 1.062,
+    "135": 0.957,
+    "136": 0.892,
+    "137": 0.925,
+    "138": 0.989,
+    "139": 0.989,
+    "140": 0.949,
+    "141": 1.003,
+    "142": 0.985,
+    "143": 0.985,
+    "144": 0.96,
+    "145": 1.003,
+    "146": 1.034,
+    "147": 0.984,
+    "148": 0.946,
+    "149": 0.917,
+    "150": 0.993,
+    "151": 0.985,
+    "152": 0.95,
+    "153": 0.953,
+    "154": 0.941,
+    "155": 0.948,
+    "156": 1.074,
+    "157": 0.896,
+    "158": 1.065,
+    "159": 1.052,
+    "160": 0.948,
+    "161": 0.919,
+    "162": 1.029,
+    "163": 1.038,
+    "164": 0.948,
+    "165": 1.047,
+    "166": 1.146,
+    "167": 1.03,
+    "168": 0.839
+   }
+  },
+  "NCAAF:SPREAD": {
+   "a": 11.913,
+   "b": 0.006336,
+   "fitted_games": 124,
+   "fitted_pairs": 45536,
+   "max_points": 2,
+   "sigma": 11.6619,
+   "validation": {
+    "0-1": {
+     "bias": 0.00017,
+     "games": 103,
+     "mean_abs_error": 0.00399,
+     "pairs": 1502,
+     "unconverted_mean_abs_error": 0.0392
+    },
+    "1-2": {
+     "bias": 0.00011,
+     "games": 103,
+     "mean_abs_error": 0.00552,
+     "pairs": 1461,
+     "unconverted_mean_abs_error": 0.06891
+    },
+    "2-3.5": {
+     "bias": 0.02173,
+     "games": 6,
+     "mean_abs_error": 0.02177,
+     "pairs": 37,
+     "unconverted_mean_abs_error": 0.04554
+    }
+   },
+   "weights": {
+    "10": 1.371,
+    "11": 0.751,
+    "12": 0.438,
+    "13": 0.868,
+    "14": 1.683,
+    "15": 0.53,
+    "16": 0.579,
+    "17": 1.628,
+    "18": 0.809,
+    "19": 0.491,
+    "2": 0.604,
+    "20": 0.846,
+    "21": 1.552,
+    "22": 0.562,
+    "23": 0.838,
+    "24": 1.223,
+    "25": 0.518,
+    "26": 0.558,
+    "27": 1.101,
+    "3": 2.234,
+    "4": 0.942,
+    "5": 0.729,
+    "6": 1.058,
+    "7": 1.947,
+    "8": 0.543,
+    "9": 0.525
+   }
+  },
+  "NCAAF:TOTAL": {
+   "a": 11.2526,
+   "b": 0.039298,
+   "fitted_games": 109,
+   "fitted_pairs": 49548,
+   "max_points": 2,
+   "sigma": 13.2437,
+   "validation": {
+    "0-1": {
+     "bias": -8e-05,
+     "games": 90,
+     "mean_abs_error": 0.0028,
+     "pairs": 1421,
+     "unconverted_mean_abs_error": 0.03112
+    },
+    "1-2": {
+     "bias": -0.00032,
+     "games": 93,
+     "mean_abs_error": 0.00457,
+     "pairs": 1578,
+     "unconverted_mean_abs_error": 0.05872
+    },
+    "2-3.5": {
+     "bias": -0.01432,
+     "games": 1,
+     "mean_abs_error": 0.01432,
+     "pairs": 1,
+     "unconverted_mean_abs_error": 0.0874
+    }
+   },
+   "weights": {
+    "36": 0.875,
+    "37": 0.968,
+    "38": 1.221,
+    "39": 0.901,
+    "40": 1.01,
+    "41": 1.041,
+    "42": 1.021,
+    "43": 1.024,
+    "44": 1.033,
+    "45": 1.0,
+    "46": 0.986,
+    "47": 0.989,
+    "48": 0.977,
+    "49": 0.897,
+    "50": 0.9,
+    "51": 0.981,
+    "52": 1.03,
+    "53": 0.985,
+    "54": 0.972,
+    "55": 0.965,
+    "56": 0.962,
+    "57": 1.003,
+    "58": 1.02,
+    "59": 0.966,
+    "60": 0.923,
+    "61": 0.953,
+    "62": 0.947,
+    "63": 0.831,
+    "64": 0.935,
+    "65": 1.024,
+    "66": 1.042,
+    "67": 0.894,
+    "68": 0.936,
+    "69": 0.968,
+    "70": 1.029,
+    "71": 1.03,
+    "72": 0.945,
+    "73": 1.181,
+    "74": 0.966,
+    "75": 0.885
+   }
+  },
+  "NFL:SPREAD": {
+   "a": 9.867,
+   "b": 0.029575,
+   "fitted_games": 37,
+   "fitted_pairs": 25117,
+   "max_points": 14,
+   "sigma": 11.3524,
+   "validation": {
+    "0-1": {
+     "bias": 0.00052,
+     "games": 31,
+     "mean_abs_error": 0.00418,
+     "pairs": 1072,
+     "unconverted_mean_abs_error": 0.04574
+    },
+    "1-2": {
+     "bias": 0.00133,
+     "games": 32,
+     "mean_abs_error": 0.00564,
+     "pairs": 921,
+     "unconverted_mean_abs_error": 0.08052
+    },
+    "2-3.5": {
+     "bias": -0.00159,
+     "games": 4,
+     "mean_abs_error": 0.00551,
+     "pairs": 15,
+     "unconverted_mean_abs_error": 0.11079
+    },
+    "3.5-7": {
+     "bias": 0.00409,
+     "games": 28,
+     "mean_abs_error": 0.01588,
+     "pairs": 722,
+     "unconverted_mean_abs_error": 0.18045
+    },
+    "7-14": {
+     "bias": -0.00041,
+     "games": 17,
+     "mean_abs_error": 0.01822,
+     "pairs": 270,
+     "unconverted_mean_abs_error": 0.25786
+    }
+   },
+   "weights": {
+    "10": 1.215,
+    "11": 0.942,
+    "12": 0.499,
+    "13": 0.55,
+    "2": 0.716,
+    "3": 2.309,
+    "4": 0.942,
+    "5": 0.688,
+    "6": 1.078,
+    "7": 1.741,
+    "8": 0.692,
+    "9": 0.477
+   }
+  },
+  "NFL:TOTAL": {
+   "a": 11.7728,
+   "b": 0.003977,
+   "fitted_games": 37,
+   "fitted_pairs": 23441,
+   "max_points": 2,
+   "sigma": 11.671,
+   "validation": {
+    "0-1": {
+     "bias": 0.00027,
+     "games": 34,
+     "mean_abs_error": 0.00203,
+     "pairs": 1020,
+     "unconverted_mean_abs_error": 0.03556
+    },
+    "1-2": {
+     "bias": -1e-05,
+     "games": 30,
+     "mean_abs_error": 0.00145,
+     "pairs": 957,
+     "unconverted_mean_abs_error": 0.06784
+    },
+    "3.5-7": {
+     "bias": -0.00502,
+     "games": 31,
+     "mean_abs_error": 0.021,
+     "pairs": 1022,
+     "unconverted_mean_abs_error": 0.20368
+    },
+    "7-14": {
+     "bias": -0.05882,
+     "games": 1,
+     "mean_abs_error": 0.05882,
+     "pairs": 1,
+     "unconverted_mean_abs_error": 0.19208
+    }
+   },
+   "weights": {
+    "35": 0.963,
+    "36": 1.064,
+    "37": 0.993,
+    "38": 1.044,
+    "39": 1.024,
+    "40": 1.012,
+    "41": 1.06,
+    "42": 0.986,
+    "43": 1.061,
+    "44": 1.04,
+    "45": 0.987,
+    "46": 1.05,
+    "47": 0.992,
+    "48": 1.041,
+    "49": 1.055,
+    "50": 0.977,
+    "51": 1.092,
+    "52": 1.038,
+    "53": 0.995,
+    "54": 1.058,
+    "55": 1.074,
+    "56": 0.95
+   }
+  },
+  "NHL:SPREAD": {
+   "a": 2.6295,
+   "b": 0.055,
+   "fitted_games": 85,
+   "fitted_pairs": 16736,
+   "max_points": 1,
+   "sigma": 2.9129,
+   "validation": {
+    "0-1": {
+     "bias": -0.00234,
+     "games": 80,
+     "mean_abs_error": 0.00747,
+     "pairs": 1071,
+     "unconverted_mean_abs_error": 0.10939
+    },
+    "2-3.5": {
+     "bias": -0.02697,
+     "games": 80,
+     "mean_abs_error": 0.10271,
+     "pairs": 1095,
+     "unconverted_mean_abs_error": 0.40105
+    },
+    "3.5-7": {
+     "bias": -0.01788,
+     "games": 69,
+     "mean_abs_error": 0.0751,
+     "pairs": 834,
+     "unconverted_mean_abs_error": 0.48968
+    }
+   },
+   "weights": {
+    "2": 0.892
+   }
+  },
+  "NHL:TOTAL": {
+   "a": 3.8553,
+   "b": -0.167809,
+   "fitted_games": 61,
+   "fitted_pairs": 7833,
+   "max_points": 1,
+   "sigma": 2.9036,
+   "validation": {
+    "0-1": {
+     "bias": 0.00119,
+     "games": 61,
+     "mean_abs_error": 0.01519,
+     "pairs": 2462,
+     "unconverted_mean_abs_error": 0.15583
+    },
+    "2-3.5": {
+     "bias": 0.00818,
+     "games": 28,
+     "mean_abs_error": 0.00942,
+     "pairs": 538,
+     "unconverted_mean_abs_error": 0.37595
+    }
+   },
+   "weights": {
+    "5": 1.728,
+    "6": 0.749,
+    "7": 1.403
+   }
+  }
+ },
+ "source": "Pinnacle ladders from saved Owls payloads (research/extract_ladders.py)",
+ "version": "line-conversion-v1-2026-12-05"
+}

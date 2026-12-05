@@ -1,0 +1,162 @@
+"""Points -> probability: Pinnacle's probability for a spread or total line it does not quote.
+
+Used only to score a paper trade's close (``nfr.trade_close``) when the trade's own line has
+left Pinnacle's closing ladder. Nothing prices, sizes or places a trade with it.
+
+Model (``config/line_conversion.json``, fitted by ``research/fit_line_conversion.py`` on
+Pinnacle's own ladders and validated out of sample, by game, in that file):
+
+* The outcome X is a whole number: the home margin for a spread, the game total for a total.
+  A line is a half-point threshold x; a spread's HOME side at home point ``s`` wins when
+  ``X > -s``, a total's OVER at ``t`` when ``X > t``.
+* P(X = k) is proportional to ``exp(-((k - mu) / sigma)^2 / 2) * w(k)``. ``sigma = a + b *
+  game total`` per league and market type; ``w`` are key-number weights read from Pinnacle's
+  adjacent lines (NFL 3 and 7, ...), keyed by ``|k|`` for spreads; a spread has no ties
+  (``w(0) = 0``).
+* ``mu`` is solved so the anchor line (a line Pinnacle does quote) has its de-vigged
+  probability; the target line's probability is then read off the same distribution.
+
+Pure standard library: the production image has no numpy.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from decimal import Decimal
+from functools import lru_cache
+from pathlib import Path
+
+CONFIG = Path("config/line_conversion.json")
+SIGMA_BOUNDS = (0.3, 60.0)
+# The distribution is summed over mu +/- this many sigmas.
+SPAN_SIGMAS = 9
+BISECTION_STEPS = 80
+
+
+@lru_cache(maxsize=1)
+def _config(path: str = str(CONFIG)) -> dict:
+    return json.loads(Path(path).read_text())
+
+
+def version(path: Path = CONFIG) -> str:
+    return _config(str(path))["version"]
+
+
+def threshold(market_type: str, strike: Decimal) -> float:
+    """The outcome threshold x of a line: P(HOME / OVER wins) = P(X > x)."""
+
+    return -float(strike) if market_type == "SPREAD" else float(strike)
+
+
+def sigma_for(params: dict, game_total: Decimal | float | None) -> float:
+    if game_total is None:
+        sigma = float(params["sigma"])
+    else:
+        sigma = float(params["a"]) + float(params["b"]) * float(game_total)
+    return min(max(sigma, SIGMA_BOUNDS[0]), SIGMA_BOUNDS[1])
+
+
+def _weight(params: dict, spread: bool, k: int) -> float:
+    if spread and k == 0:
+        return 0.0
+    weights = params.get("weights") or {}
+    return float(weights.get(str(abs(k) if spread else k), 1.0))
+
+
+def survival(x: float, mu: float, sigma: float, params: dict, spread: bool) -> float:
+    """P(X > x) under the weighted discrete normal."""
+
+    low = math.floor(mu - SPAN_SIGMAS * sigma)
+    high = math.ceil(mu + SPAN_SIGMAS * sigma)
+    if not spread:
+        # A total is never negative: with mu far below zero the mass piles up at 0.
+        low = max(low, 0)
+        high = max(high, low + 1)
+    # Relative to the largest exponent, so a centre far outside the range never underflows.
+    exponents = [(k, -0.5 * ((k - mu) / sigma) ** 2) for k in range(low, high + 1)]
+    peak = max(exponent for _, exponent in exponents)
+    above = total = 0.0
+    for k, exponent in exponents:
+        mass = math.exp(exponent - peak) * _weight(params, spread, k)
+        total += mass
+        if k > x:
+            above += mass
+    return above / total if total > 0 else math.nan
+
+
+def solve_mu(x0: float, s0: float, sigma: float, params: dict, spread: bool) -> float | None:
+    """The centre that gives the anchor line probability ``s0``; ``None`` if unreachable."""
+
+    low, high = x0 - 12 * sigma, x0 + 12 * sigma
+    if (
+        not survival(x0, low, sigma, params, spread)
+        < s0
+        < survival(x0, high, sigma, params, spread)
+    ):
+        return None
+    for _ in range(BISECTION_STEPS):
+        mid = (low + high) / 2
+        if survival(x0, mid, sigma, params, spread) < s0:
+            low = mid
+        else:
+            high = mid
+    return (low + high) / 2
+
+
+def model_for(league: str, market_type: str, config: dict | None = None) -> dict | None:
+    models = (config or _config())["models"]
+    return models.get(f"{str(league).upper()}:{market_type}")
+
+
+def convert_probability(
+    params: dict,
+    market_type: str,
+    *,
+    anchor_strike: Decimal,
+    anchor_probability: float,
+    target_strike: Decimal,
+    game_total: Decimal | float | None,
+) -> float | None:
+    """HOME / OVER probability at ``target_strike`` given it at ``anchor_strike``."""
+
+    spread = market_type == "SPREAD"
+    sigma = sigma_for(params, game_total)
+    mu = solve_mu(
+        threshold(market_type, anchor_strike), float(anchor_probability), sigma, params, spread
+    )
+    if mu is None:
+        return None
+    return survival(threshold(market_type, target_strike), mu, sigma, params, spread)
+
+
+def convert(
+    league: str,
+    market_type: str,
+    *,
+    anchor_strike: Decimal,
+    anchor_probability: Decimal,
+    target_strike: Decimal,
+    game_total: Decimal | None,
+    config: dict | None = None,
+) -> Decimal | None:
+    """Converted probability, or ``None`` without a validated model or beyond its range."""
+
+    if market_type not in ("SPREAD", "TOTAL"):
+        return None
+    params = model_for(league, market_type, config)
+    if params is None:
+        return None
+    if abs(Decimal(target_strike) - Decimal(anchor_strike)) > Decimal(str(params["max_points"])):
+        return None
+    value = convert_probability(
+        params,
+        market_type,
+        anchor_strike=Decimal(anchor_strike),
+        anchor_probability=float(anchor_probability),
+        target_strike=Decimal(target_strike),
+        game_total=game_total,
+    )
+    if value is None or not math.isfinite(value):
+        return None
+    return Decimal(str(round(value, 10)))

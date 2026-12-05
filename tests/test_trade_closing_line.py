@@ -118,7 +118,7 @@ def test_api_serves_trade_report(tmp_path, monkeypatch):
     routes._closing_line_memos.clear()
     routes._closing_line_errors.clear()
 
-    assert body["methodology_version"] == "clv-trades-v2"
+    assert body["methodology_version"] == "clv-trades-v3"
     [item] = body["items"]
     assert item["line_source"] == "main" and item["entry_audit"] == "clean"
     assert set(body["by_strategy_version"]) == {item["strategy_version"]}
