@@ -116,3 +116,26 @@ def test_settled_trades_use_the_kalshi_reference_side(tmp_path):
     c.commit()
     problems = {p["trade"] for p in audit_trades(path)["problems"]}
     assert problems == {"bad", "noref"}
+
+
+def test_a_team_whose_name_begins_the_opponents_is_still_named_exactly():
+    # Kalshi KXNCAAMBGAME-26DEC05CSUCOLO-COLO: a correct mapping the audit once flagged.
+    game = "the Colorado St. vs Colorado men's college basketball game"
+    colorado = row(league="NCAAB", home_team="Colorado", away_team="Colorado St")
+    assert checks(colorado, rule(f"If Colorado wins {game}")) == set()
+    assert "PROP" in checks(colorado, rule(f"If Colorado St. wins {game}"))
+    inverted = row(league="NCAAB", home_team="Colorado St", away_team="Colorado")
+    assert "PROP" in checks(inverted, rule(f"If Colorado wins {game}"))
+    spread = colorado | {"market_type": "SPREAD", "strike": "-6.5", "side": "AWAY"}
+    assert checks(spread, rule(f"If Colorado wins by more than 6.5 points in {game}")) == set()
+    assert "PROP" in checks(spread, rule(f"If Colorado St. wins by more than 6.5 points in {game}"))
+
+
+def test_pitt_is_pittsburgh_in_kalshi_rules():
+    # Kalshi KXNCAAMBTOTAL-26DEC05TARLPITT-148, a correct mapping the audit once flagged.
+    total = row(
+        league="NCAAB", market_type="TOTAL", strike="147.5", yes_side="OVER", side="OVER",
+        home_team="Pitt", away_team="Tarleton St",
+    )  # fmt: skip
+    text = "If over 147.5 total points are scored in the Tarleton St. vs Pittsburgh men's game"
+    assert checks(total, rule(text)) == set()
