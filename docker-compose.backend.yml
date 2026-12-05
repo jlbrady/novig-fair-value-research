@@ -69,7 +69,7 @@ services:
       - -lc
       - >-
         python scripts/init_db.py &&
-        exec kalshi-research runner-start --supervise --interval 60 --venues novig
+        exec kalshi-research runner-start --supervise --interval 60 --venues novig --prewarm-worker
         --worker "python -m research.board_census
         --polls 1 --owls-limit 6 --rest-limit 40 --max-minutes 5 --paper
         --venues novig,prophetx --novig-limit 20 --best"

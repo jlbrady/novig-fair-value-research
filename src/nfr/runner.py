@@ -43,6 +43,9 @@ AUTHORIZED_LIMITS: dict[str, int] = {"owls": 2_160, "kalshi_rest": 7_200, "webso
 # publishes no number for its public edge limit). Workers declare --novig-limit (e.g. 20).
 VENUE_LIMITS: dict[str, int] = {"novig_rest": 7_200}
 DEFAULT_INTERVAL_SECONDS = 60
+# Pre-started workers (``worker_cycle(prewarm=True)``): with this set, a worker that supports it
+# finishes its imports, then blocks until it reads "go" on stdin before doing anything else.
+WORKER_GO_ENV = "NFR_WORKER_WAIT_FOR_GO"
 DEFAULT_WINDOW_SECONDS = 6 * 3600
 OWLS_MONTHLY_ALLOWANCE = 300_000
 OWLS_PER_MINUTE_ALLOWANCE = 400
@@ -643,6 +646,7 @@ class Runner:
         *,
         cwd: Path | None = None,
         timeout: float | None = None,
+        prewarm: bool = False,
     ) -> Callable[[str, dict[str, int]], dict[str, Any]]:
         """Run one bounded worker while enforcing this runner's persistent budget.
 
@@ -650,6 +654,12 @@ class Runner:
         report its actual attempts as ``request_attempts`` or ``requests_used`` JSON; the
         unused reservation is then refunded. A missing report leaves the full reservation
         consumed, which is conservative by design.
+
+        ``prewarm`` (only for a worker that implements :data:`WORKER_GO_ENV`, i.e.
+        ``research.board_census``): the next cycle's worker is started as soon as this one
+        exits, so its imports are done before the cycle begins; it waits for ``go`` on stdin
+        and makes no request before it. The budget is still reserved first, then ``go`` sent:
+        the reservation always precedes every request.
         """
 
         command = list(argv)
@@ -668,7 +678,14 @@ class Runner:
             for provider, amount in reservations.items():
                 self.budget.reserve_amount(provider, amount)
 
-            returncode, stdout, stderr = self._run_worker_process(command, cwd, timeout)
+            prewarmed = self._take_prewarmed() if prewarm else None
+            try:
+                returncode, stdout, stderr = self._run_worker_process(
+                    command, cwd, timeout, process=prewarmed, go=prewarm
+                )
+            finally:
+                if prewarm:
+                    self._prewarmed = self._spawn_worker(command, cwd, go=True)
             if returncode != 0:
                 # The reservation intentionally remains spent: the worker may have made
                 # requests before failing, and under-counting is the unsafe direction.
@@ -704,26 +721,56 @@ class Runner:
 
         return cycle
 
+    @staticmethod
+    def _spawn_worker(command: Sequence[str], cwd: Path | None, *, go: bool) -> subprocess.Popen:
+        return subprocess.Popen(
+            list(command),
+            cwd=str(cwd) if cwd else None,
+            stdin=subprocess.PIPE if go else None,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env={**os.environ, WORKER_GO_ENV: "1"} if go else None,
+        )
+
+    def _take_prewarmed(self) -> subprocess.Popen | None:
+        process, self._prewarmed = getattr(self, "_prewarmed", None), None
+        if process is not None and process.poll() is not None:
+            process.communicate()  # it died while waiting (e.g. an import error): reap it
+            return None
+        return process
+
+    def _discard_prewarmed(self) -> None:
+        process, self._prewarmed = getattr(self, "_prewarmed", None), None
+        if process is not None and process.poll() is None:
+            process.kill()  # never sent "go": it has made no request
+            process.communicate()
+
     def _run_worker_process(
         self,
         command: Sequence[str],
         cwd: Path | None,
         timeout: float | None,
+        *,
+        process: subprocess.Popen | None = None,
+        go: bool = False,
     ) -> tuple[int, str, str]:
         """Wait for a worker while refreshing the heartbeat.
 
         ``subprocess.run`` offers no liveness hook, so a long capture looks like a dead
         runner to monitoring. Polling ``communicate`` lets the process remain the source of
-        truth while the heartbeat advances independently.
+        truth while the heartbeat advances independently. ``go``: the worker waits for a
+        ``go`` line (:data:`WORKER_GO_ENV`); ``process`` is one already started that way.
         """
 
-        process = subprocess.Popen(
-            list(command),
-            cwd=str(cwd) if cwd else None,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
+        if process is None:
+            process = self._spawn_worker(command, cwd, go=go)
+        if go:
+            try:
+                process.stdin.write("go\n")
+                process.stdin.flush()
+            except (BrokenPipeError, OSError):
+                pass  # it already exited; communicate() returns its status and output
         started = time.monotonic()
         while True:
             try:
@@ -744,6 +791,7 @@ class Runner:
         try:
             return self._run()
         finally:
+            self._discard_prewarmed()
             self.release_lock()
 
     def _run(self) -> dict[str, Any]:

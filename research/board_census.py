@@ -34,6 +34,7 @@ import argparse
 import asyncio
 import json
 import os
+import sys
 import threading
 import time
 from collections import Counter, defaultdict
@@ -91,7 +92,14 @@ DECISION = "DIAGNOSTIC_ONLY"
 SCORING_VERSION = "v3-robust-devig"
 # Simulated entry size; the fee is evaluated at stake / ask contracts.
 EVALUATION_STAKE = Decimal("10.00")
-KALSHI_DISCOVERY_INTERVAL_SECONDS = 1.1
+KALSHI_DISCOVERY_INTERVAL_SECONDS = 1.1  # pause after a failed page read
+# Series listings are read concurrently (2026-12-05 reaction-time work): 16 pages 1.1 s apart
+# took ~18 s of every cycle. At most this many requests are in flight, and their starts are
+# spaced so discovery stays at or below ~4 requests/s, well under the 12/s ceiling this
+# project keeps for Kalshi public reads (nfr.runner.KALSHI_REST_PER_SECOND_ALLOWANCE; Kalshi's
+# own Basic read budget is ~20/s). Pages within one series still follow the cursor in order.
+KALSHI_DISCOVERY_CONCURRENCY = 4
+KALSHI_DISCOVERY_SPACING_SECONDS = 0.25
 KALSHI_429_RETRY_DELAY_SECONDS = 2.0
 KALSHI_MAX_DISCOVERY_ATTEMPTS = 2
 KALSHI_MAX_PAGES_PER_SERIES = 4
@@ -828,6 +836,79 @@ async def _read_market_page(client, budget, ticker, cursor, index, errors, retri
     return None
 
 
+async def _discover_markets(
+    client,
+    budget,
+    series,
+    index,
+    errors,
+    retries,
+    *,
+    concurrency=KALSHI_DISCOVERY_CONCURRENCY,
+    spacing=KALSHI_DISCOVERY_SPACING_SECONDS,
+):
+    """Every active market of ``series``, in series order, reading series concurrently.
+
+    Follows each listing cursor (bug hunt H4: full college slates exceed one 1000-market page).
+    A further page is read only while reads remain for every series whose first page is not
+    yet read plus the settlement reserve, and at most KALSHI_MAX_PAGES_PER_SERIES pages; a
+    cut-short listing is reported.
+    """
+
+    loop = asyncio.get_running_loop()
+    gate = asyncio.Semaphore(max(1, concurrency))
+    next_start = [loop.time()]
+    first_pending = set(range(len(series)))
+    out_of_budget = object()
+
+    async def paced_page(position, ticker, cursor, page):
+        async with gate:
+            start = max(loop.time(), next_start[0])
+            next_start[0] = start + spacing
+            if start > loop.time():
+                await asyncio.sleep(start - loop.time())
+            # The budget check and _read_market_page's reservation run with no await between
+            # them, so concurrent series can never both take the last spare read.
+            if page:
+                remaining = budget.limits["kalshi_rest"] - budget.counts["kalshi_rest"]
+                if remaining <= ADAPTIVE_SETTLEMENT_RESERVE + len(first_pending):
+                    return out_of_budget
+            else:
+                first_pending.discard(position)
+            return await _read_market_page(client, budget, ticker, cursor, index, errors, retries)
+
+    async def one_series(position, ticker):
+        found, cursor = [], None
+        for page in range(KALSHI_MAX_PAGES_PER_SERIES):
+            payload = await paced_page(position, ticker, cursor, page)
+            if payload is out_of_budget:
+                errors.append(
+                    {
+                        "poll": index,
+                        "series": ticker,
+                        "error": "Kalshi discovery pagination incomplete: read budget",
+                    }
+                )
+                return found
+            if payload is None:
+                return found
+            found += [m for m in payload.get("markets", []) if m.get("status") == "active"]
+            cursor = payload.get("cursor") or None
+            if not cursor:
+                return found
+        errors.append(
+            {
+                "poll": index,
+                "series": ticker,
+                "error": "Kalshi discovery pagination incomplete: page cap",
+            }
+        )
+        return found
+
+    listed = await asyncio.gather(*(one_series(i, t) for i, t in enumerate(series)))
+    return [market for found in listed for market in found]
+
+
 def paper_candidate_rows(rows: list[dict]) -> list[int]:
     """Indexes of the rows the taker paper strategy could open (2026-12-02 latency review).
 
@@ -1389,6 +1470,8 @@ async def run(
     adaptive_runs = []
     paper_entries, settlements, maker_cycles, closes = [], [], [], []
     sweeps: list = []
+    # Seconds from each poll's start to each step's end (reaction-time work, 2026-12-05).
+    phase_marks: list[dict] = []
     step_errors: list[dict[str, Any]] = []
     owls_feed: dict[str, dict] = {}
     async with httpx.AsyncClient(timeout=15) as http:
@@ -1410,81 +1493,66 @@ async def run(
             scanned_leagues.extend(
                 league for league in poll_leagues if league not in scanned_leagues
             )
+            t0 = time.monotonic()
+            marks: dict[str, float] = {}
+            phase_marks.append(marks)
+
+            def mark(name: str, marks=marks, t0=t0) -> None:
+                marks[name] = round(time.monotonic() - t0, 2)
+
             quotes = []
             # Whole-number main lines: trade-close anchors only, never priced (nfr.trade_close).
             push_quotes = []
+            # Every league's budget is reserved first (in priority order, stopping at the first
+            # refusal, as before); the reads then run concurrently (~2 s -> ~0.4 s).
+            reserved_leagues = []
             for league in poll_leagues:
-                source = None
                 try:
                     budget.reserve("owls")
-                    league_request_counts[league] += 1
+                except BudgetExceeded:
+                    break
+                league_request_counts[league] += 1
+                reserved_leagues.append(league)
+
+            async def read_league(league):
+                source = None
+                try:
                     source = OwlsInsight(
                         settings.owls_insight_api_key.get_secret_value(),
                         census_config(league),
                         store,
                     )
-                    quotes += await source.record_once()
+                    return source, await source.record_once(), None
+                except (RuntimeError, ValueError) as failure:
+                    return source, None, failure
+
+            league_reads = await asyncio.gather(*(read_league(lg) for lg in reserved_leagues))
+            for league, (source, league_quotes, error) in zip(
+                reserved_leagues, league_reads, strict=True
+            ):
+                if error is None:
+                    quotes += league_quotes
                     push_quotes += getattr(source, "last_push_quotes", [])
                     provider_events[league] = source.last_provider_events
                     provider_failures[league] = source.last_failures
                     owls_feed[league] = owls_feed_entry(datetime.now(UTC).isoformat(), source)
-                except BudgetExceeded:
-                    break
-                except (RuntimeError, ValueError) as error:
+                else:
                     errors.append({"poll": index, "league": league, "error": str(error)[:80]})
                     owls_feed[league] = owls_feed_entry(
                         datetime.now(UTC).isoformat(), source, str(error)[:80]
                     )
-                finally:
-                    # Headers are captured even when the read itself failed (e.g. a 429 as
-                    # the quota runs out); the quota guard needs exactly those.
-                    if source is not None and getattr(source, "last_rate_limit", None):
-                        provider_rate_limits[league] = dict(source.last_rate_limit)
+                # Headers are captured even when the read itself failed (e.g. a 429 as the
+                # quota runs out); the quota guard needs exactly those.
+                if source is not None and getattr(source, "last_rate_limit", None):
+                    provider_rate_limits[league] = dict(source.last_rate_limit)
+            mark("owls")
             plan = adaptive_series_plan(quotes, poll_leagues, rest_limit)
             series = plan["series"]
             requested_series.extend(series)
             deferred_series_by_league = plan["deferred_by_league"]
             adaptive_runs.append(plan)
-            markets = []
-            for position, ticker in enumerate(series):
-                # Follow the listing cursor (bug hunt H4: full college slates exceed one
-                # 1000-market page). A further page is read only while reads remain for every
-                # series still to list plus the settlement reserve, and at most
-                # KALSHI_MAX_PAGES_PER_SERIES pages; a cut-short listing is reported.
-                page_cursor = None
-                for page in range(KALSHI_MAX_PAGES_PER_SERIES):
-                    if page and (
-                        budget.limits["kalshi_rest"] - budget.counts["kalshi_rest"]
-                        <= ADAPTIVE_SETTLEMENT_RESERVE + (len(series) - position - 1)
-                    ):
-                        errors.append(
-                            {
-                                "poll": index,
-                                "series": ticker,
-                                "error": "Kalshi discovery pagination incomplete: read budget",
-                            }
-                        )
-                        break
-                    payload = await _read_market_page(
-                        client, budget, ticker, page_cursor, index, errors, retries
-                    )
-                    if payload is None:
-                        break
-                    markets += [
-                        m for m in payload.get("markets", []) if m.get("status") == "active"
-                    ]
-                    page_cursor = payload.get("cursor") or None
-                    await asyncio.sleep(KALSHI_DISCOVERY_INTERVAL_SECONDS)
-                    if not page_cursor:
-                        break
-                else:
-                    errors.append(
-                        {
-                            "poll": index,
-                            "series": ticker,
-                            "error": "Kalshi discovery pagination incomplete: page cap",
-                        }
-                    )
+            markets = await _discover_markets(client, budget, series, index, errors, retries)
+            mark("kalshi")
             # Ask the executor for this cycle's Novig board now: it is read while the Kalshi
             # rows below are scored and saved, then waited for in _start_venue_reads.
             board_requested_at = None
@@ -1498,10 +1566,12 @@ async def run(
             all_quotes += quotes
             scored_at = datetime.now(UTC)
             rows = dislocation_rows(pairs, markets, scored_at, risk, strategy, multipliers)
+            mark("scored")
             for row in rows:
                 row["poll_started_at"] = started.isoformat()
             all_rows += rows
             await asyncio.to_thread(append_rows, rows)
+            mark("rows_written")
             # Start the venue reads now (ProphetX rows, then Novig for the candidate games
             # first) so they run while the Kalshi rows are stored (latency, 2026-12-03).
             prep = best_step = None
@@ -1523,11 +1593,13 @@ async def run(
                     http, budget, pairs, rows, scored_at, risk, venues, best, database_url,
                     errors, venue_runs, best_runs, step_errors, index, prep,
                 )  # fmt: skip
+                mark("venue_prep")
             fast_rows: set[int] = set()
             if persist and paper:
                 fast_rows = await _fast_paper_step(
                     rows, database_url, scored_at, paper_entries, errors, index
                 )
+                mark("paper_fast")
             # The best-venue strategy (mirrored by the live executor) decides its candidate
             # games first: their Kalshi rows are stored on their own, then the bulk store runs
             # in short batches *alongside* the first pass, so neither waits for the other
@@ -1539,6 +1611,7 @@ async def run(
                 except Exception as error:  # noqa: BLE001 - the bulk store takes the rows
                     message = f"{type(error).__name__}: {str(error)[:160]}"
                     step_errors.append({"poll": index, "step": "persist", "error": message})
+                mark("candidates_stored")
             if persist:
                 done = best_step.stored_candidates if best_step is not None else None
                 store_task = asyncio.create_task(
@@ -1556,6 +1629,7 @@ async def run(
                 except Exception as error:  # noqa: BLE001 - phase 2 still runs
                     message = f"{type(error).__name__}: {str(error)[:160]}"
                     step_errors.append({"poll": index, "step": "best", "error": message})
+                mark("best_first_pass")
             if persist:
                 # Each step has its own failure boundary (bug hunt H2): one failing step is
                 # recorded in ``step_errors`` (the runner counts the cycle as failed) and never
@@ -1569,6 +1643,7 @@ async def run(
                     message = f"{type(error).__name__}: {str(error)[:160]}"
                     stored.append({"error": message})
                     step_errors.append({"poll": index, "step": "persist", "error": message})
+                mark("stored")
                 # Then every other game, right after the bulk store: the sweep, the full Kalshi
                 # paper pass and the maker step don't feed it and used to delay it by ~10 s.
                 if best_step is not None:
@@ -1576,6 +1651,7 @@ async def run(
                         await best_step.phase_two(stored_summary)
                     finally:
                         prep.cancel()
+                    mark("best_second_pass")
                 # Lines that stop being observed (a withdrawn Pinnacle alternate, a market
                 # that delists) never get a row that moves them out of "active", and nothing
                 # else expires opportunities whose event has started. Sweep both every cycle.
@@ -1635,6 +1711,7 @@ async def run(
                             message = f"{type(error).__name__}: {str(error)[:160]}"
                             maker_cycles.append({"error": message})
                             step_errors.append({"poll": index, "step": "maker", "error": message})
+                    mark("paper_full_and_maker")
                 if paper:
                     from nfr.paper_best import BEST_STRATEGY_ID
 
@@ -1694,6 +1771,7 @@ async def run(
                         message = f"{type(error).__name__}: {str(error)[:160]}"
                         closes.append({"error": message})
                         step_errors.append({"poll": index, "step": "close", "error": message})
+            mark("done")
             if index + 1 < polls:
                 await asyncio.sleep(interval)
     # Retain urgency hints for leagues deferred this cycle; replace hints for every
@@ -1749,7 +1827,9 @@ async def run(
         "fair_value_risk": risk.model_dump(mode="json"),
         "errors": errors,
         "retries": retries,
-        "discovery_pacing_seconds": KALSHI_DISCOVERY_INTERVAL_SECONDS,
+        "discovery_concurrency": KALSHI_DISCOVERY_CONCURRENCY,
+        "discovery_spacing_seconds": KALSHI_DISCOVERY_SPACING_SECONDS,
+        "phase_seconds": phase_marks,
         "coverage_by_league": coverage_by_league(
             scanned_leagues,
             all_quotes,
@@ -1808,7 +1888,34 @@ async def run(
     return summary
 
 
+def wait_for_go() -> bool:
+    """Pre-started by the runner (``nfr.runner.WORKER_GO_ENV``): load what a cycle imports
+    lazily, then wait for "go" on stdin. Nothing before "go" makes a request. Returns False
+    (exit quietly) if the runner closes stdin instead, e.g. when it stops."""
+
+    import importlib
+
+    for module in (
+        "nfr.paper_best",
+        "nfr.paper_demo",
+        "nfr.paper_maker",
+        "nfr.persistence",
+        "nfr.services.record",
+        "nfr.trade_close",
+        "nfr.venues.fees",
+        "nfr.venues.novig",
+        "nfr.venues.prophetx",
+        "research.venue_census",
+    ):
+        importlib.import_module(module)
+    return sys.stdin.readline().strip() == "go"
+
+
 def main(argv=None):
+    from nfr.runner import WORKER_GO_ENV
+
+    if os.environ.get(WORKER_GO_ENV) == "1" and not wait_for_go():
+        return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--polls", type=int, default=1)
     parser.add_argument("--interval", type=float, default=60.0)

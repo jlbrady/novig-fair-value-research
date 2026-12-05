@@ -53,6 +53,14 @@ def main():
     )
     rs.add_argument("--cycle-timeout", type=float, default=3600.0)
     rs.add_argument(
+        "--prewarm-worker",
+        action="store_true",
+        help=(
+            "start the next cycle's worker as soon as one exits; it waits for 'go' before any "
+            "request (only for research.board_census, which implements the wait)"
+        ),
+    )
+    rs.add_argument(
         "--venues",
         default="",
         help="paper-only venues whose request budget line to add, e.g. novig (default none)",
@@ -148,6 +156,7 @@ def main():
                 shlex.split(args.worker),
                 cwd=Path.cwd(),
                 timeout=args.cycle_timeout,
+                prewarm=args.prewarm_worker,
             )
         print(dumps(runner.run()))
         return
