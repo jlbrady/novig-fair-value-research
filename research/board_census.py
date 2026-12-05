@@ -93,16 +93,18 @@ SCORING_VERSION = "v3-robust-devig"
 # Simulated entry size; the fee is evaluated at stake / ask contracts.
 EVALUATION_STAKE = Decimal("10.00")
 KALSHI_DISCOVERY_INTERVAL_SECONDS = 1.1  # pause after a failed page read
-# Series listings are read concurrently (2026-12-05 reaction-time work; owner decision: all at
-# once, 20 ms apart). 16-17 pages 1.1 s apart took ~18 s of every cycle; now every series' first
-# page starts within ~0.3 s (a burst of ~17 requests, above the 12/s ceiling this project kept
-# for Kalshi public reads, nfr.runner.KALSHI_REST_PER_SECOND_ALLOWANCE, by owner decision; well
-# inside Kalshi's Basic read bucket of ~60 requests refilling at ~20/s). Further pages follow
-# each series' cursor in order. Safety net: once any listing in the cycle is answered 429, the
-# remaining starts in that cycle are spaced KALSHI_DISCOVERY_FALLBACK_SPACING_SECONDS apart
-# (the 429 itself is retried once after 2 s, as before).
+# Series listings are read concurrently (2026-12-05 reaction-time work; owner decision: the safe
+# maximum in parallel, minimum safe spacing, under Kalshi's limit). Kalshi's Basic read budget
+# is a token bucket of ~20 default-cost requests/s (200 tokens/s, 10 per request) holding up to
+# 3 s (~60 requests). Starts 50 ms apart are exactly 20/s, so discovery stays under the limit
+# even when the bucket is empty; no cap on requests in flight (a cycle lists ~17 pages: 14
+# series plus a few second pages). This is above the 12/s ceiling this project kept for Kalshi
+# public reads (nfr.runner.KALSHI_REST_PER_SECOND_ALLOWANCE), by owner decision. Further pages
+# follow each series' cursor in order. Safety net: once any listing in the cycle is answered
+# 429, the remaining starts in that cycle are spaced KALSHI_DISCOVERY_FALLBACK_SPACING_SECONDS
+# apart (the 429 itself is retried once after 2 s, as before).
 KALSHI_DISCOVERY_CONCURRENCY = 32
-KALSHI_DISCOVERY_SPACING_SECONDS = 0.02
+KALSHI_DISCOVERY_SPACING_SECONDS = 0.05
 KALSHI_DISCOVERY_FALLBACK_SPACING_SECONDS = 0.25
 KALSHI_429_RETRY_DELAY_SECONDS = 2.0
 KALSHI_MAX_DISCOVERY_ATTEMPTS = 2

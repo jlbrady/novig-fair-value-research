@@ -125,9 +125,11 @@ async def test_after_a_429_the_rest_of_the_cycle_is_spaced_out(monkeypatch):
     assert min(gaps[-3:]) >= 0.09  # spaced out once the 429 was seen
 
 
-async def test_by_default_every_first_page_starts_within_half_a_second():
-    fake = FakeKalshi({f"S{i}": 1 for i in range(17)}, delay=0.6)
+async def test_by_default_all_pages_run_in_parallel_at_kalshis_20_per_second():
+    fake = FakeKalshi({f"S{i}": 1 for i in range(17)}, delay=1.2)
     await bc._discover_markets(fake, budget(), [f"S{i}" for i in range(17)], 0, [], [])
     starts = sorted(t for *_, t in fake.calls)
-    assert starts[-1] - starts[0] < 0.5
-    assert fake.max_in_flight == 17
+    gaps = [b - a for a, b in pairwise(starts)]
+    assert min(gaps) >= 0.045  # never faster than 20 starts/s
+    assert starts[-1] - starts[0] < 16 * 0.05 + 0.2
+    assert fake.max_in_flight == 17  # no cap on requests in flight
