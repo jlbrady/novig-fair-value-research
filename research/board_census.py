@@ -966,7 +966,18 @@ BOARD_FIRST_GAMES = 12
 
 
 async def _start_venue_reads(
-    http, store, budget, pairs, rows, scored_at, risk, venues, errors, listing_cache=None
+    http,
+    store,
+    budget,
+    pairs,
+    rows,
+    scored_at,
+    risk,
+    venues,
+    errors,
+    listing_cache=None,
+    push_pairs=None,
+    push_refs=None,
 ):
     from nfr.venues.fees import load_venue_fees
     from nfr.venues.novig import NovigClient, read_board
@@ -988,7 +999,14 @@ async def _start_venue_reads(
             if snapshot is None:
                 errors.append({"venue": "prophetx", "error": "snapshot missing or stale"})
             prep.prophetx_rows = prophetx_rows(
-                pairs, snapshot, scored_at, risk, load_venue_fees()["prophetx"], list(rows)
+                pairs,
+                snapshot,
+                scored_at,
+                risk,
+                load_venue_fees()["prophetx"],
+                list(rows),
+                push_pairs=push_pairs,
+                push_refs=push_refs,
             )
         board = None
         if "novig" in venues:
@@ -1466,6 +1484,19 @@ async def run(
             pairs = defaultdict(list)
             for quote in quotes:
                 pairs[quote.market.key].append(quote)
+            # Whole-number Pinnacle lines: ProphetX whole-number lines only (never Kalshi rows),
+            # with the two adjacent Kalshi contracts each would settle from.
+            push_pairs = defaultdict(list)
+            for quote in push_quotes:
+                push_pairs[quote.market.key].append(quote)
+            push_refs = {}
+            if "prophetx" in venues and push_pairs:
+                try:
+                    from research.venue_census import push_settlement_refs
+
+                    push_refs = push_settlement_refs(push_pairs, markets)
+                except Exception as error:  # noqa: BLE001 - never stops the Kalshi census
+                    errors.append({"poll": index, "error": f"push refs: {str(error)[:80]}"})
             all_quotes += quotes
             scored_at = datetime.now(UTC)
             rows = dislocation_rows(pairs, markets, scored_at, risk, strategy, multipliers)
@@ -1488,6 +1519,8 @@ async def run(
                     venues,
                     errors,
                     listing_cache=settings.data_dir / "derived" / NOVIG_LISTING_CACHE,
+                    push_pairs=push_pairs,
+                    push_refs=push_refs,
                 )
                 best_step = BestRun(
                     http, budget, pairs, rows, scored_at, risk, venues, best, database_url,

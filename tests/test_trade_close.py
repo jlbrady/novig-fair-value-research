@@ -342,6 +342,32 @@ def test_a_further_half_point_line_is_used_when_the_whole_number_one_is_out_of_r
     assert result["conversion_points"] == 2
 
 
-def test_a_whole_number_line_is_never_a_trades_exact_close():
-    result = score(strike="222", ladder=ladder({"222": line("0.47", push=True)}, main="222"))
-    assert result["method"] != "exact"
+def test_an_exact_close_matches_the_trades_kind_of_line():
+    # A whole-number trade closes only on a whole-number (push) line, never on a line the
+    # ladder did not mark as push-capable.
+    result = score(strike="222", ladder=ladder({"222": line("0.47")}, main="222"))
+    assert result["method"] == "none"
+    assert "whole-number line not quoted" in result["reason"]
+
+
+def test_a_whole_number_trade_closes_exactly_on_its_whole_number_line():
+    lines = {"222": line("0.47", push=True), "221.5": line("0.5", source="alternate")}
+    result = score(strike="222", ladder=ladder(lines, main="222"))
+    assert result["method"] == "exact"
+    assert result["close_fair_probability"] == Decimal("0.46")  # robust: power
+
+
+def test_a_whole_number_trade_is_never_converted():
+    result = score(strike="222", ladder=ladder({"221.5": line("0.5")}, main="221.5"))
+    assert result["method"] == "none"
+    assert "whole-number line not quoted at the close" in result["reason"]
+
+
+def test_a_whole_number_alternate_is_not_a_conversion_anchor():
+    lines = {
+        "221": {**line("0.5", source="alternate"), "push": True},
+        "217.5": line("0.6", source="alternate"),
+    }
+    result = score(strike="219.5", ladder=ladder(lines, main="217.5"))
+    assert result["method"] == "converted"
+    assert result["conversion_points"] == 2  # from 217.5, not the closer 221 alternate

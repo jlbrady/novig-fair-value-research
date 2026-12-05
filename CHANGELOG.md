@@ -6,6 +6,26 @@ same version number when the two ship together.
 
 ## Unreleased
 
+### Added (whole-number lines, paper and live, owner request 2026-12-05)
+
+- `ssd-paper-ev-best` **1.2.0**: ProphetX whole-number spreads and totals (215, -4, ...; on
+  2026-12-05 ProphetX listed 1,325 of them, Kalshi and Novig none). Priced against
+  Pinnacle's same whole-number line (main or timestamped alternate), whose de-vigged price is
+  P(win | no push); expected profit per contract `(1 - P(push)) x (fair - ask) - fee`, with
+  `P(push)` from the validated line model (`nfr.line_conversion.push_probability`, leagues
+  whose whole-number anchors validated only) and the 2% commission at P(win). The pricer and
+  every Kalshi row are unchanged: whole-number quotes reach only ProphetX rows
+  (`normalize(push_lines=...)`), and only this strategy admits them
+  (`market_eligibility(allow_whole_lines=True)`).
+- Paper settlement from the two Kalshi contracts either side of the line, found by the
+  census matcher: harder line paid -> win, only the easier -> push (stake refunded, no
+  commission), neither -> loss; anything inconsistent is unresolved, never guessed.
+- Live (`live-best-0.4.0`): a whole-number option carries its conditional fair and
+  `P(push)`; `live_size` uses the same formula and refuses one without them. No new venue
+  call, route or limit; ProphetX already settles a push as a refund.
+- Trade closes: a whole-number trade closes exactly on its whole-number line and is never
+  converted; whole-number alternates are not conversion anchors.
+
 ### Added (closing value for every paper trade, owner request, 2026-12-05)
 
 - `close-v2` / `line-conversion-v2`: a whole-number Pinnacle main line (215, -4, ...), which the

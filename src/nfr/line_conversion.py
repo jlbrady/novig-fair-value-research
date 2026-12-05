@@ -186,3 +186,39 @@ def convert(
     if value is None or not math.isfinite(value):
         return None
     return Decimal(str(round(value, 10)))
+
+
+def push_probability(
+    league: str,
+    market_type: str,
+    *,
+    strike: Decimal,
+    first_side_probability: Decimal | float,
+    game_total: Decimal | float | None,
+    config: dict | None = None,
+) -> Decimal | None:
+    """P(the result lands exactly on a whole-number line), from Pinnacle's price on that line.
+
+    ``first_side_probability`` is the de-vigged HOME / OVER price of the same whole-number line,
+    i.e. P(win | no push). ``None`` without a model whose whole-number anchors validated
+    (``push_max_points`` > 0): the push mass is the difference of the two half-point lines
+    either side, which that validation predicts out of sample.
+    """
+
+    if market_type not in ("SPREAD", "TOTAL") or not is_push_line(strike):
+        return None
+    params = model_for(league, market_type, config)
+    if params is None or max_points(params, strike) <= 0:
+        return None
+    spread = market_type == "SPREAD"
+    sigma = sigma_for(params, game_total)
+    x = threshold(market_type, Decimal(strike))
+    mu = solve_mu(x, float(first_side_probability), sigma, params, spread, push=True)
+    if mu is None:
+        return None
+    mass = survival(x - 0.5, mu, sigma, params, spread) - survival(
+        x + 0.5, mu, sigma, params, spread
+    )
+    if not math.isfinite(mass) or not 0 <= mass < 1:
+        return None
+    return Decimal(str(round(mass, 6)))

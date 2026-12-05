@@ -155,12 +155,14 @@ class PaperDecision:
         }
 
 
-def market_eligibility(row: Mapping[str, Any]) -> str | None:
+def market_eligibility(row: Mapping[str, Any], *, allow_whole_lines: bool = False) -> str | None:
     """Why a scan row's market cannot enter any paper strategy, or None (no storage, no clock).
 
     Shared by the taker strategy (``assess_row``) and the maker strategy
     (``nfr.paper_maker``): scoring version, live data, a reviewed settlement lifecycle and a
-    half-point line.
+    half-point line. ``allow_whole_lines`` (``ssd-paper-ev-best`` 1.2.0 only) also admits a
+    whole-number line whose row carries the push model and settlement (``push_line``);
+    quarter lines never.
     """
 
     market_type = str(row.get("market_type") or "").upper()
@@ -183,7 +185,13 @@ def market_eligibility(row: Mapping[str, Any]) -> str | None:
         return f"event rules {row['event_rules']} do not match paper policy {policy['rules']}"
     if market_type in {"SPREAD", "TOTAL"}:
         strike = _decimal(row.get("strike"))
-        if strike is None or abs(strike) % 1 != Decimal("0.5"):
+        whole = (
+            allow_whole_lines
+            and strike is not None
+            and strike % 1 == 0
+            and row.get("push_line") is True
+        )
+        if strike is None or (abs(strike) % 1 != Decimal("0.5") and not whole):
             return "integer/quarter or missing line has unsupported push/split lifecycle"
     return None
 

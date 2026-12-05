@@ -235,11 +235,28 @@ def score_trade(
     first = selection == FIRST_SIDE[market_type]
     lines = {key: line for key, line in (ladder.lines or {}).items() if line.get("valid")}
     target = _strike_key(strike)
-    if target in lines and not lines[target].get("push"):
+    # A whole-number line closes a whole-number trade exactly (both are "wins, given no
+    # push"); it is never a half-point trade's exact close.
+    whole_trade = market_type != "MONEY" and line_conversion.is_push_line(Decimal(target))
+    if target in lines and bool(lines[target].get("push")) == whole_trade:
         method, probabilities = "exact", _side_probabilities(lines[target], first)
         distance = Decimal(0)
     else:
         if market_type == "MONEY" or not lines:
+            return {**result, "reason": "line not quoted at the close"}
+        if whole_trade:
+            return {
+                **result,
+                "reason": "whole-number line not quoted at the close (conversion to a "
+                "whole-number line is not validated)",
+            }
+        # Whole-number alternates are not validated anchors (only whole-number main lines).
+        lines = {
+            key: line
+            for key, line in lines.items()
+            if not (line.get("push") and line.get("source") == "alternate")
+        }
+        if not lines:
             return {**result, "reason": "line not quoted at the close"}
         target_strike = Decimal(target)
         model = line_conversion.model_for(league, market_type)

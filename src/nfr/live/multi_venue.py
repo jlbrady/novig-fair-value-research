@@ -74,7 +74,7 @@ from nfr.venues.fees import VenueFees, fee_for, settlement_fee
 
 logger = logging.getLogger(__name__)
 
-MULTI_EXECUTOR_VERSION = "live-best-0.3.0"
+MULTI_EXECUTOR_VERSION = "live-best-0.4.0"  # 0.4.0: whole-number lines
 # ProphetX is sent without a pre-send book read, so its paper quote must be recent.
 PROPHETX_MAX_QUOTE_AGE_SECONDS = Decimal(30)
 NOVIG_CONFIRM_POLLS = 10  # x 0.5 s
@@ -118,6 +118,10 @@ class VenueOption:
     liquidity: Decimal | None
     game_key: str | None  # Kalshi game key: one position per game across venues
     quote_age_seconds: Decimal | None = None
+    # A whole-number line (ProphetX, ``ssd-paper-ev-best`` 1.2.0): ``robust_fair`` is
+    # P(win | no push) and a push refunds the stake. ``None``: a half-point line, no push.
+    push_probability: Decimal | None = None
+    whole_line: bool = False
 
 
 @dataclass(frozen=True)
@@ -194,6 +198,11 @@ def option_from_summary(
         return None  # a spread or total is not the moneyline (and vice versa)
     if not _same_line(summary.get("strike"), strike):
         return None  # same market type at another line: a different bet
+    whole = summary.get("push_line") is True
+    push = _dec(summary.get("push_probability"))
+    explicit_fair = _dec(summary.get("robust_fair"))
+    if whole and (push is None or explicit_fair is None):
+        return None  # a whole-number line is never priced without its push model
     return VenueOption(
         venue=venue,
         ticker=str(ticker),
@@ -202,11 +211,13 @@ def option_from_summary(
         yes_side=summary.get("yes_side") or yes_side,
         ask=ask,
         ask_american=summary.get("ask_american"),
-        robust_fair=ev + ask + fee,
+        robust_fair=explicit_fair if whole else ev + ask + fee,
         paper_fee_per_contract=fee,
         liquidity=_dec(summary.get("liquidity")),
         game_key=_game_key(venue, str(ticker), summary.get("settlement_ref_ticker")),
         quote_age_seconds=_dec(summary.get("venue_quote_age_seconds")),
+        push_probability=push if whole else None,
+        whole_line=whole,
     )
 
 
@@ -219,6 +230,12 @@ def live_size(option: VenueOption, fees: VenueFees | None) -> LiveSize:
     ask = option.ask
     if not ZERO < ask < ONE:
         return no(f"price {ask} is outside (0, 1)")
+    push = option.push_probability if option.whole_line else ZERO
+    if push is None or not ZERO <= push < ONE:
+        return no("whole-number line without a validated push probability")
+    if option.whole_line and option.venue != PROPHETX:
+        return no(f"{option.venue} whole-number lines are not supported")
+    no_push = ONE - push
     if fees is None:
         return no(f"no fee schedule for {option.venue}")
     if option.venue != KALSHI and not fees.fee_verified:
@@ -254,16 +271,17 @@ def live_size(option: VenueOption, fees: VenueFees | None) -> LiveSize:
             return no(f"ProphetX quote age {age}s exceeds {PROPHETX_MAX_QUOTE_AGE_SECONDS}s")
         stake = px.stake_for(limits.LIVE_STAKE)
         contracts = stake / ask
-        # Commission on net winnings, rounded to the cent, charged only on a win.
+        # Commission on net winnings, rounded to the cent, charged only on a win (never on
+        # a push): expected at P(win) = fair x (1 - P(push)).
         win_fee = settlement_fee(fees, stake=stake, payout=contracts, quoted_total=ZERO)
-        fee = option.robust_fair * win_fee / contracts
+        fee = option.robust_fair * no_push * win_fee / contracts
     else:
         return no(f"unknown venue {option.venue}")
     if fee is None:
         return no("fee could not be computed at the live size", contracts, stake)
     if option.liquidity is not None and option.venue != PROPHETX and option.liquidity < contracts:
         return no("displayed size does not cover the live quantity", contracts, stake, fee)
-    ev = option.robust_fair - ask - fee
+    ev = no_push * (option.robust_fair - ask) - fee
     expected = contracts * ev
     if ev <= 0:
         return LiveSize(
@@ -377,6 +395,10 @@ def trade_options(trade, market) -> list[VenueOption]:
     ask = _dec(trade.entry_price)
     ev, fee = _dec(trade.entry_expected_return), _dec(trade.entry_fee_per_contract)
     ticker = ref.get("ticker") or (market.venue_ticker if venue == KALSHI else None)
+    whole = ref.get("push_probability") is not None
+    push, explicit_fair = _dec(ref.get("push_probability")), _dec(ref.get("robust_fair"))
+    if whole and (push is None or explicit_fair is None):
+        ticker = None  # a whole-number line is never priced without its push model
     if ask is not None and ev is not None and fee is not None and ticker:
         options.append(
             VenueOption(
@@ -387,11 +409,13 @@ def trade_options(trade, market) -> list[VenueOption]:
                 yes_side=market.yes_side,
                 ask=ask,
                 ask_american=ref.get("ask_american"),
-                robust_fair=ev + ask + fee,
+                robust_fair=explicit_fair if whole else ev + ask + fee,
                 paper_fee_per_contract=fee,
                 liquidity=_dec(trade.entry_available_liquidity),
                 game_key=_game_key(venue, str(ticker), ref.get("settlement_ref_ticker")),
                 quote_age_seconds=_dec(ref.get("venue_quote_age_seconds")),
+                push_probability=push if whole else None,
+                whole_line=whole,
             )
         )
     for summary in trade.entry_alternatives or []:

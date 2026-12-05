@@ -140,6 +140,16 @@ paper trade:
 - The ProphetX trader reuses the paper reader's session (`ProphetXReader.bearer`), so the
   account still has one login call site.
 
+## Whole-number lines (ProphetX, 2026-12-05)
+
+ProphetX lists whole-number spreads and totals (a push refunds the stake); Kalshi and Novig
+list none. A whole-number paper signal (`ssd-paper-ev-best` 1.2.0) carries `push_probability`
+and the conditional fair `robust_fair` = P(win | no push) in `venue_ref` and in its
+alternatives. `live_size` prices it as `(1 - P(push)) x (fair - ask) - fee`, the commission
+expected at P(win) = fair x (1 - P(push)), and refuses any whole-number option without both
+values. Same bet still means the same line: a whole-number line is never swapped for a
+half-point one. Settlement is unchanged: ProphetX's `push` returns the stake.
+
 ## Settlement
 
 Open Novig/ProphetX positions settle from the venue's own record. This runs every 60 s, and

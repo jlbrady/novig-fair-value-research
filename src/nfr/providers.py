@@ -1,3 +1,4 @@
+from collections import defaultdict
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from itertools import pairwise
@@ -133,8 +134,10 @@ def alternate_reference(market, outcomes):
     return max(sightings) if sightings else None
 
 
-def alternate_line_pairings(market_type, outcomes, main_strike, canonical, reference=None):
-    """Two-way alternate lines at sustained half-point strikes.
+def alternate_line_pairings(
+    market_type, outcomes, main_strike, canonical, reference=None, *, whole=False
+):
+    """Two-way alternate lines at sustained half-point strikes (``whole``: whole-number ones).
 
     A sharp book migrates its main line as a game approaches, so the strike a Kalshi
     contract names often disappears from the main line and remains quoted only as an
@@ -143,7 +146,9 @@ def alternate_line_pairings(market_type, outcomes, main_strike, canonical, refer
     pairing rule that guards the main line applies unchanged. Each pairing is returned
     whole: a line quoted on one side only is not a market. Points the provider has not
     seen alongside the market (see `_alternate_points`) are withdrawn lines and excluded.
-    Kept alternates carry the market-level clock.
+    Kept alternates carry the market-level clock. ``whole=True`` returns the whole-number
+    (push-capable) alternates instead, under the same rules: never priced against a Kalshi
+    contract, only a ProphetX whole-number line and the trade-close ladder use them.
     """
     pairings, first_points, second_points = [], {}, {}
     if market_type == "TOTAL":
@@ -159,7 +164,10 @@ def alternate_line_pairings(market_type, outcomes, main_strike, canonical, refer
         second_points = _alternate_points(second, reference)
         candidates = [(p, -p) for p in sorted(first_points) if -p in second_points]
     for first_point, second_point in candidates:
-        if abs(first_point) % 1 != Decimal(".5") or first_point == main_strike:
+        if first_point == main_strike:
+            continue
+        wanted = first_point % 1 == 0 if whole else abs(first_point) % 1 == Decimal(".5")
+        if not wanted:
             continue
         if market_type == "TOTAL" and first_point <= 0:
             continue
@@ -187,10 +195,13 @@ def normalize(
 ):
     """Provider events -> two-sided quotes the pricer may use, and rejection reasons.
 
-    ``push_lines``: when a list is given, the whole-number (push-capable) main pairs that are
-    never quoted to the pricer are appended to it instead of being dropped, marked
-    ``push_line``. Only the trade-close ladder reads them (``nfr.trade_close``: a conversion
-    anchor); the returned quotes and failures are identical either way.
+    ``push_lines``: when a list is given, the whole-number (push-capable) pairs that are never
+    quoted to the pricer are appended to it instead of being dropped, marked ``push_line``: a
+    whole-number main line (``line_source`` "main") and the whole-number alternates kept by
+    the alternate-line rules (``line_source`` "alternate"). Their de-vigged price is "wins,
+    given no push". Read by the trade-close ladder (``nfr.trade_close``) and by ProphetX
+    whole-number lines (``research.venue_census``); the returned quotes and failures are
+    identical either way.
     """
     quotes, failures = [], []
     for event in payload:
@@ -323,15 +334,27 @@ def normalize(
                                 (o, alt_strike, alt_price, "alternate")
                                 for o, alt_strike, alt_price in pairing
                             )
-                    push = (
-                        [(o, strike, o["price"], "push") for o in outcomes]
-                        if push_lines is not None
-                        and not main_supported
-                        and strike is not None
-                        and strike.is_finite()
-                        and strike % 1 == 0
-                        else []
-                    )
+                    push = []
+                    if push_lines is not None and market_type != "MONEY":
+                        if (
+                            not main_supported
+                            and strike is not None
+                            and strike.is_finite()
+                            and strike % 1 == 0
+                        ):
+                            push = [(o, strike, o["price"], "push") for o in outcomes]
+                        for pairing in alternate_line_pairings(
+                            market_type,
+                            outcomes,
+                            strike,
+                            canonical,
+                            alternate_reference(market, outcomes),
+                            whole=True,
+                        ):
+                            push.extend(
+                                (o, alt_strike, alt_price, "push_alternate")
+                                for o, alt_strike, alt_price in pairing
+                            )
                     if not lines:
                         failures.append(
                             {
@@ -341,20 +364,19 @@ def normalize(
                         )
                         if not push:
                             continue
-                    pair, push_pair = [], []
+                    pair, push_groups, broken = [], defaultdict(list), set()
                     for o, line_strike, raw_price, line_source in lines + push:
+                        is_push = line_source in {"push", "push_alternate"}
                         try:
                             odds_decimal = _odds_value(raw_price, odds_format)
                         except (ValueError, TypeError, InvalidOperation):
-                            if line_source == "push":
-                                push_pair = None
+                            if is_push:
+                                broken.add(line_strike)  # a line is a market only two-sided
                                 continue
                             if line_source == "main":
                                 raise
                             continue
-                        target = pair if line_source != "push" else push_pair
-                        if target is None:
-                            continue
+                        target = push_groups[line_strike] if is_push else pair
                         target.append(
                             Quote(
                                 market=Market(
@@ -386,10 +408,13 @@ def normalize(
                                 provider_received_monotonic_ns=received_monotonic_ns,
                                 provider_metadata={
                                     **base_metadata,
-                                    "line_source": "main" if line_source == "push" else line_source,
+                                    "line_source": {
+                                        "push": "main",
+                                        "push_alternate": "alternate",
+                                    }.get(line_source, line_source),
                                     "main_line": str(strike),
                                     "main_line_supported": main_supported,
-                                    **({"push_line": True} if line_source == "push" else {}),
+                                    **({"push_line": True} if is_push else {}),
                                 },
                                 observed_refresh_timestamp=(
                                     datetime.fromtimestamp(
@@ -413,8 +438,9 @@ def normalize(
                             )
                         )
                     quotes.extend(pair)
-                    if push_pair and len(push_pair) == len(outcomes):
-                        push_lines.extend(push_pair)
+                    for push_strike, group in push_groups.items():
+                        if push_strike not in broken and len(group) == len(outcomes):
+                            push_lines.extend(group)
         except (ValueError, KeyError, TypeError, InvalidOperation) as exc:
             failures.append({"event_id": event.get("id"), "reason": str(exc) or type(exc).__name__})
     return quotes, failures

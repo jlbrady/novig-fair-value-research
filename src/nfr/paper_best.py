@@ -1,4 +1,4 @@
-"""Best-venue $10 paper strategy ``ssd-paper-ev-best`` 1.1.0 (paper only, never mirrored live).
+"""Best-venue $10 paper strategy ``ssd-paper-ev-best`` 1.2.0.
 
 The same entry rules as ``ssd-paper-ev`` 2.5.0 (``nfr.paper_demo.market_eligibility`` and
 ``reference_eligibility``, unchanged) with a $10 stake (the Kalshi paper size; 1.0.0 used $1,
@@ -15,13 +15,20 @@ Every other venue's candidate on that event is recorded with the entry (``entry_
   fair. Prices come from the executor's snapshot (``nfr.venues.prophetx``); ProphetX has no
   results feed, so a position settles from the Kalshi contract on the same game, type and
   exact line (``settle_prophetx_best``), and opens only when exactly one such contract exists.
+* Whole-number lines (1.2.0, owner request 2026-12-05; only ProphetX lists them): priced
+  against Pinnacle's same whole-number line, whose de-vigged price is P(win | no push). A push
+  refunds the stake, so the expected profit per contract is ``(1 - P(push)) x (fair - ask) -
+  fee``, with ``P(push)`` from the validated line model (``nfr.line_conversion``) and the
+  commission at P(win) = fair x (1 - P(push)). The position settles from the two Kalshi
+  contracts either side of the line (harder: win; easier but not harder: push; else loss).
 * A venue whose fee schedule is unverified, or whose league settlement rules are not
   confirmed (``config/venue_fees.yaml``), records candidates but cannot open.
 * One open position per event across all venues (by Pinnacle event id **or** any venue game
   key held), 50 open; caps are this strategy's own (``open_for_strategy``), independent of
   2.5.0's. A held event never gets a second position or a venue switch.
 
-The live executor mirrors only ``ssd-paper-ev``; this strategy is never sent to a venue.
+Real money mirrors this strategy only when the server sets ``LIVE_MIRROR_STRATEGY`` to it
+(``nfr.live.multi_venue``, with the per-book switches); otherwise it stays paper.
 """
 
 from __future__ import annotations
@@ -50,7 +57,7 @@ from nfr.venues import KALSHI, NOVIG, PROPHETX, VENUE_ORDER
 from nfr.venues.fees import VenueFees, fee_for, load_venue_fees, settlement_fee
 
 BEST_STRATEGY_ID = "ssd-paper-ev-best"
-BEST_STRATEGY_VERSION = "1.1.0"
+BEST_STRATEGY_VERSION = "1.2.0"  # 1.1.0 + ProphetX whole-number lines (2026-12-05)
 BEST_STAKE = Decimal("10.00")  # matches the Kalshi paper size (1.0.0: $1)
 BEST_MAX_OPEN = 50
 BEST_MAX_OPEN_PER_EVENT = 1
@@ -107,6 +114,8 @@ class Candidate:
     fee_basis: str | None = None
     ev_per_contract: Decimal | None = None
     expected_profit: Decimal | None = None
+    robust_fair: Decimal | None = None  # P(win | no push) on a whole-number line
+    push_probability: Decimal | None = None
     liquidity: Decimal | None = None
     keys: set[str] = field(default_factory=set)
 
@@ -127,6 +136,8 @@ class Candidate:
                 "ask_american": row.get("ask_american"),
                 "yes_side": row.get("yes_side"),
                 "settlement_ref_ticker": row.get("settlement_ref_ticker"),
+                "settlement_ref_push_ticker": row.get("settlement_ref_push_ticker"),
+                "push_line": row.get("push_line") is True,
                 # ProphetX quotes must be fresh to trade live (multi_venue.live_size).
                 "venue_quote_age_seconds": row.get("venue_quote_age_seconds"),
             }
@@ -160,9 +171,18 @@ def assess_candidate(
     fees = fees_by_venue.get(venue)
     if fees is None:
         return no(f"no fee schedule for venue {venue}")
-    static = market_eligibility(row)
+    static = market_eligibility(row, allow_whole_lines=True)
     if static is not None:
         return no(static)
+    whole = row.get("push_line") is True
+    push = _decimal(row.get("push_probability")) if whole else Decimal(0)
+    if whole:
+        if push is None or not Decimal(0) <= push < Decimal(1):
+            return no("no validated push probability for this whole-number line")
+        if not (row.get("settlement_ref_push_ticker") and row.get("settlement_ref_push_yes_side")):
+            return no("no pair of adjacent Kalshi contracts to settle a whole-number line")
+    candidate.push_probability = push if whole else None
+    candidate.robust_fair = robust
     if not fees.league_confirmed(row.get("league")):
         return no(f"{venue} settlement rules for {row.get('league')} are not confirmed")
     if row.get("mapping_ok") is False:
@@ -191,11 +211,12 @@ def assess_candidate(
     candidate.stake = quantity * ask
     if liquidity is None or liquidity < quantity:
         return no(f"displayed ask size does not cover the ${BEST_STAKE} quantity")
+    no_push = Decimal(1) - push
     fee = fee_for(
         fees,
         price=ask,
         quantity=quantity,
-        robust_fair=robust,
+        robust_fair=robust * no_push,  # P(win): a push wins nothing and pays no commission
         kalshi_multiplier=(
             Decimal(1)
             if _decimal(row.get("fee_multiplier")) is None
@@ -205,7 +226,7 @@ def assess_candidate(
     if fee is None:
         return no(f"fee could not be computed at the ${BEST_STAKE} quantity")
     candidate.fee_per_contract, candidate.fee_basis = fee.per_contract, fee.basis
-    candidate.ev_per_contract = robust - ask - fee.per_contract
+    candidate.ev_per_contract = no_push * (robust - ask) - fee.per_contract
     candidate.expected_profit = quantity * candidate.ev_per_contract
     if not fees.fee_verified:
         return no(f"{venue} fee schedule {fees.schedule_version} is not verified")
@@ -362,6 +383,16 @@ def process_best(
                     "venue_quote_age_seconds": row.get("venue_quote_age_seconds"),
                     "settlement_ref_ticker": row.get("settlement_ref_ticker"),
                     "settlement_ref_yes_side": row.get("settlement_ref_yes_side"),
+                    # Whole-number line (1.2.0): the easier adjacent contract, the push model
+                    # and the conditional fair the live engine re-prices with.
+                    "settlement_ref_push_ticker": row.get("settlement_ref_push_ticker"),
+                    "settlement_ref_push_yes_side": row.get("settlement_ref_push_yes_side"),
+                    "push_probability": (
+                        str(chosen.push_probability)
+                        if chosen.push_probability is not None
+                        else None
+                    ),
+                    "robust_fair": str(chosen.robust_fair),
                 },
                 entry_alternatives=alternatives,
                 session=scoped,
@@ -525,12 +556,17 @@ async def settle_from_kalshi_equivalent(
             ref = trade.venue_ref or {}
             if trade.venue == NOVIG and not ref.get("settlement_ref_ticker"):
                 continue  # no Kalshi equivalent recorded: Novig's own record only
+            market = scoped.get(MarketRow, trade.market_id)
             pending.append(
                 {
                     "trade_id": trade.demo_trade_id,
                     "venue": trade.venue,
                     "ticker": ref.get("settlement_ref_ticker"),
                     "yes_side": ref.get("settlement_ref_yes_side"),
+                    # Whole-number line: the easier adjacent contract (push when only it pays).
+                    "push_ticker": ref.get("settlement_ref_push_ticker"),
+                    "push_yes_side": ref.get("settlement_ref_push_yes_side"),
+                    "market_type": market.market_type if market is not None else None,
                     "selection": trade.selection,
                     "stake": Decimal(trade.stake),
                     "quantity": Decimal(trade.quantity),
@@ -541,8 +577,13 @@ async def settle_from_kalshi_equivalent(
     pending.sort(key=lambda item: (item["started_at"], str(item["ticker"])))
     # Earliest start first. Anything still unsettled 48 h after its start turns unresolved
     # below, so a postponed game can never hold one of the ``max_markets`` reads for long.
-    tickers = list(dict.fromkeys(item["ticker"] for item in pending if item["ticker"]))
-    tickers = tickers[:max_markets]
+    # A whole-number line needs both of its contracts in the same pass: never split a pair.
+    tickers: list[str] = []
+    for item in pending:
+        needed = [t for t in (item["ticker"], item.get("push_ticker")) if t and t not in tickers]
+        if len(tickers) + len(needed) <= max_markets:
+            tickers += needed
+    results: dict[str, tuple] = {}
     for item in [i for i in pending if not i["ticker"]]:
         with db.session_scope(database_url) as scoped:
             trading.mark_demo_trade_unresolved(
@@ -569,7 +610,8 @@ async def settle_from_kalshi_equivalent(
         status = str(market.get("status") or "").lower()
         settled_at = _aware(market.get("settlement_ts"))
         yes_payout = _yes_payout(market, result) if result in {"yes", "no"} else None
-        for item in [i for i in pending if i["ticker"] == ticker]:
+        results[ticker] = (result, status, settled_at, yes_payout)
+        for item in [i for i in pending if i["ticker"] == ticker and not i.get("push_ticker")]:
             try:
                 state = _apply_equivalent(
                     item,
@@ -585,7 +627,110 @@ async def settle_from_kalshi_equivalent(
             except Exception:  # noqa: BLE001 - one bad record must not stop the pass
                 state = "errors"
             counts[state] = counts.get(state, 0) + 1
+    for item in [i for i in pending if i["ticker"] and i.get("push_ticker")]:
+        if item["ticker"] not in results or item["push_ticker"] not in results:
+            continue  # one of the two was not read this pass
+        try:
+            state = _apply_whole_line(item, results, now, fees_by_venue, database_url)
+        except Exception:  # noqa: BLE001 - one bad record must not stop the pass
+            state = "errors"
+        counts[state] = counts.get(state, 0) + 1
     return counts
+
+
+def whole_line_result(
+    market_type: str, selection: str, harder: tuple[str, str], easier: tuple[str, str]
+) -> str | None:
+    """``won`` / ``push`` / ``lost`` of a whole-number line from its adjacent contracts (pure).
+
+    ``harder`` / ``easier`` are ``(Kalshi result "yes"|"no", YES side)`` of the half-point lines
+    above and below the line for its first side (HOME / OVER;
+    ``research.venue_census.adjacent_lines``). None when they cannot both be true.
+    """
+
+    first = "OVER" if market_type == "TOTAL" else "HOME"
+
+    def covers(contract: tuple[str, str]) -> bool | None:
+        result, yes_side = contract
+        if result not in {"yes", "no"}:
+            return None
+        return (result == "yes") == (str(yes_side).upper() == first)
+
+    hard, easy = covers(harder), covers(easier)
+    if hard is None or easy is None or (hard and not easy):
+        return None  # covering the harder line but not the easier one is impossible
+    outcome = "won" if hard else "push" if easy else "lost"
+    if str(selection).upper() != first:
+        outcome = {"won": "lost", "lost": "won"}.get(outcome, outcome)
+    return outcome
+
+
+def _apply_whole_line(item, results, now, fees_by_venue, database_url) -> str:
+    """Settle, mark unresolved, or leave pending one whole-number-line position."""
+
+    from nfr.paper_demo import PAPER_UNRESOLVED_AFTER
+
+    label = "ProphetX" if item["venue"] == PROPHETX else "Novig"
+    hard_ticker, easy_ticker = item["ticker"], item["push_ticker"]
+    hard, easy = results[hard_ticker], results[easy_ticker]
+    finalized = hard[1] == "finalized" and easy[1] == "finalized"
+    with db.session_scope(database_url) as scoped:
+        if not _still_open(scoped, item["trade_id"]):
+            return "settled_elsewhere"
+        if finalized and hard[3] is not None and easy[3] is not None:
+            settled_at = max(t for t in (hard[2], easy[2]) if t) if hard[2] or easy[2] else None
+            if settled_at and settled_at - item["started_at"] > PROPHETX_SETTLE_WINDOW:
+                trading.mark_demo_trade_unresolved(
+                    item["trade_id"],
+                    note=f"Kalshi {hard_ticker}/{easy_ticker} settled more than 48h after the "
+                    f"start (postponement); {label}'s disposition is not known",
+                    observed_at=now,
+                    session=scoped,
+                )
+                return "unresolved"
+            outcome = whole_line_result(
+                item.get("market_type") or "",
+                item["selection"],
+                (hard[0], item["yes_side"]),
+                (easy[0], item["push_yes_side"]),
+            )
+            if outcome is not None and settled_at is not None:
+                price = {"won": Decimal(1), "lost": Decimal(0)}.get(outcome)
+                payout = (
+                    price * item["quantity"] if price is not None else item["stake"]
+                )  # a push refunds the stake
+                fee_total = None
+                if item["venue"] == PROPHETX:
+                    fee_total = settlement_fee(
+                        fees_by_venue[PROPHETX],
+                        stake=item["stake"],
+                        payout=payout,
+                        quoted_total=Decimal(0),
+                    )
+                trading.settle_demo_trade(
+                    item["trade_id"],
+                    result=outcome,
+                    settlement_price=price,
+                    closed_at=settled_at,
+                    settlement_source="kalshi_adjacent_contract_results",
+                    settlement_observed_at=now,
+                    settlement_note=f"{label} whole-number line settled from Kalshi "
+                    f"{hard_ticker} result={hard[0]} and {easy_ticker} result={easy[0]}: "
+                    f"{outcome}" + (f"; commission {fee_total}" if fee_total is not None else ""),
+                    fee_total=fee_total,
+                    session=scoped,
+                )
+                return "settled"
+        if finalized or now - item["started_at"] > PAPER_UNRESOLVED_AFTER:
+            trading.mark_demo_trade_unresolved(
+                item["trade_id"],
+                note=f"Kalshi {hard_ticker}/{easy_ticker} give no consistent yes/no results "
+                f"for {label}'s whole-number line ({hard[0] or 'none'}/{easy[0] or 'none'})",
+                observed_at=now,
+                session=scoped,
+            )
+            return "unresolved"
+        return "pending"
 
 
 def _apply_equivalent(

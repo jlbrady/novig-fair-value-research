@@ -22,6 +22,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from nfr import line_conversion
 from nfr.budget import BudgetExceeded
 from nfr.fair_value import estimate
 from nfr.providers import main_line_of
@@ -581,6 +582,69 @@ def kalshi_references(rows: list[dict]) -> dict[tuple, tuple[str, str] | None]:
     return out
 
 
+HALF = Decimal("0.5")
+
+
+def adjacent_lines(market_type: str, strike: Decimal) -> dict[str, Decimal]:
+    """The half-point lines around a whole-number line, for its first side (HOME / OVER).
+
+    HOME at home strike ``s`` wins when ``margin + s > 0``: it wins at ``s`` exactly when it
+    covers the harder line ``s - 0.5``, pushes when it covers only the easier ``s + 0.5``, and
+    loses otherwise. OVER at ``k``: harder ``k + 0.5``, easier ``k - 0.5``.
+    """
+
+    if market_type == "SPREAD":
+        return {"harder": strike - HALF, "easier": strike + HALF}
+    return {"harder": strike + HALF, "easier": strike - HALF}
+
+
+def push_settlement_refs(push_pairs: dict[str, list], markets: list[dict]) -> dict[tuple, dict]:
+    """``{market identity: {"harder": (ticker, YES side), "easier": (...)}}`` (pure).
+
+    A whole-number line settles from the two Kalshi contracts either side of it (Kalshi lists
+    half-point lines only). They are found by the census's own matcher (``nfr.sports.proposals``:
+    exact rule text, start window, one-to-one) on the same quotes moved to each adjacent line,
+    so they are mapped exactly as every Kalshi row is. Both must be found, else no entry.
+    """
+
+    from nfr.sports import proposals
+
+    origin: dict[str, tuple] = {}
+    moved_quotes = []
+    for quotes in push_pairs.values():
+        if not quotes:
+            continue
+        market = quotes[0].market
+        if market.market_type not in ("SPREAD", "TOTAL") or market.strike is None:
+            continue
+        for role, line in adjacent_lines(market.market_type, market.strike).items():
+            moved = market.model_copy(update={"strike": line})
+            origin[moved.key] = (market_identity(market), role)
+            moved_quotes += [q.model_copy(update={"market": moved}) for q in quotes]
+    found: dict[tuple, dict] = defaultdict(dict)
+    for proposal in proposals(moved_quotes, markets):
+        identity, role = origin[proposal["market"].key]
+        ref = (str(proposal["kalshi_market"]["ticker"]), str(proposal["yes_side"]))
+        found[identity][role] = ref if found[identity].get(role, ref) == ref else None
+    return {
+        identity: refs
+        for identity, refs in found.items()
+        if refs.get("harder") and refs.get("easier")
+    }
+
+
+def game_totals(pairs: dict[str, list]) -> dict[str, Decimal]:
+    """Pinnacle's main game total per event (``line_conversion``'s sigma scales with it)."""
+
+    out = {}
+    for quotes in pairs.values():
+        if quotes and quotes[0].market.market_type == "TOTAL":
+            main = main_line_of(quotes)
+            if main not in (None, "None"):
+                out[quotes[0].market.event.canonical_event_id] = Decimal(main)
+    return out
+
+
 def market_identity(market) -> tuple:
     return (
         market.event.league,
@@ -632,20 +696,33 @@ def prophetx_rows(
     risk,
     fees: VenueFees,
     kalshi_rows: list[dict],
+    push_pairs: dict[str, list] | None = None,
+    push_refs: dict[tuple, dict] | None = None,
 ) -> list[dict]:
-    """Census-shaped rows for every exactly matched ProphetX line side (pure)."""
+    """Census-shaped rows for every exactly matched ProphetX line side (pure).
+
+    ``push_pairs`` are Pinnacle's whole-number lines (``normalize(push_lines=...)``): a
+    ProphetX whole-number line is priced against the same whole-number line, whose de-vigged
+    price is P(win | no push), and its row carries ``push_probability`` (``nfr.line_conversion``)
+    and the two adjacent Kalshi contracts it settles from (``push_refs``).
+    """
 
     if not snapshot:
         return []
+    push_pairs = push_pairs or {}
     snapshot_age = _age(snapshot.get("fetched_at"), now)
-    markets_by_key = {key: quotes[0].market for key, quotes in pairs.items() if quotes}
+    markets_by_key = {
+        key: quotes[0].market for key, quotes in {**pairs, **push_pairs}.items() if quotes
+    }
     matched = match_prophetx_events(markets_by_key, snapshot)
     references = kalshi_references(kalshi_rows)
+    totals = game_totals({**pairs, **push_pairs})
     rows = []
-    for quotes in pairs.values():
+    for quotes in list(pairs.values()) + list(push_pairs.values()):
         if not quotes:
             continue
         market = quotes[0].market
+        whole = any(q.provider_metadata.get("push_line") for q in quotes)
         venue_event = matched.get(market.event.canonical_event_id)
         if venue_event is None:
             continue
@@ -660,10 +737,29 @@ def prophetx_rows(
             continue
         asks = {side: prophetx_selection_ask(sides[side], side) for side in sides}
         lifecycle, lifecycle_gap = settlement_policy(market.event.league, market.market_type)
-        reference = references.get(market_identity(market))
-        gap_reason = prophetx_gap(market, fees, reference)
         first, second = sorted(sides)
         fairs = {side: estimate(quotes, side, now, risk) for side in (first, second)}
+        push_probability = push_ref = None
+        if whole:
+            push_ref = (push_refs or {}).get(market_identity(market))
+            reference = push_ref["harder"] if push_ref else None
+            push_probability = line_conversion.push_probability(
+                market.event.league,
+                market.market_type,
+                strike=market.strike,
+                first_side_probability=fairs[first].probability,
+                game_total=totals.get(market.event.canonical_event_id),
+            )
+            gap_reason = prophetx_gap(market, fees, reference)
+            if gap_reason == "no single equivalent Kalshi contract to settle from":
+                gap_reason = "no pair of adjacent Kalshi contracts to settle a whole-number line"
+            if gap_reason is None and push_probability is None:
+                gap_reason = (
+                    f"no validated push model for {market.event.league} {market.market_type}"
+                )
+        else:
+            reference = references.get(market_identity(market))
+            gap_reason = prophetx_gap(market, fees, reference)
         mid = None
         if asks[first] is not None and asks[second] is not None:
             mid = (asks[first].ask + Decimal(1) - asks[second].ask) / 2
@@ -683,11 +779,16 @@ def prophetx_rows(
                 fair.robust_probability if fair.robust_probability is not None else fair.probability
             )
             quantity = POSITION_STAKE / ask.ask if ask else None
+            # A whole-number line refunds the stake on a push: P(win) = fair x (1 - P(push))
+            # and the expected profit per contract is (1 - P(push)) x (fair - ask) - fee.
+            no_push = Decimal(1) - (push_probability or Decimal(0))
             fee = (
-                fee_for(fees, price=ask.ask, quantity=quantity, robust_fair=robust) if ask else None
+                fee_for(fees, price=ask.ask, quantity=quantity, robust_fair=robust * no_push)
+                if ask
+                else None
             )
             raw_edge = fair.probability - ask.ask if ask else None
-            net_edge = robust - ask.ask - fee.per_contract if ask and fee else None
+            net_edge = no_push * (robust - ask.ask) - fee.per_contract if ask and fee else None
             gap = (
                 abs(fairs[first].probability - mid)
                 if mid is not None and fairs[first].valid
@@ -719,6 +820,14 @@ def prophetx_rows(
                     "settlement_gap": lifecycle_gap if lifecycle is None else gap_reason,
                     "settlement_ref_ticker": reference[0] if reference else None,
                     "settlement_ref_yes_side": reference[1] if reference else None,
+                    # Whole-number line: settles from the harder (above) and easier (below)
+                    # adjacent Kalshi contracts; a push refunds the stake.
+                    "push_line": whole,
+                    "push_probability": (
+                        str(push_probability) if push_probability is not None else None
+                    ),
+                    "settlement_ref_push_ticker": push_ref["easier"][0] if push_ref else None,
+                    "settlement_ref_push_yes_side": push_ref["easier"][1] if push_ref else None,
                     "strike": str(market.strike) if market.strike is not None else None,
                     "scheduled_start": market.event.scheduled_start.isoformat(),
                     "yes_side": first,
