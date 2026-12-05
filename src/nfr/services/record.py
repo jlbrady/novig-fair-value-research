@@ -51,7 +51,9 @@ MARKET_TYPES = frozenset({"MONEY", "SPREAD", "TOTAL"})
 class RowOutcome(Model):
     """What happened to one scan row."""
 
-    status: Literal["recorded", "duplicate", "rejected"]
+    # "unchanged": an exact repeat of the side's last stored quote, not stored again
+    # (``skip_unchanged``); ``observation_id`` is that stored quote's.
+    status: Literal["recorded", "duplicate", "rejected", "unchanged"]
     reason: str | None = None
     event_id: str | None = None
     market_id: str | None = None
@@ -68,6 +70,7 @@ class ScanSummary(Model):
     recorded: int = 0
     duplicates: int = 0
     rejected: int = 0
+    unchanged: int = 0
     events: int = 0
     markets: int = 0
     opportunities: int = 0
@@ -116,6 +119,64 @@ def _raw_record_id(row: Mapping[str, Any]) -> str:
     return sha256(payload).hexdigest()
 
 
+# Unchanged repeats (owner decision 2026-12-05). The runner re-reads every quote once a minute;
+# on a full slate ~half of the rows were byte-for-byte repeats of the previous minute, and they
+# drove the database growth and much of the runner's CPU. With ``skip_unchanged`` a row is not
+# stored again when its quote matches the side's last stored one, unless one of these holds:
+# - it could open a paper position (robust fair above the ask: every paper strategy needs
+#   robust fair - ask - fee > 0 with fee >= 0), so each entry keeps its own observation;
+# - the game starts within CLOSE_WINDOW (closing-line value keeps per-minute resolution);
+# - the side's last stored observation is HEARTBEAT old (proof the quote was still there).
+# The gaps in between mean "unchanged", not "not quoted".
+UNCHANGED_HEARTBEAT = timedelta(minutes=5)
+UNCHANGED_CLOSE_WINDOW = timedelta(minutes=30)
+# Everything a stored quote says except the clock (observed/ingested time, quote age) and the
+# per-read raw record id; derived columns (implied probability, probability edge, expected
+# return) follow from these.
+_QUOTE_FIELDS = (
+    "opportunity_id",
+    "source",
+    "source_market_id",
+    "market_price",
+    "market_odds_decimal",
+    "fair_probability",
+    "raw_edge",
+    "net_edge",
+    "fee_per_contract",
+    "allowances",
+    "available_liquidity",
+    "evaluated_quantity",
+    "decision",
+    "research_decision",
+    "book_state",
+    "data_environment",
+)
+
+
+def unchanged_repeat(
+    previous, record: ObservationRecord, *, robust_fair: Decimal | None, start: datetime
+) -> bool:
+    """True when ``record`` need not be stored: see the rules above (pure)."""
+
+    if previous is None or previous.observed_at >= record.observed_at:
+        return False  # first quote, or the same read again (the insert reports a duplicate)
+    if robust_fair is not None and robust_fair > Decimal(record.market_price):
+        return False
+    if start - record.observed_at <= UNCHANGED_CLOSE_WINDOW:
+        return False
+    if record.observed_at - previous.observed_at >= UNCHANGED_HEARTBEAT:
+        return False
+    for field in _QUOTE_FIELDS:
+        old, new = getattr(previous, field), getattr(record, field)
+        if field == "allowances":
+            old, new = dict(old or {}), dict(new or {})
+        elif isinstance(new, (int, float)) and not isinstance(new, bool):
+            new = Decimal(str(new))
+        if old != new:
+            return False
+    return True
+
+
 def record_row(
     row: Mapping[str, Any],
     *,
@@ -123,6 +184,7 @@ def record_row(
     model_id: str = DEFAULT_MODEL_ID,
     model_version: str | None = None,
     environment: str = "live",
+    skip_unchanged: bool = False,
 ) -> RowOutcome:
     """Persist one finished scan row; return what happened to it."""
     version = model_version or DEFAULT_MODEL_VERSION
@@ -306,36 +368,49 @@ def record_row(
     if row.get("fair_reason"):
         allowances["fair_reason"] = str(row["fair_reason"])
 
-    observation_row, created = ObservationRepository(session).insert(
-        ObservationRecord(
-            market_id=market_row.market_id,
-            selection=selection,
-            opportunity_id=opportunity_id,
-            observed_at=observed_at,
-            ingested_at=ingested_at,
-            source=_text(row, "source") or DEFAULT_SOURCE,
-            market_price=market_price,
-            market_implied_probability=market_price,
-            market_odds_decimal=_decimal(row, "market_odds_decimal"),
-            fair_price=fair_probability,
-            fair_probability=fair_probability,
-            probability_edge=probability_edge,
-            expected_return=net_edge,
-            raw_edge=raw_edge,
-            net_edge=net_edge,
-            fee_per_contract=_decimal(row, "fee_per_contract"),
-            allowances=allowances,
-            available_liquidity=_decimal(row, "ask_size_contracts"),
-            evaluated_quantity=_decimal(row, "evaluated_quantity"),
-            decision=_text(row, "decision"),
-            research_decision=_text(row, "research_decision"),
-            quote_age_seconds=_decimal(row, "source_age_seconds"),
-            book_state=_text(row, "book_state"),
-            source_market_id=ticker,
-            raw_record_id=_raw_record_id(row),
-            data_environment=environment,
-        )
+    observations = ObservationRepository(session)
+    record = ObservationRecord(
+        market_id=market_row.market_id,
+        selection=selection,
+        opportunity_id=opportunity_id,
+        observed_at=observed_at,
+        ingested_at=ingested_at,
+        source=_text(row, "source") or DEFAULT_SOURCE,
+        market_price=market_price,
+        market_implied_probability=market_price,
+        market_odds_decimal=_decimal(row, "market_odds_decimal"),
+        fair_price=fair_probability,
+        fair_probability=fair_probability,
+        probability_edge=probability_edge,
+        expected_return=net_edge,
+        raw_edge=raw_edge,
+        net_edge=net_edge,
+        fee_per_contract=_decimal(row, "fee_per_contract"),
+        allowances=allowances,
+        available_liquidity=_decimal(row, "ask_size_contracts"),
+        evaluated_quantity=_decimal(row, "evaluated_quantity"),
+        decision=_text(row, "decision"),
+        research_decision=_text(row, "research_decision"),
+        quote_age_seconds=_decimal(row, "source_age_seconds"),
+        book_state=_text(row, "book_state"),
+        source_market_id=ticker,
+        raw_record_id=_raw_record_id(row),
+        data_environment=environment,
     )
+    if skip_unchanged:
+        previous = observations.latest_for_side(market_row.market_id, selection)
+        if unchanged_repeat(
+            previous, record, robust_fair=_decimal(row, "robust_fair_probability"), start=start
+        ):
+            return RowOutcome(
+                status="unchanged",
+                event_id=event_row.event_id,
+                market_id=market_row.market_id,
+                opportunity_id=opportunity_id,
+                observation_id=previous.observation_id,
+                created_opportunity=created_opportunity,
+            )
+    observation_row, created = observations.insert(record)
     return RowOutcome(
         status="recorded" if created else "duplicate",
         event_id=event_row.event_id,
@@ -353,10 +428,11 @@ def _scan(
     model_id: str,
     model_version: str | None,
     environment: str,
+    skip_unchanged: bool = False,
 ) -> ScanSummary:
     outcomes: list[RowOutcome] = []
     rejections: list[dict] = []
-    recorded = duplicates = rejected = created_opportunities = 0
+    recorded = duplicates = rejected = unchanged = created_opportunities = 0
     events: set[str] = set()
     markets: set[str] = set()
     opportunities: set[str] = set()
@@ -367,12 +443,15 @@ def _scan(
             model_id=model_id,
             model_version=model_version,
             environment=environment,
+            skip_unchanged=skip_unchanged,
         )
         outcomes.append(outcome)
         if outcome.status == "recorded":
             recorded += 1
         elif outcome.status == "duplicate":
             duplicates += 1
+        elif outcome.status == "unchanged":
+            unchanged += 1
         else:
             rejected += 1
             rejections.append({"reason": outcome.reason, "row": _row_label(row)})
@@ -389,6 +468,7 @@ def _scan(
         recorded=recorded,
         duplicates=duplicates,
         rejected=rejected,
+        unchanged=unchanged,
         events=len(events),
         markets=len(markets),
         opportunities=len(opportunities),
@@ -417,8 +497,10 @@ def record_scan(
     model_id: str = DEFAULT_MODEL_ID,
     model_version: str | None = None,
     environment: str = "live",
+    skip_unchanged: bool = False,
 ) -> ScanSummary:
-    """Record a whole finished scan; idempotent for identical rows."""
+    """Record a whole finished scan; idempotent for identical rows. ``skip_unchanged``: see
+    :func:`unchanged_repeat` (the runner sets it; every other caller stores every row)."""
     if session is not None:
         return _scan(
             rows,
@@ -426,6 +508,7 @@ def record_scan(
             model_id=model_id,
             model_version=model_version,
             environment=environment,
+            skip_unchanged=skip_unchanged,
         )
     with db.session_scope() as scoped:
         return _scan(
@@ -434,6 +517,7 @@ def record_scan(
             model_id=model_id,
             model_version=model_version,
             environment=environment,
+            skip_unchanged=skip_unchanged,
         )
 
 

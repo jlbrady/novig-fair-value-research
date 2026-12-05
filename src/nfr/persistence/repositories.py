@@ -403,6 +403,18 @@ class ObservationRepository:
     def get(self, observation_id: str) -> ObservationRow | None:
         return self.session.get(ObservationRow, observation_id)
 
+    def latest_for_side(self, market_id: str, selection: str) -> ObservationRow | None:
+        """The newest stored observation of one market side (ix_observations_market_selection_observed)."""
+        return self.session.scalars(
+            select(ObservationRow)
+            .where(
+                ObservationRow.market_id == market_id,
+                ObservationRow.selection == selection.upper(),
+            )
+            .order_by(ObservationRow.observed_at.desc())
+            .limit(1)
+        ).first()
+
     def latest(self, opportunity_id: str) -> ObservationRow | None:
         return self.session.scalars(
             select(ObservationRow)

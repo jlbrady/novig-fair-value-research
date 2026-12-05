@@ -34,7 +34,11 @@ Event ─┬─ Market ─┬─ Opportunity ─┬─ Observation (many, time s
   exist; a market can be a tracked, active, *unprofitable* opportunity, and the dashboard must
   show that honestly.
 
-- **Observation** = immutable snapshot of what the system saw; append-only.
+- **Observation** = immutable snapshot of what the system saw; append-only. Since 2026-12-05 the
+  runner does not store a read that exactly repeats the side's last stored quote (owner decision;
+  `nfr.services.record.unchanged_repeat`): a gap between observations means "unchanged", and a
+  heartbeat is stored at least every 5 min, every read in the last 30 min before the start, and
+  every read whose robust fair is above the ask (any possible paper entry).
 - **DemoTrade** = explicit paper decision, never auto-created from an opportunity.
 
 ## 2. Storage
