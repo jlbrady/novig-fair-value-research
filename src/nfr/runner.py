@@ -38,7 +38,13 @@ from typing import Any
 
 from nfr.budget import BudgetExceeded
 
-AUTHORIZED_LIMITS: dict[str, int] = {"owls": 2_160, "kalshi_rest": 7_200, "websocket": 1}
+# Kalshi REST: 40 reads per cycle (--rest-limit) x 360 cycles per six-hour window. It was 7,200
+# (20/cycle), but a cycle now reads ~17 listings plus ~12 settlement markets (27-33 in all):
+# 7,200 ran out ~4 h into a window and the runner stopped scanning until the window renewed
+# (2026-12-05 06:00-06:50 UTC). Owner-requested fix 2026-12-05. Kalshi's own read limit is far
+# higher (a 600-token bucket refilling at 200 tokens/s; research.board_census paces listings
+# against it), so this ceiling only bounds our own usage.
+AUTHORIZED_LIMITS: dict[str, int] = {"owls": 2_160, "kalshi_rest": 14_400, "websocket": 1}
 # Paper-only venues (docs/VENUE_VERIFICATION_NOVIG_PROPHETX.md): a budget line exists only when
 # the runner is started with ``--venues``, so a runner without it keeps exactly the lines above.
 # Novig public reads: 7,200 per 6 h window = 20 per minute (about one read every 3 s; Novig
