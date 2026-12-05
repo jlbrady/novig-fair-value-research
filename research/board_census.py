@@ -93,13 +93,15 @@ SCORING_VERSION = "v3-robust-devig"
 # Simulated entry size; the fee is evaluated at stake / ask contracts.
 EVALUATION_STAKE = Decimal("10.00")
 KALSHI_DISCOVERY_INTERVAL_SECONDS = 1.1  # pause after a failed page read
-# Series listings are read concurrently (2026-12-05 reaction-time work): 16 pages 1.1 s apart
-# took ~18 s of every cycle. At most this many requests are in flight, and their starts are
-# spaced so discovery stays at or below ~4 requests/s, well under the 12/s ceiling this
-# project keeps for Kalshi public reads (nfr.runner.KALSHI_REST_PER_SECOND_ALLOWANCE; Kalshi's
-# own Basic read budget is ~20/s). Pages within one series still follow the cursor in order.
-KALSHI_DISCOVERY_CONCURRENCY = 4
-KALSHI_DISCOVERY_SPACING_SECONDS = 0.25
+# Series listings are read concurrently (2026-12-05 reaction-time work, tightened at the
+# owner's request): 16 pages 1.1 s apart took ~18 s of every cycle. At most this many requests
+# are in flight, and their starts are spaced so discovery stays at or below 10 requests/s,
+# under the 12/s ceiling this project keeps for Kalshi public reads
+# (nfr.runner.KALSHI_REST_PER_SECOND_ALLOWANCE; Kalshi's own Basic read budget is ~20/s with a
+# 3 s burst). Parsing the ~10 MB of pages costs ~1-1.5 s of CPU anyway, so going faster buys
+# little. Pages within one series still follow the cursor in order; a 429 is retried once.
+KALSHI_DISCOVERY_CONCURRENCY = 8
+KALSHI_DISCOVERY_SPACING_SECONDS = 0.1
 KALSHI_429_RETRY_DELAY_SECONDS = 2.0
 KALSHI_MAX_DISCOVERY_ATTEMPTS = 2
 KALSHI_MAX_PAGES_PER_SERIES = 4
