@@ -1,6 +1,7 @@
 """Explicit sport profiles and candidate matching; milestone verification is separate."""
 
 from collections import defaultdict
+from datetime import datetime
 from decimal import Decimal
 
 from nfr.config import Providers
@@ -384,6 +385,45 @@ def proposals(quotes, markets):
     groups = defaultdict(list)
     for m in markets:
         groups[m["event_ticker"]].append(m)
+    # Per-call caches (2026-12-05 reaction-time work). Every venue date was re-parsed, and every
+    # rule subject re-derived, once per provider market: ~240 market keys x ~5,500 contracts =
+    # 1.3 million date parses, 98% of the scoring step (4-8 s a cycle on the server). The start
+    # window depends only on the event's scheduled start, so it is computed once per start; the
+    # matching rules themselves are unchanged.
+    occurrences: dict[int, datetime | None] = {}
+    subjects: dict[int, str | None] = {}
+    near: dict[datetime, list[tuple[str, list]]] = {}
+
+    def groups_near(scheduled_start):
+        """``(event_ticker, contracts)`` with each event's contracts that pass
+        :func:`start_matches`, in listing order; events with none are left out."""
+
+        hit = near.get(scheduled_start)
+        if hit is None:
+            hit = []
+            for ticker, members in groups.items():
+                kept = []
+                for m in members:
+                    if id(m) not in occurrences:
+                        raw = m.get("occurrence_datetime")
+                        occurrences[id(m)] = utc(raw) if raw else None
+                    occurred = occurrences[id(m)]
+                    if (
+                        occurred is not None
+                        and abs((occurred - scheduled_start).total_seconds())
+                        <= START_WINDOW_SECONDS
+                    ):
+                        kept.append(m)
+                if kept:
+                    hit.append((ticker, kept))
+            near[scheduled_start] = hit
+        return hit
+
+    def rule_subject(candidate):
+        if id(candidate) not in subjects:
+            subjects[id(candidate)] = _rule_subject(candidate)
+        return subjects[id(candidate)]
+
     result = []
     seen = set()
     for q in quotes:
@@ -394,10 +434,7 @@ def proposals(quotes, markets):
         matched = []
         home = alias(event.league, event.home_team)
         away = alias(event.league, event.away_team)
-        for ticker, candidates in groups.items():
-            candidates = [m for m in candidates if start_matches(event.scheduled_start, m)]
-            if not candidates:
-                continue
+        for ticker, candidates in groups_near(event.scheduled_start):
             if market.market_type == "MONEY" and is_three_way_league(event.league):
                 triple = three_way_contracts(candidates, event)
                 if triple is None:
@@ -419,42 +456,21 @@ def proposals(quotes, markets):
                 # Venue rules name the full participant even when yes_sub_title is an
                 # abbreviated city/team label. Prefer that exact rule reference before the
                 # finite alias table so NBA, NHL and NCAAB do not require speculative aliases.
-                def rule_subject(candidate):
-                    text = (candidate.get("rules_primary") or "").strip()
-                    if text.startswith("If ") and " wins " in text:
-                        return text[3:].split(" wins ", 1)[0].strip().casefold()
-                    return None
-
-                home_rules = [
-                    m
-                    for m in candidates
-                    if (
-                        (
-                            home in (m.get("rules_primary") or "")
-                            and away not in (m.get("rules_primary") or "")
-                        )
-                        or (
-                            rule_subject(m)
-                            and home.casefold().startswith(rule_subject(m))
-                            and not away.casefold().startswith(rule_subject(m))
-                        )
-                    )
-                ]
-                away_rules = [
-                    m
-                    for m in candidates
-                    if (
-                        (
-                            away in (m.get("rules_primary") or "")
-                            and home not in (m.get("rules_primary") or "")
-                        )
-                        or (
-                            rule_subject(m)
-                            and away.casefold().startswith(rule_subject(m))
-                            and not home.casefold().startswith(rule_subject(m))
-                        )
-                    )
-                ]
+                # (rule_subject: the cached _rule_subject, defined above.) Each contract's
+                # rule text and subject are read once for both the home and away test.
+                home_folded, away_folded = home.casefold(), away.casefold()
+                home_rules, away_rules = [], []
+                for m in candidates:
+                    rules = m.get("rules_primary") or ""
+                    subject = rule_subject(m)
+                    names_home = home in rules
+                    names_away = away in rules
+                    starts_home = bool(subject) and home_folded.startswith(subject)
+                    starts_away = bool(subject) and away_folded.startswith(subject)
+                    if (names_home and not names_away) or (starts_home and not starts_away):
+                        home_rules.append(m)
+                    if (names_away and not names_home) or (starts_away and not starts_home):
+                        away_rules.append(m)
                 if len(home_rules) == 1 and len(away_rules) == 1:
                     chosen = home_rules[0]
                 elif {m.get("yes_sub_title") for m in candidates} == {home, away}:
