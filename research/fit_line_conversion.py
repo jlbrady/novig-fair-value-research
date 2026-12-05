@@ -15,6 +15,10 @@ Zero provider requests. For every league and market type:
    ``max_points`` is the furthest distance band before the first one that fails: a band is
    judged only with at least ``MIN_BAND_PAIRS`` held-out pairs, and passes with a mean absolute
    error within ``MAX_BAND_ERROR`` and a mean error (bias) within ``MAX_BAND_BIAS``.
+4. Whole-number anchors: snapshots whose main line is a whole number (it can push; its
+   de-vigged price is "wins, given no push") are validated the same way, on the same folds
+   and parameters, predicting the snapshot's half-point lines from that main line.
+   ``push_max_points`` comes from the same band rule. These lines never enter the fit.
 
 Plain Python (the production image has no numpy), so it is slow: a few minutes.
 """
@@ -64,21 +68,39 @@ def load(path):
         if row["market"] == "totals" and row["is_main"] == "1":
             totals[row["event"]].append(float(row["main_point"]))
     game_total = {event: statistics.median(values) for event, values in totals.items()}
-    snaps = defaultdict(list)
+    snaps, push_mains = defaultdict(list), {}
     for row in rows:
         league = row["league"]
         if league == "NCAA":  # early extracts: tell college sports apart by the game total
             total = game_total.get(row["event"])
             league = None if total is None else ("NCAAB" if total > 100 else "NCAAF")
         point = float(row["point"])
-        if league is None or abs(point) % 1 != 0.5:
+        if league is None:
             continue
         market_type = "TOTAL" if row["market"] == "totals" else "SPREAD"
         key = (league, market_type, row["event"], row["seen"])
+        if point % 1 == 0 and row["is_main"] == "1":
+            push_mains[key] = (_x(market_type, point), float(row["p_first"]), point)
+        if abs(point) % 1 != 0.5:
+            continue
         snaps[key].append(
             (_x(market_type, point), float(row["p_first"]), row["is_main"] == "1", point)
         )
-    return snaps, game_total
+    return snaps, game_total, push_mains
+
+
+def push_pairs_of(snaps, game_total, push_mains):
+    """Whole-number main line (anchor) against each half-point line of the same snapshot."""
+
+    out = defaultdict(list)
+    for key, (x0, s0, p0) in push_mains.items():
+        league, market_type, event, _seen = key
+        total = game_total.get(event)
+        if total is None or not 0.03 < s0 < 0.97:
+            continue
+        for x, s, _is_main, point in snaps.get(key, []):
+            out[(league, market_type)].append((event, x0, s0, p0, x, s, point, total))
+    return out
 
 
 def fold_of(event):
@@ -161,32 +183,47 @@ def fit(snaps, game_total, league, market_type, pairs, events):
     return {"a": round(a, 4), "b": round(b, 6), "sigma": round(sigma, 4), "weights": weights}
 
 
-def validate(snaps, game_total, league, market_type, pairs):
-    rng = random.Random(0)
-    errors = defaultdict(list)
+def _predict(params, market_type, sample, errors):
+    for event, _x0, s0, p0, _x, s, point, total in sample:
+        predicted = convert_probability(
+            params,
+            market_type,
+            anchor_strike=p0,
+            anchor_probability=s0,
+            target_strike=point,
+            game_total=total,
+        )
+        if predicted is None:
+            continue
+        distance = abs(point - p0)
+        band = next((band for band in BANDS if band[0] < distance <= band[1]), None)
+        if band is not None:
+            errors[band].append((predicted - s, s0 - s, event))
+
+
+def validate(snaps, game_total, league, market_type, pairs, push_pairs=()):
+    """(table, max_points) for half-point anchors and the same for whole-number anchors."""
+
+    rng, push_rng = random.Random(0), random.Random(1)
+    errors, push_errors = defaultdict(list), defaultdict(list)
     for fold in range(FOLDS):
         train = {p[0] for p in pairs if fold_of(p[0]) != fold}
         test = [p for p in pairs if fold_of(p[0]) == fold]
         if not train or not test:
             continue
         params = fit(snaps, game_total, league, market_type, pairs, train)
-        for event, _x0, s0, p0, _x, s, point, total in rng.sample(
-            test, min(len(test), TEST_PAIRS_PER_FOLD)
-        ):
-            predicted = convert_probability(
-                params,
-                market_type,
-                anchor_strike=p0,
-                anchor_probability=s0,
-                target_strike=point,
-                game_total=total,
-            )
-            if predicted is None:
-                continue
-            distance = abs(point - p0)
-            band = next((band for band in BANDS if band[0] < distance <= band[1]), None)
-            if band is not None:
-                errors[band].append((predicted - s, s0 - s, event))
+        _predict(params, market_type, rng.sample(test, min(len(test), TEST_PAIRS_PER_FOLD)), errors)
+        push_test = [p for p in push_pairs if fold_of(p[0]) == fold]
+        _predict(
+            params,
+            market_type,
+            push_rng.sample(push_test, min(len(push_test), TEST_PAIRS_PER_FOLD)),
+            push_errors,
+        )
+    return _bands(errors), _bands(push_errors)
+
+
+def _bands(errors):
     table = {}
     for band in BANDS:
         values = errors.get(band, [])
@@ -212,8 +249,9 @@ def validate(snaps, game_total, league, market_type, pairs):
 
 def main(argv=None):
     path = Path((argv or sys.argv[1:])[0])
-    snaps, game_total = load(path)
+    snaps, game_total, push_mains = load(path)
     pairs = pairs_of(snaps, game_total)
+    push_pairs = push_pairs_of(snaps, game_total, push_mains)
     models, seen = {}, [key[3] for key in snaps]
     for league, market_type in GROUPS:
         group = pairs.get((league, market_type), [])
@@ -221,7 +259,9 @@ def main(argv=None):
         if len(events) < 20:
             print(f"{league}:{market_type}: {len(events)} games, not fitted")
             continue
-        table, max_points = validate(snaps, game_total, league, market_type, group)
+        (table, max_points), (push_table, push_max_points) = validate(
+            snaps, game_total, league, market_type, group, push_pairs.get((league, market_type), [])
+        )
         params = fit(snaps, game_total, league, market_type, group, events)
         if max_points == 0:
             print(f"{league}:{market_type}: no distance band passed validation; not used")
@@ -229,14 +269,16 @@ def main(argv=None):
         models[f"{league}:{market_type}"] = {
             **params,
             "max_points": max_points,
+            "push_max_points": push_max_points,
             "fitted_games": len(events),
             "fitted_pairs": len(group),
             "validation": table,
+            "push_validation": push_table,
         }
         print(f"{league}:{market_type}", json.dumps(models[f"{league}:{market_type}"]))
     stamp = datetime.now(UTC).strftime("%Y-%m-%d")
     config = {
-        "version": f"line-conversion-v1-{stamp}",
+        "version": f"line-conversion-v2-{stamp}",
         "fitted_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "source": "Pinnacle ladders from saved Owls payloads (research/extract_ladders.py)",
         "ladder_reads": {"first": min(seen), "last": max(seen), "snapshots": len(snaps)},
@@ -245,7 +287,8 @@ def main(argv=None):
             "(|k| for spreads, no ties); validated 5-fold by game with the production code; "
             f"max_points = furthest distance before the first band (with >= {MIN_BAND_PAIRS} "
             f"held-out pairs) whose mean absolute error exceeds {MAX_BAND_ERROR} or whose bias "
-            f"exceeds {MAX_BAND_BIAS}"
+            f"exceeds {MAX_BAND_BIAS}; push_max_points: the same rule for whole-number anchors "
+            "(their price read as wins given no push)"
         ),
         "models": models,
     }

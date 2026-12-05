@@ -1389,6 +1389,8 @@ async def run(
                 league for league in poll_leagues if league not in scanned_leagues
             )
             quotes = []
+            # Whole-number main lines: trade-close anchors only, never priced (nfr.trade_close).
+            push_quotes = []
             for league in poll_leagues:
                 source = None
                 try:
@@ -1400,6 +1402,7 @@ async def run(
                         store,
                     )
                     quotes += await source.record_once()
+                    push_quotes += getattr(source, "last_push_quotes", [])
                     provider_events[league] = source.last_provider_events
                     provider_failures[league] = source.last_failures
                     owls_feed[league] = owls_feed_entry(datetime.now(UTC).isoformat(), source)
@@ -1650,7 +1653,11 @@ async def run(
                     try:
                         closes.append(
                             await asyncio.to_thread(
-                                record_closes, quotes, scored_at, risk, database_url
+                                record_closes,
+                                quotes + push_quotes,
+                                scored_at,
+                                risk,
+                                database_url,
                             )
                         )
                     except Exception as error:  # noqa: BLE001

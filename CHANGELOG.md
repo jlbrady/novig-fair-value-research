@@ -8,6 +8,15 @@ same version number when the two ship together.
 
 ### Added (closing value for every paper trade, owner request, 2026-12-05)
 
+- `close-v2` / `line-conversion-v2`: a whole-number Pinnacle main line (215, -4, ...), which the
+  pricer cannot use because it can push, is kept in the closing ladder as a conversion anchor
+  only (`push`; never a quote, never an exact close). Its de-vigged price is read as "wins,
+  given no push". Validated separately (`push_max_points`, same folds and bands; the
+  half-point models are unchanged). 19 of the 23 trades since Dec 2 with no closing ladder
+  closed on a whole-number main line; the other 4 are EPL three-way moneylines, still
+  unsupported. `backfill_trade_closes.py --rescore-none` re-scores stored `none` closes;
+  stored `exact` / `converted` closes are never changed.
+
 - The runner keeps Pinnacle's latest ladder (moneyline, spread, total) of every game in the
   hour before it starts (`reference_ladders`) from the reads it already makes, and scores each
   started paper trade once (`trade_closes`, `nfr.trade_close`): `exact` when the closing ladder

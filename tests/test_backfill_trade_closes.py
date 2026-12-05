@@ -98,3 +98,35 @@ def test_replay_keeps_the_last_pre_start_ladder_and_the_entry_main_line(tmp_path
     assert reads == 3  # the read after the entry and the one after the start were skipped
     assert entry_main_line(mains[key], entry) == Decimal("221.5")
     assert entry_main_line(mains[key], entry - timedelta(hours=2)) is None
+
+
+def test_a_whole_number_main_line_is_a_close_anchor_but_never_a_priced_quote(tmp_path):
+    from nfr.providers import normalize
+    from nfr.sports import profile
+
+    at = START - timedelta(minutes=2)
+    data = json.loads(read(at, 224, -105)["payload"])["data"]
+    args = (data, at, at, "raw-1", profile("NBA"))
+    kwargs = {"provider": "owls_insight", "odds_format": "american"}
+    plain_quotes, plain_failures = normalize(*args, **kwargs)
+    push: list = []
+    quotes, failures = normalize(*args, **kwargs, push_lines=push)
+    # The pricer's view is unchanged: the 224 total is still refused and never quoted.
+    assert quotes == plain_quotes
+    assert failures == plain_failures
+    assert not [q for q in quotes if q.market.market_type == "TOTAL"]
+    assert {q.side for q in push} == {"OVER", "UNDER"}
+    assert all(q.market.strike == Decimal(224) for q in push)
+    assert all(q.provider_metadata["push_line"] for q in push)
+
+    # The replay keeps it in the closing ladder, marked, as the game's main line.
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    (raw / "owls_insight.jsonl").write_text(dumps(read(at, 224, -105)) + "\n")
+    wanted = {"NBA": {(HOME, AWAY): [(START, [START - timedelta(hours=3)])]}}
+    ladders, _mains, _reads = replay(raw, wanted, Risk(reference_max_age_seconds=90))
+    event_id = public_id(event_identity_key("basketball", "NBA", START, HOME, AWAY))
+    close = ladders[f"{event_id}:TOTAL"]
+    assert close.main_strike == Decimal(224)
+    assert close.lines["224"]["push"] is True
+    assert close.lines["224"]["valid"] is True
