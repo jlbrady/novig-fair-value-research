@@ -27,7 +27,14 @@ START = datetime(2026, 12, 6, 1, 0, tzinfo=UTC)
 CONFIG = {
     "version": "line-conversion-v1-test",
     "models": {
-        "NBA:TOTAL": {"a": 17.0, "b": 0.0, "sigma": 17.0, "weights": {}, "max_points": 2},
+        "NBA:TOTAL": {
+            "a": 17.0,
+            "b": 0.0,
+            "sigma": 17.0,
+            "weights": {},
+            "max_points": 2,
+            "push_max_points": 1.5,
+        },
         "MLB:TOTAL": {"a": 3.0, "b": 0.0, "sigma": 3.0, "weights": {}, "max_points": 2},
     },
 }
@@ -47,10 +54,11 @@ def ladder(lines, observed=START - timedelta(minutes=2), main="220.5", total="22
     )
 
 
-def line(over, valid=True, source="main"):
+def line(over, valid=True, source="main", push=False):
     """A ladder line whose OVER probability is ``over`` under every de-vig method but power."""
 
     return {
+        **({"push": True} if push else {}),
         "source": source,
         "valid": valid,
         "p": {"proportional": str(over), "power": str(Decimal(over) - Decimal("0.01")),
@@ -309,3 +317,31 @@ def test_ladders_are_priced_only_for_games_starting_soon():
     quotes = [quote(market, "OVER", -110, now), quote(market, "UNDER", -110, now)]
     assert ladder_snapshots(quotes, now, Risk(), starting_within=timedelta(hours=1)) == []
     assert len(ladder_snapshots(quotes, now, Risk(), starting_within=timedelta(hours=4))) == 1
+
+
+def test_a_whole_number_main_line_anchors_a_conversion_within_its_own_range():
+    lines = {"222": line("0.47", push=True)}
+    result = score(strike="220.5", ladder=ladder(lines, main="222"), entry_main_line="221")
+    assert result["method"] == "converted"
+    assert result["conversion_points"] == Decimal("1.5")
+    assert result["line_move"] == Decimal(1)
+    # Robust: power's 46% (given no push) at 222 -> 0.46 * (1 - P(222)) + P(221) + P(222).
+    assert result["close_fair_probability"] == pytest.approx(
+        Decimal("0.4961"), abs=Decimal("0.0005")
+    )
+    # 2.5 points is beyond the whole-number range (1.5), though within the half-point one (2).
+    far = score(strike="219.5", ladder=ladder(lines, main="222"))
+    assert far["method"] == "none"
+    assert "beyond the validated conversion range (1.5 points)" in far["reason"]
+
+
+def test_a_further_half_point_line_is_used_when_the_whole_number_one_is_out_of_range():
+    lines = {"222": line("0.47", push=True), "217.5": line("0.6", source="alternate")}
+    result = score(strike="219.5", ladder=ladder(lines, main="222"))
+    assert result["method"] == "converted"
+    assert result["conversion_points"] == 2
+
+
+def test_a_whole_number_line_is_never_a_trades_exact_close():
+    result = score(strike="222", ladder=ladder({"222": line("0.47", push=True)}, main="222"))
+    assert result["method"] != "exact"

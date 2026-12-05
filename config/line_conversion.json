@@ -1,11 +1,11 @@
 {
- "fitted_at": "2026-12-05T06:14:23+00:00",
+ "fitted_at": "2026-12-05T07:49:18+00:00",
  "ladder_reads": {
   "first": "2026-09-17T06:18:51.694000+00:00",
   "last": "2026-12-05T05:41:27.498000+00:00",
   "snapshots": 199811
  },
- "method": "weighted discrete normal; sigma = a + b * game total; key-number weights w(k) (|k| for spreads, no ties); validated 5-fold by game with the production code; max_points = furthest distance before the first band (with >= 100 held-out pairs) whose mean absolute error exceeds 0.02 or whose bias exceeds 0.005",
+ "method": "weighted discrete normal; sigma = a + b * game total; key-number weights w(k) (|k| for spreads, no ties); validated 5-fold by game with the production code; max_points = furthest distance before the first band (with >= 100 held-out pairs) whose mean absolute error exceeds 0.02 or whose bias exceeds 0.005; push_max_points: the same rule for whole-number anchors (their price read as wins given no push)",
  "models": {
   "NBA:SPREAD": {
    "a": 10.5317,
@@ -13,6 +13,30 @@
    "fitted_games": 62,
    "fitted_pairs": 12604,
    "max_points": 2,
+   "push_max_points": 3.5,
+   "push_validation": {
+    "0-1": {
+     "bias": 0.0,
+     "games": 55,
+     "mean_abs_error": 0.00185,
+     "pairs": 927,
+     "unconverted_mean_abs_error": 0.02039
+    },
+    "1-2": {
+     "bias": 0.00018,
+     "games": 57,
+     "mean_abs_error": 0.00272,
+     "pairs": 961,
+     "unconverted_mean_abs_error": 0.05708
+    },
+    "2-3.5": {
+     "bias": 0.00151,
+     "games": 56,
+     "mean_abs_error": 0.00985,
+     "pairs": 1112,
+     "unconverted_mean_abs_error": 0.08547
+    }
+   },
    "sigma": 10.5906,
    "validation": {
     "0-1": {
@@ -69,6 +93,30 @@
    "fitted_games": 61,
    "fitted_pairs": 12077,
    "max_points": 2,
+   "push_max_points": 3.5,
+   "push_validation": {
+    "0-1": {
+     "bias": 4e-05,
+     "games": 55,
+     "mean_abs_error": 0.00076,
+     "pairs": 1019,
+     "unconverted_mean_abs_error": 0.01157
+    },
+    "1-2": {
+     "bias": 1e-05,
+     "games": 55,
+     "mean_abs_error": 0.00124,
+     "pairs": 994,
+     "unconverted_mean_abs_error": 0.03428
+    },
+    "2-3.5": {
+     "bias": 0.00015,
+     "games": 53,
+     "mean_abs_error": 0.00174,
+     "pairs": 987,
+     "unconverted_mean_abs_error": 0.05696
+    }
+   },
    "sigma": 17.4158,
    "validation": {
     "0-1": {
@@ -146,6 +194,30 @@
    "fitted_games": 78,
    "fitted_pairs": 10365,
    "max_points": 2,
+   "push_max_points": 2,
+   "push_validation": {
+    "0-1": {
+     "bias": -0.00058,
+     "games": 87,
+     "mean_abs_error": 0.00227,
+     "pairs": 1418,
+     "unconverted_mean_abs_error": 0.02413
+    },
+    "1-2": {
+     "bias": -0.00153,
+     "games": 83,
+     "mean_abs_error": 0.00449,
+     "pairs": 1173,
+     "unconverted_mean_abs_error": 0.06672
+    },
+    "2-3.5": {
+     "bias": 0.0249,
+     "games": 24,
+     "mean_abs_error": 0.03372,
+     "pairs": 409,
+     "unconverted_mean_abs_error": 0.06748
+    }
+   },
    "sigma": 9.0568,
    "validation": {
     "0-1": {
@@ -202,6 +274,23 @@
    "fitted_games": 73,
    "fitted_pairs": 14728,
    "max_points": 2,
+   "push_max_points": 2,
+   "push_validation": {
+    "0-1": {
+     "bias": 8e-05,
+     "games": 81,
+     "mean_abs_error": 0.00108,
+     "pairs": 1597,
+     "unconverted_mean_abs_error": 0.01324
+    },
+    "1-2": {
+     "bias": -7e-05,
+     "games": 77,
+     "mean_abs_error": 0.0022,
+     "pairs": 1403,
+     "unconverted_mean_abs_error": 0.03845
+    }
+   },
    "sigma": 15.4359,
    "validation": {
     "0-1": {
@@ -269,6 +358,30 @@
    "fitted_games": 124,
    "fitted_pairs": 45536,
    "max_points": 2,
+   "push_max_points": 3.5,
+   "push_validation": {
+    "0-1": {
+     "bias": -0.0002,
+     "games": 99,
+     "mean_abs_error": 0.00275,
+     "pairs": 1465,
+     "unconverted_mean_abs_error": 0.0249
+    },
+    "1-2": {
+     "bias": 0.00084,
+     "games": 95,
+     "mean_abs_error": 0.00426,
+     "pairs": 1371,
+     "unconverted_mean_abs_error": 0.05214
+    },
+    "2-3.5": {
+     "bias": -0.00054,
+     "games": 12,
+     "mean_abs_error": 0.01818,
+     "pairs": 164,
+     "unconverted_mean_abs_error": 0.04423
+    }
+   },
    "sigma": 11.6619,
    "validation": {
     "0-1": {
@@ -328,6 +441,23 @@
    "fitted_games": 109,
    "fitted_pairs": 49548,
    "max_points": 2,
+   "push_max_points": 2,
+   "push_validation": {
+    "0-1": {
+     "bias": -0.0,
+     "games": 76,
+     "mean_abs_error": 0.00174,
+     "pairs": 1514,
+     "unconverted_mean_abs_error": 0.01593
+    },
+    "1-2": {
+     "bias": -0.00107,
+     "games": 76,
+     "mean_abs_error": 0.00343,
+     "pairs": 1486,
+     "unconverted_mean_abs_error": 0.04592
+    }
+   },
    "sigma": 13.2437,
    "validation": {
     "0-1": {
@@ -401,6 +531,44 @@
    "fitted_games": 37,
    "fitted_pairs": 25117,
    "max_points": 14,
+   "push_max_points": 3.5,
+   "push_validation": {
+    "0-1": {
+     "bias": 0.00013,
+     "games": 29,
+     "mean_abs_error": 0.00287,
+     "pairs": 758,
+     "unconverted_mean_abs_error": 0.02481
+    },
+    "1-2": {
+     "bias": 0.00307,
+     "games": 27,
+     "mean_abs_error": 0.00568,
+     "pairs": 774,
+     "unconverted_mean_abs_error": 0.0582
+    },
+    "2-3.5": {
+     "bias": 0.00446,
+     "games": 27,
+     "mean_abs_error": 0.00891,
+     "pairs": 782,
+     "unconverted_mean_abs_error": 0.08616
+    },
+    "3.5-7": {
+     "bias": 0.00609,
+     "games": 21,
+     "mean_abs_error": 0.01844,
+     "pairs": 409,
+     "unconverted_mean_abs_error": 0.18575
+    },
+    "7-14": {
+     "bias": 0.00235,
+     "games": 20,
+     "mean_abs_error": 0.01466,
+     "pairs": 277,
+     "unconverted_mean_abs_error": 0.23955
+    }
+   },
    "sigma": 11.3524,
    "validation": {
     "0-1": {
@@ -460,6 +628,44 @@
    "fitted_games": 37,
    "fitted_pairs": 23441,
    "max_points": 2,
+   "push_max_points": 3.5,
+   "push_validation": {
+    "0-1": {
+     "bias": 5e-05,
+     "games": 31,
+     "mean_abs_error": 0.00155,
+     "pairs": 756,
+     "unconverted_mean_abs_error": 0.01848
+    },
+    "1-2": {
+     "bias": 0.00015,
+     "games": 30,
+     "mean_abs_error": 0.00133,
+     "pairs": 734,
+     "unconverted_mean_abs_error": 0.05136
+    },
+    "2-3.5": {
+     "bias": 0.00012,
+     "games": 30,
+     "mean_abs_error": 0.00129,
+     "pairs": 752,
+     "unconverted_mean_abs_error": 0.08312
+    },
+    "3.5-7": {
+     "bias": -0.00546,
+     "games": 30,
+     "mean_abs_error": 0.01943,
+     "pairs": 757,
+     "unconverted_mean_abs_error": 0.19067
+    },
+    "7-14": {
+     "bias": -0.04558,
+     "games": 1,
+     "mean_abs_error": 0.04558,
+     "pairs": 1,
+     "unconverted_mean_abs_error": 0.21965
+    }
+   },
    "sigma": 11.671,
    "validation": {
     "0-1": {
@@ -522,6 +728,8 @@
    "fitted_games": 85,
    "fitted_pairs": 16736,
    "max_points": 1,
+   "push_max_points": 0.0,
+   "push_validation": {},
    "sigma": 2.9129,
    "validation": {
     "0-1": {
@@ -556,6 +764,23 @@
    "fitted_games": 61,
    "fitted_pairs": 7833,
    "max_points": 1,
+   "push_max_points": 3.5,
+   "push_validation": {
+    "0-1": {
+     "bias": -0.00011,
+     "games": 50,
+     "mean_abs_error": 0.00542,
+     "pairs": 2020,
+     "unconverted_mean_abs_error": 0.05309
+    },
+    "2-3.5": {
+     "bias": -0.00318,
+     "games": 49,
+     "mean_abs_error": 0.00464,
+     "pairs": 980,
+     "unconverted_mean_abs_error": 0.31378
+    }
+   },
    "sigma": 2.9036,
    "validation": {
     "0-1": {
@@ -581,5 +806,5 @@
   }
  },
  "source": "Pinnacle ladders from saved Owls payloads (research/extract_ladders.py)",
- "version": "line-conversion-v1-2026-12-05"
+ "version": "line-conversion-v2-2026-12-05"
 }

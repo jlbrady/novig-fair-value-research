@@ -1,4 +1,4 @@
-"""The close of every paper trade, from Pinnacle's closing ladder (methodology ``close-v1``).
+"""The close of every paper trade, from Pinnacle's closing ladder (methodology ``close-v2``).
 
 Why this exists (2026-12-05): a third of finished spread and total trades had no closing
 value. The game was read to the start, but the trade's own line had left Pinnacle's main line
@@ -8,7 +8,8 @@ read from a venue observation needs the venue market itself to be read near the 
 
 So the runner now keeps, for every game starting within :data:`LADDER_WINDOW`, the latest
 Pinnacle ladder of its moneyline, spread and total (``ReferenceLadderRow``): every line the
-pricer accepted, each line's HOME / OVER probability under every de-vig method, the main line
+pricer accepted, plus a whole-number main line the pricer cannot use (``push``: an anchor for
+conversion only), each line's HOME / OVER probability under every de-vig method, the main line
 and the game's total. Nothing is written after the start, so the last row is the closing
 ladder. No extra provider request: it is the read the cycle already made.
 
@@ -48,7 +49,7 @@ from nfr.persistence.models import (
     TradeCloseRow,
 )
 
-METHODOLOGY_VERSION = "close-v1"
+METHODOLOGY_VERSION = "close-v2"
 # Ladders are kept for games starting within this window of the read.
 LADDER_WINDOW = timedelta(minutes=60)
 # A ladder read longer than this before the start is not a close (same as clv-trades-v2).
@@ -123,6 +124,9 @@ def ladder_snapshots(
             "source": metadata.get("line_source") or "main",
             "valid": bool(fair.valid),
             "p": {method: str(value) for method, value in fair.method_probabilities.items()},
+            # A whole-number main line: its de-vigged price is "wins, given no push". Never a
+            # trade's own line (trades are half-point); a conversion anchor only.
+            **({"push": True} if metadata.get("push_line") else {}),
         }
     totals = {
         key[:5]: game["main_strike"]
@@ -231,30 +235,43 @@ def score_trade(
     first = selection == FIRST_SIDE[market_type]
     lines = {key: line for key, line in (ladder.lines or {}).items() if line.get("valid")}
     target = _strike_key(strike)
-    if target in lines:
+    if target in lines and not lines[target].get("push"):
         method, probabilities = "exact", _side_probabilities(lines[target], first)
         distance = Decimal(0)
     else:
         if market_type == "MONEY" or not lines:
             return {**result, "reason": "line not quoted at the close"}
         target_strike = Decimal(target)
-        anchor = min(lines, key=lambda key: (abs(Decimal(key) - target_strike), key))
-        distance = abs(target_strike - Decimal(anchor))
         model = line_conversion.model_for(league, market_type)
         if model is None:
             return {
                 **result,
                 "reason": f"line not quoted at the close; no conversion model for {league}",
             }
-        if distance > Decimal(str(model["max_points"])):
+        # The nearest quoted line within its own validated distance (a whole-number line has a
+        # separate, usually shorter, range); a tie goes to the lower strike, deterministically.
+        by_distance = sorted(lines, key=lambda key: (abs(Decimal(key) - target_strike), key))
+        anchor = next(
+            (
+                key
+                for key in by_distance
+                if abs(Decimal(key) - target_strike) <= line_conversion.max_points(model, key)
+            ),
+            None,
+        )
+        if anchor is None:
+            nearest = by_distance[0]
+            distance = abs(target_strike - Decimal(nearest))
             return {
                 **result,
                 "conversion_points": distance,
                 "reason": (
                     f"line {distance} points from the nearest quoted line; beyond the "
-                    f"validated conversion range ({model['max_points']} points)"
+                    "validated conversion range "
+                    f"({line_conversion.max_points(model, nearest)} points)"
                 ),
             }
+        distance = abs(target_strike - Decimal(anchor))
         converted = {}
         for name, value in (lines[anchor].get("p") or {}).items():
             moved = line_conversion.convert(

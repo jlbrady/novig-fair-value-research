@@ -129,7 +129,7 @@ def test_convert_refuses_unknown_models_moneylines_and_lines_beyond_the_validate
 
 def test_the_shipped_config_is_validated_and_bounded():
     config = json.loads(Path("config/line_conversion.json").read_text())
-    assert config["version"].startswith("line-conversion-v1")
+    assert config["version"].startswith("line-conversion-v2")
     assert line_conversion.version() == config["version"]
     assert config["models"], "no league passed validation"
     for name, model in config["models"].items():
@@ -146,5 +146,69 @@ def test_the_shipped_config_is_validated_and_bounded():
                 assert row["mean_abs_error"] <= 0.02, (name, band)
                 assert abs(row["bias"]) <= 0.005, (name, band)
         assert model["validation"]["0-1"]["pairs"] >= 100 and judged
+        # The same for whole-number anchors (a range of 0 means they never convert).
+        push = model["push_validation"]
+        for band, row in push.items():
+            if float(band.split("-")[1]) <= model["push_max_points"] and row["pairs"] >= 100:
+                assert row["mean_abs_error"] <= 0.02, (name, "push", band)
+                assert abs(row["bias"]) <= 0.005, (name, "push", band)
+        if model["push_max_points"]:
+            assert push["0-1"]["pairs"] >= 100
         if market_type == "SPREAD":
             assert "0" not in model["weights"]
+
+
+def test_a_whole_number_anchor_is_read_as_wins_given_no_push():
+    # Fair 215 total: the Over wins, given no push, half the time. Under the plain normal the
+    # half-point lines either side are then symmetric, and the push mass sits between them.
+    params = {**PLAIN, "a": 17.0, "sigma": 17.0}
+    common = {"anchor_strike": Decimal(215), "anchor_probability": 0.5, "game_total": None}
+    below = convert_probability(params, "TOTAL", target_strike=Decimal("214.5"), **common)
+    above = convert_probability(params, "TOTAL", target_strike=Decimal("215.5"), **common)
+    assert below + above == pytest.approx(1.0, abs=1e-6)
+    push = below - above
+    expected = statistics.NormalDist(215, 17).cdf(215.5) - statistics.NormalDist(215, 17).cdf(214.5)
+    assert push == pytest.approx(expected, abs=1e-3)
+    # Read wrongly as an unconditional P(X > 215), the line at 215.5 would come out at 0.5.
+    assert above < 0.5 - push / 3
+
+
+def test_a_whole_number_round_trip_recovers_its_conditional_probability():
+    params = {**PLAIN, "a": 17.0, "sigma": 17.0}
+    there = convert_probability(
+        params, "TOTAL", anchor_strike=Decimal(215), anchor_probability=0.56,
+        target_strike=Decimal("216.5"), game_total=None,
+    )  # fmt: skip
+    back = convert_probability(
+        params, "TOTAL", anchor_strike=Decimal("216.5"), anchor_probability=there,
+        target_strike=Decimal("217.5"), game_total=None,
+    )  # fmt: skip
+    mu = line_conversion.solve_mu(215.0, 0.56, 17.0, params, False, push=True)
+    assert survival(215.0, mu, 17.0, params, False, given_no_push=True) == pytest.approx(0.56)
+    assert back == pytest.approx(survival(217.5, mu, 17.0, params, False), abs=1e-6)
+
+
+def test_whole_number_anchors_have_their_own_validated_range():
+    params = {**PLAIN, "max_points": 2, "push_max_points": 1}
+    config = {"version": "test", "models": {"NBA:TOTAL": params}}
+    common = {"anchor_probability": Decimal("0.5"), "game_total": None, "config": config}
+    assert convert(
+        "NBA", "TOTAL", anchor_strike=Decimal(215), target_strike=Decimal("215.5"), **common
+    )
+    assert (
+        convert(
+            "NBA", "TOTAL", anchor_strike=Decimal(215), target_strike=Decimal("216.5"), **common
+        )
+        is None
+    )
+    assert convert(
+        "NBA", "TOTAL", anchor_strike=Decimal("214.5"), target_strike=Decimal("216.5"), **common
+    )
+    # Without a validated whole-number range a whole-number anchor never converts.
+    config["models"]["NBA:TOTAL"] = {**PLAIN, "max_points": 2}
+    assert (
+        convert(
+            "NBA", "TOTAL", anchor_strike=Decimal(215), target_strike=Decimal("215.5"), **common
+        )
+        is None
+    )

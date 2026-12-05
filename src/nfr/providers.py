@@ -183,7 +183,15 @@ def normalize(
     odds_format="decimal",
     metadata=None,
     received_monotonic_ns=None,
+    push_lines=None,
 ):
+    """Provider events -> two-sided quotes the pricer may use, and rejection reasons.
+
+    ``push_lines``: when a list is given, the whole-number (push-capable) main pairs that are
+    never quoted to the pricer are appended to it instead of being dropped, marked
+    ``push_line``. Only the trade-close ladder reads them (``nfr.trade_close``: a conversion
+    anchor); the returned quotes and failures are identical either way.
+    """
     quotes, failures = [], []
     for event in payload:
         try:
@@ -315,6 +323,15 @@ def normalize(
                                 (o, alt_strike, alt_price, "alternate")
                                 for o, alt_strike, alt_price in pairing
                             )
+                    push = (
+                        [(o, strike, o["price"], "push") for o in outcomes]
+                        if push_lines is not None
+                        and not main_supported
+                        and strike is not None
+                        and strike.is_finite()
+                        and strike % 1 == 0
+                        else []
+                    )
                     if not lines:
                         failures.append(
                             {
@@ -322,16 +339,23 @@ def normalize(
                                 "reason": "push/split-line model unsupported",
                             }
                         )
-                        continue
-                    pair = []
-                    for o, line_strike, raw_price, line_source in lines:
+                        if not push:
+                            continue
+                    pair, push_pair = [], []
+                    for o, line_strike, raw_price, line_source in lines + push:
                         try:
                             odds_decimal = _odds_value(raw_price, odds_format)
                         except (ValueError, TypeError, InvalidOperation):
+                            if line_source == "push":
+                                push_pair = None
+                                continue
                             if line_source == "main":
                                 raise
                             continue
-                        pair.append(
+                        target = pair if line_source != "push" else push_pair
+                        if target is None:
+                            continue
+                        target.append(
                             Quote(
                                 market=Market(
                                     event=canonical, market_type=market_type, strike=line_strike
@@ -362,9 +386,10 @@ def normalize(
                                 provider_received_monotonic_ns=received_monotonic_ns,
                                 provider_metadata={
                                     **base_metadata,
-                                    "line_source": line_source,
+                                    "line_source": "main" if line_source == "push" else line_source,
                                     "main_line": str(strike),
                                     "main_line_supported": main_supported,
+                                    **({"push_line": True} if line_source == "push" else {}),
                                 },
                                 observed_refresh_timestamp=(
                                     datetime.fromtimestamp(
@@ -388,6 +413,8 @@ def normalize(
                             )
                         )
                     quotes.extend(pair)
+                    if push_pair and len(push_pair) == len(outcomes):
+                        push_lines.extend(push_pair)
         except (ValueError, KeyError, TypeError, InvalidOperation) as exc:
             failures.append({"event_id": event.get("id"), "reason": str(exc) or type(exc).__name__})
     return quotes, failures

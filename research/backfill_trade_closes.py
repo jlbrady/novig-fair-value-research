@@ -2,6 +2,7 @@
 
     nice -n 19 python research/backfill_trade_closes.py            # dry run: prints counts
     nice -n 19 python research/backfill_trade_closes.py --write    # stores TradeCloseRow
+    ... --rescore-none --write    # also re-score every stored "none" (after a method change)
 
 Zero provider requests. Every saved Owls read of a league with an unscored trade, inside a
 window that matters (the hour before a start, or the half hour before an entry), is replayed
@@ -12,7 +13,9 @@ the entry. Rows are written with ``source = "backfill"``.
 
 A runner row that only says the game had no stored ladder (``NO_LADDER``, i.e. it started
 before the runner kept ladders) is a placeholder, not a result: it is replaced when the saved
-payloads hold that game's ladder. Every other stored close is left alone.
+payloads hold that game's ladder. ``--rescore-none`` treats every stored ``none`` (any reason,
+any source) the same way, after the method learns to close more trades (2026-12-05: whole-number
+main lines as conversion anchors). A stored ``exact`` or ``converted`` close is never changed.
 """
 
 from __future__ import annotations
@@ -38,18 +41,20 @@ from nfr.trade_close import LADDER_WINDOW, NO_LADDER, ladder_snapshots, record_t
 ENTRY_LOOKBACK = timedelta(minutes=30)
 
 
-def pending_trades(session, now):
-    """(trade, event, market) without a close (or with a no-ladder placeholder), started."""
+def pending_trades(session, now, *, rescore_none=False):
+    """(trade, event, market) without a close (or with a replaceable ``none``), started."""
 
-    placeholder = {
-        row.demo_trade_id
-        for row in session.scalars(
-            select(TradeCloseRow).where(
-                TradeCloseRow.method == "none",
-                TradeCloseRow.reason == NO_LADDER,
-                TradeCloseRow.source == "runner",
-            )
+    replaceable = (
+        TradeCloseRow.method == "none"
+        if rescore_none
+        else (
+            (TradeCloseRow.method == "none")
+            & (TradeCloseRow.reason == NO_LADDER)
+            & (TradeCloseRow.source == "runner")
         )
+    )
+    placeholder = {
+        row.demo_trade_id for row in session.scalars(select(TradeCloseRow).where(replaceable))
     }
     scored = set(session.scalars(select(TradeCloseRow.demo_trade_id))) - placeholder
     rows = session.execute(
@@ -107,6 +112,7 @@ def replay(raw_dir, wanted, risk):
         ]
         if not data:
             continue
+        push_quotes: list = []
         quotes, _ = normalize(
             data,
             received,
@@ -116,9 +122,10 @@ def replay(raw_dir, wanted, risk):
             provider="owls_insight",
             odds_format="american",
             metadata=payload.get("meta") or {},
+            push_lines=push_quotes,
         )
         reads += 1
-        for snapshot in ladder_snapshots(quotes, received, risk):
+        for snapshot in ladder_snapshots(quotes + push_quotes, received, risk):
             event = snapshot["event"]
             event_id = public_id(
                 event_identity_key(
@@ -155,11 +162,14 @@ def entry_main_line(history, entered):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--write", action="store_true", help="store the closes (default: dry run)")
+    parser.add_argument(
+        "--rescore-none", action="store_true", help='re-score every stored "none" close'
+    )
     args = parser.parse_args(argv)
     now = datetime.now(UTC)
     raw_dir = Settings().data_dir / "raw"
     with db.session_scope(read_only=True) as session:
-        pending, placeholders = pending_trades(session, now)
+        pending, placeholders = pending_trades(session, now, rescore_none=args.rescore_none)
         wanted: dict[str, dict] = defaultdict(lambda: defaultdict(list))
         trade_keys = []
         for trade, event, market in pending:
@@ -182,10 +192,8 @@ def main(argv=None):
         "closing_ladders_found": sum(1 for _, key, _ in trade_keys if key in ladders),
     }
     with db.session_scope() as session:
-        if args.write:
-            session.execute(
-                delete(TradeCloseRow).where(TradeCloseRow.demo_trade_id.in_(placeholders))
-            )
+        # Also in a dry run (rolled back below), so its counts are what --write would store.
+        session.execute(delete(TradeCloseRow).where(TradeCloseRow.demo_trade_id.in_(placeholders)))
         counts = record_trade_closes(
             session,
             now,

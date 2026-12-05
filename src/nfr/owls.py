@@ -38,10 +38,14 @@ class OwlsInsight:
         # usable: the System page reads it per league (research.board_census.OWLS_FEED).
         self.last_meta: dict = {}
         self.last_usable: bool | None = None
+        # Whole-number main pairs of the last read, never given to the pricer: the
+        # trade-close ladder's conversion anchors (nfr.providers.normalize push_lines).
+        self.last_push_quotes: list = []
 
     async def record_once(self):
         self.last_rate_limit = {}
         self.last_meta, self.last_usable = {}, None
+        self.last_push_quotes = []
         if not self.api_key:
             raise ValueError("OWLS_INSIGHT_API_KEY required")
         if self.config.owls_sport not in SUPPORTED_REALTIME_SPORTS or self.config.bookmakers != (
@@ -135,6 +139,7 @@ class OwlsInsight:
                 },
             )
             return []
+        push_quotes: list = []
         quotes, failures = normalize(
             payload["data"],
             capture["received"],
@@ -145,8 +150,10 @@ class OwlsInsight:
             odds_format="american",
             metadata=meta,
             received_monotonic_ns=capture["receipt_ns"],
+            push_lines=push_quotes,
         )
         self.last_failures = list(failures)
+        self.last_push_quotes = push_quotes
         for q in quotes:
             self.store.append("normalized/quotes", q)
         for f in failures:

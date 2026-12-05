@@ -15,6 +15,9 @@ Pinnacle's own ladders and validated out of sample, by game, in that file):
   (``w(0) = 0``).
 * ``mu`` is solved so the anchor line (a line Pinnacle does quote) has its de-vigged
   probability; the target line's probability is then read off the same distribution.
+* A whole-number anchor (Pinnacle's main line at, say, 215) can push: its de-vigged price is
+  "wins, given no push", ``P(X > x | X != x)``, and is solved as such. Whole-number anchors
+  have their own validated distance (``push_max_points``).
 
 Pure standard library: the production image has no numpy.
 """
@@ -64,8 +67,10 @@ def _weight(params: dict, spread: bool, k: int) -> float:
     return float(weights.get(str(abs(k) if spread else k), 1.0))
 
 
-def survival(x: float, mu: float, sigma: float, params: dict, spread: bool) -> float:
-    """P(X > x) under the weighted discrete normal."""
+def survival(
+    x: float, mu: float, sigma: float, params: dict, spread: bool, given_no_push: bool = False
+) -> float:
+    """P(X > x) under the weighted discrete normal; ``given_no_push``: P(X > x | X != x)."""
 
     low = math.floor(mu - SPAN_SIGMAS * sigma)
     high = math.ceil(mu + SPAN_SIGMAS * sigma)
@@ -78,6 +83,8 @@ def survival(x: float, mu: float, sigma: float, params: dict, spread: bool) -> f
     peak = max(exponent for _, exponent in exponents)
     above = total = 0.0
     for k, exponent in exponents:
+        if given_no_push and k == x:
+            continue
         mass = math.exp(exponent - peak) * _weight(params, spread, k)
         total += mass
         if k > x:
@@ -85,23 +92,37 @@ def survival(x: float, mu: float, sigma: float, params: dict, spread: bool) -> f
     return above / total if total > 0 else math.nan
 
 
-def solve_mu(x0: float, s0: float, sigma: float, params: dict, spread: bool) -> float | None:
+def is_push_line(strike: Decimal | float) -> bool:
+    """A whole-number line: the outcome can land on it (a push)."""
+
+    return Decimal(str(strike)) % 1 == 0
+
+
+def solve_mu(
+    x0: float, s0: float, sigma: float, params: dict, spread: bool, push: bool = False
+) -> float | None:
     """The centre that gives the anchor line probability ``s0``; ``None`` if unreachable."""
 
+    def at(mu: float) -> float:
+        return survival(x0, mu, sigma, params, spread, given_no_push=push)
+
     low, high = x0 - 12 * sigma, x0 + 12 * sigma
-    if (
-        not survival(x0, low, sigma, params, spread)
-        < s0
-        < survival(x0, high, sigma, params, spread)
-    ):
+    if not at(low) < s0 < at(high):
         return None
     for _ in range(BISECTION_STEPS):
         mid = (low + high) / 2
-        if survival(x0, mid, sigma, params, spread) < s0:
+        if at(mid) < s0:
             low = mid
         else:
             high = mid
     return (low + high) / 2
+
+
+def max_points(params: dict, anchor_strike: Decimal | float) -> Decimal:
+    """The validated conversion distance from this anchor (whole-number anchors separately)."""
+
+    key = "push_max_points" if is_push_line(anchor_strike) else "max_points"
+    return Decimal(str(params.get(key, 0)))
 
 
 def model_for(league: str, market_type: str, config: dict | None = None) -> dict | None:
@@ -123,7 +144,12 @@ def convert_probability(
     spread = market_type == "SPREAD"
     sigma = sigma_for(params, game_total)
     mu = solve_mu(
-        threshold(market_type, anchor_strike), float(anchor_probability), sigma, params, spread
+        threshold(market_type, anchor_strike),
+        float(anchor_probability),
+        sigma,
+        params,
+        spread,
+        push=is_push_line(anchor_strike),
     )
     if mu is None:
         return None
@@ -147,7 +173,7 @@ def convert(
     params = model_for(league, market_type, config)
     if params is None:
         return None
-    if abs(Decimal(target_strike) - Decimal(anchor_strike)) > Decimal(str(params["max_points"])):
+    if abs(Decimal(target_strike) - Decimal(anchor_strike)) > max_points(params, anchor_strike):
         return None
     value = convert_probability(
         params,
