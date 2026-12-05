@@ -48,7 +48,7 @@ def main():
         default=None,
         help=(
             "bounded worker command for one cycle, e.g. "
-            "'.venv/bin/python research/board_census.py --owls-limit 6 --rest-limit 40 --paper'"
+            "'.venv/bin/python research/board_census.py --owls-limit 6 --rest-limit 80 --paper'"
         ),
     )
     rs.add_argument("--cycle-timeout", type=float, default=3600.0)

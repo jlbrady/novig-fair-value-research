@@ -158,12 +158,12 @@ or the stop flag ends the run. There is no live order path.
 # check every minute, rotating six league boards per cycle
 .venv/bin/kalshi-research runner-start --supervise --interval 60 \
     --worker ".venv/bin/python -m research.board_census \
-        --polls 1 --owls-limit 6 --rest-limit 40 --max-minutes 5 --paper"
+        --polls 1 --owls-limit 6 --rest-limit 80 --kalshi-rescan-at 30 --max-minutes 5 --paper"
 
 # keep running across budget windows instead of exiting when one window is exhausted
 .venv/bin/kalshi-research runner-start --supervise \
     --worker ".venv/bin/python -m research.board_census \
-        --polls 1 --owls-limit 6 --rest-limit 40 --max-minutes 5 --paper"
+        --polls 1 --owls-limit 6 --rest-limit 80 --kalshi-rescan-at 30 --max-minutes 5 --paper"
 
 # stop cleanly after the current cycle (honoured during backoff too)
 .venv/bin/kalshi-research runner-stop
@@ -194,10 +194,13 @@ The purchased Owls MVP plan allows 300,000 REST requests/month and 400/minute. S
 rotating league-board reads per minute have a raw upper bound of 8,640/day (267,840 in a
 31-day month), below that monthly allowance. Kalshi meters reads with a token
 bucket (600 tokens, 200/s); discovery is paced against it (research.board_census) and capped at
-40 attempts per cycle, with three of those reserved for settlement. Every attempt, retry and
-page is reserved before it is sent. The persistent six-hour ceilings are therefore 2,160 Owls
-and 14,400 Kalshi REST attempts (40 x 360 cycles; it was 7,200 until 2026-12-05, which ran out
-~4 h into busy windows and paused scanning). `config/runner.yaml` may lower them; a higher number is refused. A deliberate
+80 attempts per cycle, with three of those reserved for settlement. A cycle reads Kalshi twice:
+the main pass, and a re-scan 30 s in (`--kalshi-rescan-at`, owner request 2026-12-05) that scores
+fresh Kalshi prices against the same Pinnacle quotes, so a Kalshi-side move is acted on ~30 s
+sooner. Every attempt, retry and page is reserved before it is sent. The persistent six-hour
+ceilings are therefore 2,160 Owls and 28,800 Kalshi REST attempts (80 x 360 cycles; 7,200 until
+2026-12-05, which ran out ~4 h into busy windows and paused scanning, then 14,400 for one
+pass a cycle). `config/runner.yaml` may lower them; a higher number is refused. A deliberate
 ceiling change migrates the ledger in place and preserves its window, spend and lifetime
 totals. Two runners cannot share a ledger: `runner-start` refuses while a live pid holds the
 lock and recovers a lock whose process died.

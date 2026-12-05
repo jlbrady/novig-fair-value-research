@@ -44,7 +44,9 @@ from nfr.budget import BudgetExceeded
 # (2026-12-05 06:00-06:50 UTC). Owner-requested fix 2026-12-05. Kalshi's own read limit is far
 # higher (a 600-token bucket refilling at 200 tokens/s; research.board_census paces listings
 # against it), so this ceiling only bounds our own usage.
-AUTHORIZED_LIMITS: dict[str, int] = {"owls": 2_160, "kalshi_rest": 14_400, "websocket": 1}
+# 80 per cycle (28,800 per window) since the mid-cycle Kalshi re-scan (--kalshi-rescan-at,
+# owner request 2026-12-05): a second listing pass (~17 reads) on top of the ~30 above.
+AUTHORIZED_LIMITS: dict[str, int] = {"owls": 2_160, "kalshi_rest": 28_800, "websocket": 1}
 # Paper-only venues (docs/VENUE_VERIFICATION_NOVIG_PROPHETX.md): a budget line exists only when
 # the runner is started with ``--venues``, so a runner without it keeps exactly the lines above.
 # Novig public reads: 7,200 per 6 h window = 20 per minute (about one read every 3 s; Novig
@@ -59,7 +61,7 @@ OWLS_MONTHLY_ALLOWANCE = 300_000
 OWLS_PER_MINUTE_ALLOWANCE = 400
 KALSHI_REST_PER_SECOND_ALLOWANCE = 12
 DEFAULT_OWLS_PER_CYCLE = 6
-DEFAULT_KALSHI_REST_PER_CYCLE = 40
+DEFAULT_KALSHI_REST_PER_CYCLE = 80
 DEFAULT_STALE_AFTER_SECONDS = 600.0
 DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 30.0
 # Statuses in which no process is expected to be alive; every other status claims a live

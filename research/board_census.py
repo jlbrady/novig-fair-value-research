@@ -78,7 +78,7 @@ OWLS_FEED = ARTIFACT_ROOT / "owls_feed.json"
 SETTLEMENT_CURSOR = ARTIFACT_ROOT / "paper_settlement_cursor.json"
 DEFAULT_LEAGUES = PAPER_LEAGUE_PRIORITY
 DEFAULT_OWLS_LIMIT = 6
-DEFAULT_REST_LIMIT = 40
+DEFAULT_REST_LIMIT = 80
 RESEARCH_POLICY_SECONDS = Decimal(120)
 DECISION = "DIAGNOSTIC_ONLY"
 # v2 (2026-11-14): fee is computed at the simulated paper quantity (Kalshi rounds fees up to
@@ -151,6 +151,10 @@ KALSHI_429_RETRY_DELAY_SECONDS = 2.0
 KALSHI_MAX_DISCOVERY_ATTEMPTS = 2
 KALSHI_MAX_PAGES_PER_SERIES = 4
 ADAPTIVE_SETTLEMENT_RESERVE = 3
+# Mid-cycle Kalshi re-scan (owner request 2026-12-05): run at --kalshi-rescan-at seconds into the
+# cycle, but not if the main pass ends more than this much later (the next cycle starts at 60 s
+# and the re-scan takes ~5-15 s).
+KALSHI_RESCAN_LATE_SECONDS = 8.0
 UPCOMING_PRIORITY_SECONDS = 6 * 3600
 # An active opportunity not observed for this long is expired (it reactivates on the next
 # qualifying row). Gaps this long between observations of a line are rare (3 of ~106k in
@@ -1504,12 +1508,17 @@ async def run(
     venues=(),
     novig_limit=0,
     best=False,
+    kalshi_rescan_at=None,
 ):
     """Poll the board ``polls`` times; every request is reserved before it is made.
 
     ``venues`` (e.g. ``("novig",)``) adds paper-only venue rows priced against the same
     Pinnacle quotes, capped by ``novig_limit`` reads; ``best`` runs the $1 best-venue paper
     strategy (``nfr.paper_best``). Both default off, leaving the Kalshi cycle as it was.
+
+    ``kalshi_rescan_at`` (seconds from the poll's start, e.g. 30): after the main pass, read
+    Kalshi again and score it against the same Pinnacle quotes (``kalshi_pass``). Skipped when
+    the main pass ends more than KALSHI_RESCAN_LATE_SECONDS after that point. Default off.
 
     Finished rows are appended to the JSONL provenance artifact *and* handed to the durable
     store through the service layer (``nfr.pipeline.persist_scan_rows``); the quant functions
@@ -1545,6 +1554,7 @@ async def run(
     adaptive_runs = []
     paper_entries, settlements, maker_cycles, closes = [], [], [], []
     sweeps: list = []
+    rescans: list[dict] = []
     # Seconds from each poll's start to each step's end (reaction-time work, 2026-12-05).
     phase_marks: list[dict] = []
     step_errors: list[dict[str, Any]] = []
@@ -1602,19 +1612,21 @@ async def run(
                     return source, None, failure
 
             league_reads = await asyncio.gather(*(read_league(lg) for lg in reserved_leagues))
-            for league, (source, league_quotes, error) in zip(
+            for league, (source, league_quotes, league_error) in zip(
                 reserved_leagues, league_reads, strict=True
             ):
-                if error is None:
+                if league_error is None:
                     quotes += league_quotes
                     push_quotes += getattr(source, "last_push_quotes", [])
                     provider_events[league] = source.last_provider_events
                     provider_failures[league] = source.last_failures
                     owls_feed[league] = owls_feed_entry(datetime.now(UTC).isoformat(), source)
                 else:
-                    errors.append({"poll": index, "league": league, "error": str(error)[:80]})
+                    errors.append(
+                        {"poll": index, "league": league, "error": str(league_error)[:80]}
+                    )
                     owls_feed[league] = owls_feed_entry(
-                        datetime.now(UTC).isoformat(), source, str(error)[:80]
+                        datetime.now(UTC).isoformat(), source, str(league_error)[:80]
                     )
                 # Headers are captured even when the read itself failed (e.g. a 429 as the
                 # quota runs out); the quota guard needs exactly those.
@@ -1626,235 +1638,281 @@ async def run(
             requested_series.extend(series)
             deferred_series_by_league = plan["deferred_by_league"]
             adaptive_runs.append(plan)
-            markets = await _discover_markets(
-                client,
-                budget,
-                series,
-                index,
-                errors,
-                retries,
-                cost_path=settings.data_dir / "derived" / KALSHI_LISTING_COST_FILE,
-            )
-            mark("kalshi")
-            # Ask the executor for this cycle's Novig board now: it is read while the Kalshi
-            # rows below are scored and saved, then waited for in _start_venue_reads.
-            board_requested_at = None
-            if persist and "novig" in venues:
-                from nfr.venues.novig import request_board
-
-                board_requested_at = request_board()
             pairs = defaultdict(list)
             for quote in quotes:
                 pairs[quote.market.key].append(quote)
             all_quotes += quotes
-            scored_at = datetime.now(UTC)
-            rows = dislocation_rows(pairs, markets, scored_at, risk, strategy, multipliers)
-            mark("scored")
-            for row in rows:
-                row["poll_started_at"] = started.isoformat()
-            all_rows += rows
-            await asyncio.to_thread(append_rows, rows)
-            mark("rows_written")
-            # Start the venue reads now (ProphetX rows, then Novig for the candidate games
-            # first) so they run while the Kalshi rows are stored (latency, 2026-12-03).
-            prep = best_step = None
-            if persist and (venues or best):
-                prep = await _start_venue_reads(
-                    http,
-                    store,
+
+            async def kalshi_pass(
+                rescan: bool,
+                index=index,
+                mark=mark,
+                started=started,
+                series=series,
+                pairs=pairs,
+            ):
+                """Kalshi listings -> scored rows -> stored -> paper/best decisions.
+
+                ``rescan`` (owner request 2026-12-05): the same Pinnacle quotes against a
+                fresh read of Kalshi, mid-cycle, so a Kalshi-side price move is acted on
+                ~30 s sooner. It skips the sweep and the maker step; settlement and closes
+                run once, after the main pass. Paper keys are time-independent, so a
+                re-scan never opens a trade the main pass already opened.
+                """
+                tag = "rescan_" if rescan else ""
+                markets = await _discover_markets(
+                    client,
                     budget,
-                    pairs,
-                    rows,
-                    scored_at,
-                    risk,
-                    venues,
+                    series,
+                    index,
                     errors,
-                    listing_cache=settings.data_dir / "derived" / NOVIG_LISTING_CACHE,
-                    board_requested_at=board_requested_at,
+                    retries,
+                    cost_path=settings.data_dir / "derived" / KALSHI_LISTING_COST_FILE,
                 )
-                best_step = BestRun(
-                    http, budget, pairs, rows, scored_at, risk, venues, best, database_url,
-                    errors, venue_runs, best_runs, step_errors, index, prep,
-                )  # fmt: skip
-                mark("venue_prep")
-            fast_rows: set[int] = set()
-            if persist and paper:
-                fast_rows = await _fast_paper_step(
-                    rows, database_url, scored_at, paper_entries, errors, index
-                )
-                mark("paper_fast")
-            # The best-venue strategy (mirrored by the live executor) decides its candidate
-            # games first: their Kalshi rows are stored on their own, then the bulk store runs
-            # in short batches *alongside* the first pass, so neither waits for the other
-            # beyond one batch (latency, 2026-12-03).
-            store_task = None
-            if best_step is not None:
-                try:
-                    await best_step.store_candidates()
-                except Exception as error:  # noqa: BLE001 - the bulk store takes the rows
-                    message = f"{type(error).__name__}: {str(error)[:160]}"
-                    step_errors.append({"poll": index, "step": "persist", "error": message})
-                mark("candidates_stored")
-            if persist:
-                done = best_step.stored_candidates if best_step is not None else None
-                store_task = asyncio.create_task(
-                    asyncio.to_thread(
-                        store_in_batches,
+                mark(f"{tag}kalshi")
+                # Ask the executor for this cycle's Novig board now: it is read while the Kalshi
+                # rows below are scored and saved, then waited for in _start_venue_reads.
+                board_requested_at = None
+                if persist and "novig" in venues:
+                    from nfr.venues.novig import request_board
+
+                    board_requested_at = request_board()
+                scored_at = datetime.now(UTC)
+                rows = dislocation_rows(pairs, markets, scored_at, risk, strategy, multipliers)
+                mark(f"{tag}scored")
+                for row in rows:
+                    row["poll_started_at"] = started.isoformat()
+                all_rows.extend(rows)
+                await asyncio.to_thread(append_rows, rows)
+                mark(f"{tag}rows_written")
+                # Start the venue reads now (ProphetX rows, then Novig for the candidate games
+                # first) so they run while the Kalshi rows are stored (latency, 2026-12-03).
+                prep = best_step = None
+                if persist and (venues or best):
+                    prep = await _start_venue_reads(
+                        http,
+                        store,
+                        budget,
+                        pairs,
                         rows,
-                        database_url,
-                        done,
-                        writing=best_step.writing if best_step is not None else None,
+                        scored_at,
+                        risk,
+                        venues,
+                        errors,
+                        listing_cache=settings.data_dir / "derived" / NOVIG_LISTING_CACHE,
+                        board_requested_at=board_requested_at,
                     )
-                )
-            if best_step is not None:
-                try:
-                    await best_step.phase_one()
-                except Exception as error:  # noqa: BLE001 - phase 2 still runs
-                    message = f"{type(error).__name__}: {str(error)[:160]}"
-                    step_errors.append({"poll": index, "step": "best", "error": message})
-                mark("best_first_pass")
-            if persist:
-                # Each step has its own failure boundary (bug hunt H2): one failing step is
-                # recorded in ``step_errors`` (the runner counts the cycle as failed) and never
-                # skips the others. Settlement does not depend on this cycle's rows, so it runs
-                # even when recording them failed.
-                stored_summary = None
-                try:
-                    stored_summary = await store_task
-                    stored.append(stored_summary)
-                except Exception as error:  # noqa: BLE001
-                    message = f"{type(error).__name__}: {str(error)[:160]}"
-                    stored.append({"error": message})
-                    step_errors.append({"poll": index, "step": "persist", "error": message})
-                mark("stored")
-                # Then every other game, right after the bulk store: the sweep, the full Kalshi
-                # paper pass and the maker step don't feed it and used to delay it by ~10 s.
+                    best_step = BestRun(
+                        http, budget, pairs, rows, scored_at, risk, venues, best, database_url,
+                        errors, venue_runs, best_runs, step_errors, index, prep,
+                    )  # fmt: skip
+                    mark(f"{tag}venue_prep")
+                fast_rows: set[int] = set()
+                if persist and paper:
+                    fast_rows = await _fast_paper_step(
+                        rows, database_url, scored_at, paper_entries, errors, index
+                    )
+                    mark(f"{tag}paper_fast")
+                # The best-venue strategy (mirrored by the live executor) decides its candidate
+                # games first: their Kalshi rows are stored on their own, then the bulk store runs
+                # in short batches *alongside* the first pass, so neither waits for the other
+                # beyond one batch (latency, 2026-12-03).
+                store_task = None
                 if best_step is not None:
                     try:
-                        await best_step.phase_two(stored_summary)
-                    finally:
-                        prep.cancel()
-                    mark("best_second_pass")
-                # Lines that stop being observed (a withdrawn Pinnacle alternate, a market
-                # that delists) never get a row that moves them out of "active", and nothing
-                # else expires opportunities whose event has started. Sweep both every cycle.
-                try:
-                    sweeps.append(
-                        await asyncio.to_thread(
-                            _sweep_silent_opportunities, scored_at, database_url
+                        await best_step.store_candidates()
+                    except Exception as error:  # noqa: BLE001 - the bulk store takes the rows
+                        message = f"{type(error).__name__}: {str(error)[:160]}"
+                        step_errors.append({"poll": index, "step": "persist", "error": message})
+                    mark(f"{tag}candidates_stored")
+                if persist:
+                    done = best_step.stored_candidates if best_step is not None else None
+                    store_task = asyncio.create_task(
+                        asyncio.to_thread(
+                            store_in_batches,
+                            rows,
+                            database_url,
+                            done,
+                            writing=best_step.writing if best_step is not None else None,
                         )
                     )
-                except Exception as error:  # noqa: BLE001
-                    message = f"{type(error).__name__}: {str(error)[:160]}"
-                    sweeps.append(f"error: {message}")
-                    step_errors.append({"poll": index, "step": "sweep", "error": message})
-                if paper:
-                    from nfr.paper_demo import (
-                        PAPER_STRATEGY_ID,
-                        process_scan_rows,
-                        settle_open_paper_trades,
-                    )
-                    from nfr.paper_maker import MAKER_STRATEGY_ID, process_maker_cycle
-
-                    if stored_summary is not None:
+                if best_step is not None:
+                    try:
+                        await best_step.phase_one()
+                    except Exception as error:  # noqa: BLE001 - phase 2 still runs
+                        message = f"{type(error).__name__}: {str(error)[:160]}"
+                        step_errors.append({"poll": index, "step": "best", "error": message})
+                    mark(f"{tag}best_first_pass")
+                if persist:
+                    # Each step has its own failure boundary (bug hunt H2): one failing step is
+                    # recorded in ``step_errors`` (the runner counts the cycle as failed) and never
+                    # skips the others. Settlement does not depend on this cycle's rows, so it runs
+                    # even when recording them failed.
+                    stored_summary = None
+                    try:
+                        stored_summary = await store_task
+                        stored.append(stored_summary)
+                    except Exception as error:  # noqa: BLE001
+                        message = f"{type(error).__name__}: {str(error)[:160]}"
+                        stored.append({"error": message})
+                        step_errors.append({"poll": index, "step": "persist", "error": message})
+                    mark(f"{tag}stored")
+                    # Then every other game, right after the bulk store: the sweep, the full Kalshi
+                    # paper pass and the maker step don't feed it and used to delay it by ~10 s.
+                    if best_step is not None:
                         try:
-                            # The fast path already decided its rows (all that could qualify);
-                            # the rest are decided here, so no row is counted twice.
-                            rest_rows, rest_summary = remaining_scan(
-                                rows, stored_summary, fast_rows
-                            )
-                            full = await asyncio.to_thread(
-                                process_scan_rows,
-                                rest_rows,
-                                scan_summary=rest_summary,
-                                database_url=database_url,
-                                now=scored_at,
-                            )
-                            paper_entries.append(full)
-                            if full.get("opened"):
-                                wakeup.notify()
-                        except Exception as error:  # noqa: BLE001
-                            message = f"{type(error).__name__}: {str(error)[:160]}"
-                            paper_entries.append({"error": message})
-                            step_errors.append({"poll": index, "step": "paper", "error": message})
-                        # The maker strategy reads only this cycle's rows and /markets pages.
-                        # Its failure never blocks taker entries or settlement.
+                            await best_step.phase_two(stored_summary)
+                        finally:
+                            prep.cancel()
+                        mark(f"{tag}best_second_pass")
+                    if not rescan:
+                        # Lines that stop being observed (a withdrawn Pinnacle alternate, a market
+                        # that delists) never get a row that moves them out of "active", and nothing
+                        # else expires opportunities whose event has started. Sweep both every cycle.
                         try:
-                            maker_cycles.append(
+                            sweeps.append(
                                 await asyncio.to_thread(
-                                    process_maker_cycle,
-                                    rows,
-                                    markets,
-                                    scan_summary=stored_summary,
-                                    database_url=database_url,
-                                    now=scored_at,
+                                    _sweep_silent_opportunities, scored_at, database_url
                                 )
                             )
                         except Exception as error:  # noqa: BLE001
                             message = f"{type(error).__name__}: {str(error)[:160]}"
-                            maker_cycles.append({"error": message})
-                            step_errors.append({"poll": index, "step": "maker", "error": message})
-                    mark("paper_full_and_maker")
-                if paper:
-                    from nfr.paper_best import BEST_STRATEGY_ID
+                            sweeps.append(f"error: {message}")
+                            step_errors.append({"poll": index, "step": "sweep", "error": message})
+                    if paper:
+                        from nfr.paper_demo import process_scan_rows
+                        from nfr.paper_maker import process_maker_cycle
 
-                    strategy_ids = (PAPER_STRATEGY_ID, MAKER_STRATEGY_ID) + (
-                        (BEST_STRATEGY_ID,) if best else ()
+                        if stored_summary is not None:
+                            try:
+                                # The fast path already decided its rows (all that could qualify);
+                                # the rest are decided here, so no row is counted twice.
+                                rest_rows, rest_summary = remaining_scan(
+                                    rows, stored_summary, fast_rows
+                                )
+                                full = await asyncio.to_thread(
+                                    process_scan_rows,
+                                    rest_rows,
+                                    scan_summary=rest_summary,
+                                    database_url=database_url,
+                                    now=scored_at,
+                                )
+                                paper_entries.append(full)
+                                if full.get("opened"):
+                                    wakeup.notify()
+                            except Exception as error:  # noqa: BLE001
+                                message = f"{type(error).__name__}: {str(error)[:160]}"
+                                paper_entries.append({"error": message})
+                                step_errors.append(
+                                    {"poll": index, "step": "paper", "error": message}
+                                )
+                            if not rescan:
+                                # The maker strategy reads only this cycle's rows and /markets pages.
+                                # Its failure never blocks taker entries or settlement.
+                                try:
+                                    maker_cycles.append(
+                                        await asyncio.to_thread(
+                                            process_maker_cycle,
+                                            rows,
+                                            markets,
+                                            scan_summary=stored_summary,
+                                            database_url=database_url,
+                                            now=scored_at,
+                                        )
+                                    )
+                                except Exception as error:  # noqa: BLE001
+                                    message = f"{type(error).__name__}: {str(error)[:160]}"
+                                    maker_cycles.append({"error": message})
+                                    step_errors.append(
+                                        {"poll": index, "step": "maker", "error": message}
+                                    )
+                        mark(f"{tag}paper_full_and_maker")
+                return scored_at
+
+            scored_at = await kalshi_pass(False)
+            if persist and paper:
+                from nfr.paper_best import BEST_STRATEGY_ID
+                from nfr.paper_demo import PAPER_STRATEGY_ID, settle_open_paper_trades
+                from nfr.paper_maker import MAKER_STRATEGY_ID
+
+                strategy_ids = (PAPER_STRATEGY_ID, MAKER_STRATEGY_ID) + (
+                    (BEST_STRATEGY_ID,) if best else ()
+                )
+                try:
+                    settlements.append(
+                        await settle_open_paper_trades(
+                            client,
+                            budget=budget,
+                            database_url=database_url,
+                            now=scored_at,
+                            cursor_path=SETTLEMENT_CURSOR,
+                            strategy_ids=strategy_ids,
+                        )
                     )
+                except Exception as error:  # noqa: BLE001
+                    message = f"{type(error).__name__}: {str(error)[:160]}"
+                    settlements.append({"error": message})
+                    step_errors.append({"poll": index, "step": "settlement", "error": message})
+                if best:
+                    from nfr.paper_best import settle_from_kalshi_equivalent
+
                     try:
                         settlements.append(
-                            await settle_open_paper_trades(
-                                client,
-                                budget=budget,
-                                database_url=database_url,
-                                now=scored_at,
-                                cursor_path=SETTLEMENT_CURSOR,
-                                strategy_ids=strategy_ids,
-                            )
+                            {
+                                "strategy_id": BEST_STRATEGY_ID,
+                                "venues": ["novig", "prophetx"],
+                                **await settle_from_kalshi_equivalent(
+                                    client,
+                                    budget=budget,
+                                    database_url=database_url,
+                                    now=scored_at,
+                                ),
+                            }
                         )
                     except Exception as error:  # noqa: BLE001
                         message = f"{type(error).__name__}: {str(error)[:160]}"
-                        settlements.append({"error": message})
-                        step_errors.append({"poll": index, "step": "settlement", "error": message})
-                    if best:
-                        from nfr.paper_best import settle_from_kalshi_equivalent
-
-                        try:
-                            settlements.append(
-                                {
-                                    "strategy_id": BEST_STRATEGY_ID,
-                                    "venues": ["novig", "prophetx"],
-                                    **await settle_from_kalshi_equivalent(
-                                        client,
-                                        budget=budget,
-                                        database_url=database_url,
-                                        now=scored_at,
-                                    ),
-                                }
-                            )
-                        except Exception as error:  # noqa: BLE001
-                            message = f"{type(error).__name__}: {str(error)[:160]}"
-                            settlements.append({"venues": ["novig", "prophetx"], "error": message})
-                            step_errors.append(
-                                {"poll": index, "step": "venue_settlement", "error": message}
-                            )
-                    # Closing ladders and trade closes (nfr.trade_close): this cycle's quotes
-                    # only, no extra request. Its own failure boundary.
-                    try:
-                        closes.append(
-                            await asyncio.to_thread(
-                                record_closes,
-                                quotes + push_quotes,
-                                scored_at,
-                                risk,
-                                database_url,
-                            )
+                        settlements.append({"venues": ["novig", "prophetx"], "error": message})
+                        step_errors.append(
+                            {"poll": index, "step": "venue_settlement", "error": message}
                         )
-                    except Exception as error:  # noqa: BLE001
-                        message = f"{type(error).__name__}: {str(error)[:160]}"
-                        closes.append({"error": message})
-                        step_errors.append({"poll": index, "step": "close", "error": message})
+                # Closing ladders and trade closes (nfr.trade_close): this cycle's quotes
+                # only, no extra request. Its own failure boundary.
+                try:
+                    closes.append(
+                        await asyncio.to_thread(
+                            record_closes,
+                            quotes + push_quotes,
+                            scored_at,
+                            risk,
+                            database_url,
+                        )
+                    )
+                except Exception as error:  # noqa: BLE001
+                    message = f"{type(error).__name__}: {str(error)[:160]}"
+                    closes.append({"error": message})
+                    step_errors.append({"poll": index, "step": "close", "error": message})
             mark("done")
+            if kalshi_rescan_at is not None:
+                elapsed = time.monotonic() - t0
+                if elapsed > kalshi_rescan_at + KALSHI_RESCAN_LATE_SECONDS:
+                    rescans.append(
+                        {"poll": index, "skipped": f"main pass ended at {elapsed:.1f} s"}
+                    )
+                else:
+                    await asyncio.sleep(max(0.0, kalshi_rescan_at - elapsed))
+                    before = budget.counts.get("kalshi_rest", 0)
+                    try:
+                        await kalshi_pass(True)
+                    except Exception as error:  # noqa: BLE001 - the main pass stands
+                        message = f"{type(error).__name__}: {str(error)[:160]}"
+                        step_errors.append({"poll": index, "step": "rescan", "error": message})
+                    rescans.append(
+                        {
+                            "poll": index,
+                            "kalshi_requests": budget.counts.get("kalshi_rest", 0) - before,
+                        }
+                    )
+                    mark("rescan_done")
             if index + 1 < polls:
                 await asyncio.sleep(interval)
     # Retain urgency hints for leagues deferred this cycle; replace hints for every
@@ -1894,6 +1952,7 @@ async def run(
         "supported_series": supported_series,
         "adaptive_series": adaptive_runs,
         "persisted": stored,
+        "kalshi_rescans": rescans,
         "paper": paper_entries,
         "maker": maker_cycles,
         **({"venues": venue_runs} if venues else {}),
@@ -2005,6 +2064,12 @@ def main(argv=None):
         return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--polls", type=int, default=1)
+    parser.add_argument(
+        "--kalshi-rescan-at",
+        type=float,
+        default=None,
+        help="seconds into each poll to re-read Kalshi against the same Pinnacle quotes",
+    )
     parser.add_argument("--interval", type=float, default=60.0)
     parser.add_argument("--league", action="append", default=[])
     parser.add_argument("--owls-limit", type=int, default=DEFAULT_OWLS_LIMIT)
@@ -2059,6 +2124,7 @@ def main(argv=None):
             venues=tuple(v for v in args.venues.split(",") if v),
             novig_limit=args.novig_limit,
             best=args.best,
+            kalshi_rescan_at=args.kalshi_rescan_at,
         )
     )
     print(
