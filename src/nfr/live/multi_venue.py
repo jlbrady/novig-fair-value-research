@@ -411,6 +411,11 @@ def trade_options(trade, market) -> list[VenueOption]:
 
 SETTLE_NOVIG_PER_PASS = 5
 SETTLE_PROPHETX_PER_PASS = 3  # get_order is paced 1.1 s apart
+# Each started ProphetX position is asked about at most this often (owner request 2026-12-05). It
+# was every 5 s executor cycle: with games in progress, 3 get_order reads per cycle used most of
+# the key's one request a second and pushed the price reads into 429s. A game takes hours, so a
+# settlement is recorded within 5 minutes of ProphetX grading it.
+PROPHETX_SETTLE_EVERY = timedelta(minutes=5)
 STUCK_AFTER = timedelta(hours=48)
 RECHECK_FOR = timedelta(days=7)  # re-read settled positions this long for re-grades
 RECHECK_EVERY = timedelta(hours=6)
@@ -596,6 +601,8 @@ class MultiVenueExecutor:
     # Books the owner switched on (nfr.live.control.read_books), re-read every trading cycle.
     books: frozenset[str] = control.DEFAULT_BOOKS
     version: str = MULTI_EXECUTOR_VERSION
+    # live_order_id -> when its settlement was last asked of ProphetX (PROPHETX_SETTLE_EVERY).
+    prophetx_settle_checked: dict[str, datetime] = field(default_factory=dict)
 
     @property
     def database_url(self):
@@ -796,7 +803,7 @@ class MultiVenueExecutor:
         """ProphetX's balance before sending (an allowed GET)."""
 
         try:
-            balance = await self.prophetx.balance()
+            balance = await self.prophetx.balance(urgent=True)
         except VenueError as error:
             if error.auth:
                 self.kalshi._disarm(
@@ -1017,7 +1024,7 @@ class MultiVenueExecutor:
             )
         for _ in range(PROPHETX_CONFIRM_POLLS):
             try:
-                state = await self.prophetx.order(order_id)
+                state = await self.prophetx.order(order_id, urgent=True)
             except VenueError as error:
                 if error.status == 404:
                     continue  # the reporting copy lags a few seconds
@@ -1105,7 +1112,17 @@ class MultiVenueExecutor:
             ]
         changed = 0
         novig_rows = [r for r in rows if r[1] == NOVIG][:SETTLE_NOVIG_PER_PASS]
-        prophetx_rows = [r for r in rows if r[1] == PROPHETX][:SETTLE_PROPHETX_PER_PASS]
+        started_prophetx = [r for r in rows if r[1] == PROPHETX]
+        open_ids = {r[0] for r in started_prophetx}
+        for live_order_id in list(self.prophetx_settle_checked):
+            if live_order_id not in open_ids:
+                del self.prophetx_settle_checked[live_order_id]
+        prophetx_rows = [
+            r
+            for r in started_prophetx
+            if now - self.prophetx_settle_checked.get(r[0], datetime.min.replace(tzinfo=UTC))
+            >= PROPHETX_SETTLE_EVERY
+        ][:SETTLE_PROPHETX_PER_PASS]
         markets: dict[str, dict] = {}
         for live_order_id, _venue, market_id, outcome_id, _order_id in novig_rows:
             if self.novig is None:
@@ -1128,6 +1145,7 @@ class MultiVenueExecutor:
         for live_order_id, _venue, _ticker, _outcome, order_id in prophetx_rows:
             if self.prophetx is None or not order_id:
                 break
+            self.prophetx_settle_checked[live_order_id] = now
             try:
                 state = await self.prophetx.order(order_id)
             except VenueError as error:

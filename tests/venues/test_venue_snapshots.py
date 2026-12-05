@@ -401,7 +401,8 @@ async def test_prophetx_rows_use_each_events_own_read_time():
     assert rows and {r["venue_quote_age_seconds"] for r in rows} == {"4.0"}
 
 
-async def test_prophetx_pacing_is_per_endpoint_and_reserved_before_sleeping():
+async def test_prophetx_pacing_is_per_key_and_reserved_before_sleeping():
+    # 2026-12-05: ProphetX limits the KEY to one request a second across endpoints.
     import asyncio
 
     from nfr.venues.prophetx import REQUEST_SPACING_SECONDS
@@ -409,10 +410,9 @@ async def test_prophetx_pacing_is_per_endpoint_and_reserved_before_sleeping():
 
     reader, slept = reader_for(FakeProphetX())
     await asyncio.gather(*(reader._pace("/v4/mm/get_multiple_markets") for _ in range(3)))
-    await reader._pace("/mm/get_sport_events")  # another endpoint: no wait
-    assert sorted(round(s, 1) for s in slept) == pytest.approx(
-        [round(REQUEST_SPACING_SECONDS, 1), round(2 * REQUEST_SPACING_SECONDS, 1)], abs=0.1
-    )
+    await reader._pace("/mm/get_sport_events")  # another endpoint: still waits its turn
+    spacing = REQUEST_SPACING_SECONDS
+    assert sorted(slept) == pytest.approx([spacing, 2 * spacing, 3 * spacing], abs=0.1)
 
 
 # -- /system ---------------------------------------------------------------------------------

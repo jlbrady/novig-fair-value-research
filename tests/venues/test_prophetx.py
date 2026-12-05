@@ -577,7 +577,10 @@ async def test_the_reader_logs_in_once_and_reads_three_endpoints_paced():
         ("GET", "/mm/get_sport_events"),
         ("GET", "/v4/mm/get_multiple_markets"),
     ]
-    assert slept and all(s >= 1.1 for s in slept)  # one request per second per endpoint
+    # One request a second for the whole key (every endpoint, the login included): each wait
+    # is at least one spacing beyond the previous request's slot.
+    assert len(slept) == len(http.calls) - 1
+    assert all(b - a >= 1.09 for a, b in zip([0.0, *slept], slept, strict=False))
     events = data["leagues"]["NBA"]
     assert [e["home_team"] for e in events][:1] == ["Boston Celtics"]
     text = json.dumps(data)
@@ -654,7 +657,10 @@ async def test_a_failed_login_stops_the_snapshot_paced_with_no_burst_of_retries(
     reader._tournaments_at = 1_796_000_000
     with pytest.raises(ProphetXLoginError):
         await reader.snapshot(now=NOW)
-    assert http.calls == [("POST", "/auth/login")] and slept == [1.1]
+    assert http.calls == [("POST", "/auth/login")] and slept == []
+    # The failed login holds the key's slot: the next request (any endpoint) waits a spacing.
+    await reader.pacer.wait()
+    assert slept == [pytest.approx(1.1, abs=0.05)]
 
 
 @pytest.mark.parametrize(
@@ -701,3 +707,42 @@ async def test_the_snapshot_is_stamped_when_it_started():
     before = datetime.now(UTC)
     data = await reader.snapshot(now=NOW)
     assert before <= datetime.fromisoformat(data["fetched_at"]) <= datetime.now(UTC)
+
+
+async def test_an_urgent_request_goes_ahead_of_queued_routine_reads():
+    import asyncio
+    import time
+    from itertools import pairwise
+
+    from nfr.venues.prophetx import KeyPacer
+
+    pacer = KeyPacer(spacing=0.1)
+    sent: list[tuple[str, float]] = []
+
+    async def request(name, urgent=False, delay=0.0):
+        await asyncio.sleep(delay)
+        await pacer.wait(urgent=urgent)
+        sent.append((name, time.monotonic()))
+
+    await asyncio.gather(
+        request("a"), request("b"), request("c"), request("order", urgent=True, delay=0.02)
+    )
+    # The order goes right after the read already under way; the queued reads follow it.
+    assert [name for name, _ in sent][:2] == ["a", "order"]
+    assert sorted(name for name, _ in sent) == ["a", "b", "c", "order"]
+    times = [at for _, at in sent]
+    assert all(later - earlier >= 0.09 for earlier, later in pairwise(times))
+
+
+def test_the_trader_shares_the_readers_pacer():
+    from nfr.live.prophetx_trader import ProphetXTrader
+
+    reader, _ = reader_for(FakeProphetX())
+    assert ProphetXTrader(None, reader)._pacer is reader.pacer
+
+
+def test_a_429_is_retried_in_seconds_backing_off_to_the_outage_wait():
+    from nfr.venues.prophetx import SNAPSHOT_RETRY_SECONDS, rate_limit_retry_seconds
+
+    assert [rate_limit_retry_seconds(n) for n in range(1, 7)] == [2, 4, 8, 16, 30, 30]
+    assert SNAPSHOT_RETRY_SECONDS == 30

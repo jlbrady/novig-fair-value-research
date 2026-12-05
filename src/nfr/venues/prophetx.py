@@ -23,6 +23,7 @@ Pricing (docs.prophetx.co): ``price`` is the American odds a taker gets on that 
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import logging
 import os
@@ -45,14 +46,21 @@ READ_PATHS = frozenset(
 )
 DEFAULT_KEY_PATH = "/run/secrets/live/prophetx.json"
 PAPER_PRICES_SWITCH = "PROPHETX_PAPER_PRICES"
-REQUEST_SPACING_SECONDS = 1.1  # per endpoint: ProphetX allows one request a second each
+# ProphetX's self-serve tier: "please send only 1 requests/second" (429 text). It is per KEY,
+# across endpoints: on 2026-12-05 get_multiple_markets and get_order each got 429s although each
+# was paced 1.1 s on its own, while the reader and the live trader shared the key. KeyPacer
+# spaces every request of the key (both clients), with order calls first.
+REQUEST_SPACING_SECONDS = 1.1
 # Prices are re-read continuously (latency, 2026-12-03): a pass is ~2-3 paced price reads, the
 # game lists (no prices) are reused for EVENT_LIST_REFRESH_SECONDS.
 # Every 10 s, not 3 (2026-12-04): each pass decodes several MB of market JSON (~1.3 CPU-seconds
 # on the 1-vCPU server); at 3 s that held the server at ~60% CPU. Prices stay well inside the
 # 30 s live gate (nfr.live.multi_venue.PROPHETX_MAX_QUOTE_AGE_SECONDS).
 SNAPSHOT_EVERY_SECONDS = 10.0
-SNAPSHOT_RETRY_SECONDS = 30.0  # after a failed pass (429 or outage)
+SNAPSHOT_RETRY_SECONDS = 30.0  # after a failed pass (outage)
+# After a 429 the pass is retried soon (2, 4, 8 ... s, at most SNAPSHOT_RETRY_SECONDS): a 30 s wait
+# left the snapshot older than the 30 s live gate, taking ProphetX out of best-venue selection.
+SNAPSHOT_RATE_LIMIT_RETRY_SECONDS = 2.0
 EVENT_LIST_REFRESH_SECONDS = 300.0
 SNAPSHOT_MAX_AGE_SECONDS = 90  # the census ignores an older snapshot
 TOKEN_MARGIN_SECONDS = 120  # log in again this long before the session expires
@@ -303,6 +311,47 @@ def write_snapshot(data: dict, path: Path | None = None) -> None:
 # -- the executor-side reader ---------------------------------------------------------------
 
 
+class KeyPacer:
+    """One request per ``spacing`` seconds for a whole ProphetX key (reader and trader).
+
+    Each caller reserves its slot before sleeping, so concurrent callers never send together.
+    ``urgent`` callers (an order, its balance check and its confirmation) are placed after the
+    last slot already *sent* (or another urgent one), ahead of queued routine reads; a routine
+    read whose slot an urgent one has claimed re-queues behind it when it wakes.
+    """
+
+    def __init__(self, spacing: float = REQUEST_SPACING_SECONDS, *, sleep=asyncio.sleep):
+        self.spacing, self._sleep = spacing, sleep
+        self._slots: dict[int, tuple[float, bool]] = {}  # id -> (monotonic slot, urgent)
+        self._ids = itertools.count()
+
+    async def wait(self, *, urgent: bool = False) -> None:
+        while True:
+            now = time.monotonic()
+            for key, (slot, _) in list(self._slots.items()):
+                if slot < now - self.spacing:
+                    del self._slots[key]
+            binding = [
+                slot
+                for slot, is_urgent in self._slots.values()
+                if not urgent or is_urgent or slot <= now
+            ]
+            slot = max([now] + [other + self.spacing for other in binding])
+            key = next(self._ids)
+            self._slots[key] = (slot, urgent)
+            if slot > now:
+                await self._sleep(slot - now)
+            if urgent:
+                return
+            claimed = any(
+                other_key != key and is_urgent and abs(other - slot) < self.spacing
+                for other_key, (other, is_urgent) in self._slots.items()
+            )
+            if not claimed:
+                return
+            del self._slots[key]
+
+
 class ProphetXReader:
     """Login + GET reads only, paced; produces market-data snapshots (no network in tests)."""
 
@@ -330,27 +379,25 @@ class ProphetXReader:
         self._tournaments: dict[str, int] = {}
         self._tournaments_at = 0.0
         self._events: dict[str, tuple[float, list[dict]]] = {}  # league -> (read at, events)
-        self._next_slot: dict[str, float] = {}  # endpoint -> earliest next request (monotonic)
+        self.pacer = KeyPacer(sleep=sleep)  # shared with the live trader (nfr.live.prophetx_trader)
         self.requests = 0
         self.last_error: str | None = None
 
     async def _login(self) -> None:
+        await self.pacer.wait()  # the login is a request on the key like any other
+        response = await self._http.post(self._base + LOGIN_PATH, json=self._credentials)
+        self.requests += 1
+        if response.status_code != 200:
+            raise ProphetXLoginError(f"login HTTP {response.status_code}")
         try:
-            response = await self._http.post(self._base + LOGIN_PATH, json=self._credentials)
-            self.requests += 1
-            if response.status_code != 200:
-                raise ProphetXLoginError(f"login HTTP {response.status_code}")
-            try:
-                data = (response.json() or {}).get("data") or {}
-            except ValueError as error:
-                raise ProphetXLoginError("login response was not JSON") from error
-            token, expires = data.get("access_token"), data.get("access_expire_time")
-            if not token or not expires:
-                raise ProphetXLoginError("login response carried no session")
-            self._token_expires = session_expiry(expires, self._clock())
-            self._token = str(token)
-        finally:
-            await self._sleep(REQUEST_SPACING_SECONDS)  # paced, success or not
+            data = (response.json() or {}).get("data") or {}
+        except ValueError as error:
+            raise ProphetXLoginError("login response was not JSON") from error
+        token, expires = data.get("access_token"), data.get("access_expire_time")
+        if not token or not expires:
+            raise ProphetXLoginError("login response carried no session")
+        self._token_expires = session_expiry(expires, self._clock())
+        self._token = str(token)
 
     def _expired(self) -> bool:
         return self._token is None or self._clock() > self._token_expires - TOKEN_MARGIN_SECONDS
@@ -377,13 +424,9 @@ class ProphetXReader:
         self._token = None
 
     async def _pace(self, path: str) -> None:
-        """One request a second per endpoint; each caller reserves its slot before sleeping."""
+        """A routine read's slot on the key-wide pacer (``path`` kept for callers' clarity)."""
 
-        now = time.monotonic()
-        slot = max(now, self._next_slot.get(path, now))
-        self._next_slot[path] = slot + REQUEST_SPACING_SECONDS
-        if slot > now:
-            await self._sleep(slot - now)
+        await self.pacer.wait()
 
     async def _get(self, path: str, params: dict) -> Any:
         assert_read_only("GET")
@@ -519,17 +562,33 @@ def load_reader(http, environ=None) -> tuple[ProphetXReader | None, str | None]:
     return ProphetXReader(http, creds), None
 
 
+def rate_limit_retry_seconds(consecutive: int) -> float:
+    """Wait before retrying after the ``consecutive``-th 429 in a row: 2, 4, 8 ... capped."""
+
+    return min(SNAPSHOT_RETRY_SECONDS, SNAPSHOT_RATE_LIMIT_RETRY_SECONDS * 2 ** (consecutive - 1))
+
+
 async def snapshot_loop(reader: ProphetXReader, *, every: float = SNAPSHOT_EVERY_SECONDS):
     """Executor background task: refresh the snapshot forever; failures back off, never raise."""
 
+    limited = 0  # consecutive 429s
     while True:  # pragma: no cover - exercised on the server
         started = time.monotonic()
         try:
             data = await reader.snapshot()
             await asyncio.to_thread(write_snapshot, data)
             reader.last_error = None
+            limited = 0
+        except ProphetXRateLimited as error:
+            limited += 1
+            reader.last_error = f"{type(error).__name__}: {str(error)[:80]}"
+            delay = rate_limit_retry_seconds(limited)
+            logger.warning("prophetx snapshot rate-limited; retrying in %.0f s", delay)
+            await asyncio.sleep(delay)
+            continue
         except Exception as error:  # noqa: BLE001 - paper prices never stop the executor
+            limited = 0
             reader.last_error = f"{type(error).__name__}: {str(error)[:80]}"
             logger.warning("prophetx snapshot failed: %s", reader.last_error)
-            await asyncio.sleep(SNAPSHOT_RETRY_SECONDS)  # 429 or outage: back off
+            await asyncio.sleep(SNAPSHOT_RETRY_SECONDS)  # outage: back off
         await asyncio.sleep(max(0.5, every - (time.monotonic() - started)))

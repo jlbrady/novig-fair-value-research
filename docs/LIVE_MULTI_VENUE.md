@@ -142,8 +142,16 @@ paper trade:
 
 ## Settlement
 
-Open Novig/ProphetX positions settle from the venue's own record. This runs every 60 s, and
-only after the scheduled start:
+Open Novig/ProphetX positions settle from the venue's own record. This runs every executor
+cycle, and only after the scheduled start. Each ProphetX position is asked about at most every
+5 minutes (`PROPHETX_SETTLE_EVERY`, owner request 2026-12-05): asked every 5 s cycle, these reads
+used most of the key's one request a second and pushed the price reads into 429s.
+
+ProphetX limits the key to one request a second across all endpoints. The price reader and the
+trader share one pacer (`nfr.venues.prophetx.KeyPacer`); an order, its balance check and its
+confirmation reads go ahead of queued routine reads. After a 429 the price snapshot is retried
+in 2, 4, 8 ... s (at most 30 s), instead of always 30 s, which let the snapshot exceed the 30 s
+live gate and took ProphetX out of best-venue selection.
 
 - **Novig:** `GET /v3/history/markets/{id}`, signed with the trading key; any key may read it.
   - `WIN` pays $1 per contract, `LOSS` pays $0.
