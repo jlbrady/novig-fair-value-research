@@ -523,3 +523,88 @@ def test_waits_keep_the_heartbeat_fresh(tmp_path):
 
     assert runner._sleep(20)
     assert len(writes) == 3  # at 5, 10 and 15 s; the caller writes state after the wait
+
+
+# -- pre-started workers (reaction-time work, 2026-12-05) -----------------------------------
+
+GO_WORKER = r"""
+import json, os, sys, time
+log = sys.argv[1]
+def note(event):
+    with open(log, "a") as f:
+        f.write(f"{os.getpid()} {event} {time.time()}\n")
+note("started")
+if os.environ.get("NFR_WORKER_WAIT_FOR_GO") == "1":
+    if sys.stdin.readline().strip() != "go":
+        note("no-go")
+        sys.exit(0)
+note("requests")  # stands in for the cycle's provider requests
+print(json.dumps({"request_attempts": {"owls": 1, "kalshi_rest": 1}}))
+"""
+
+
+def _events(log):
+    rows = [line.split() for line in log.read_text().splitlines()]
+    by_pid: dict[str, list[str]] = {}
+    for pid, event, _at in rows:
+        by_pid.setdefault(pid, []).append(event)
+    return by_pid
+
+
+def test_a_prewarmed_worker_runs_only_after_go_and_the_spare_one_is_killed(tmp_path):
+    clock = FakeClock()
+    runner = make_runner(
+        tmp_path,
+        clock,
+        None,
+        limits={"owls": 5, "kalshi_rest": 5, "websocket": 1},
+        max_cycles=2,
+    )
+    log = tmp_path / "worker.log"
+    runner.cycle = runner.worker_cycle([sys.executable, "-c", GO_WORKER, str(log)], prewarm=True)
+
+    status = runner.run()
+
+    assert status["cycles_completed"] == 2
+    assert status["budget"]["spent"] == {"owls": 2, "kalshi_rest": 2, "websocket": 0}
+    events = list(_events(log).values())
+    # Cycle 1 started fresh, cycle 2 used the worker pre-started after cycle 1, and the one
+    # pre-started after cycle 2 was never sent "go": it made no request and was ended.
+    assert events[0] == ["started", "requests"]
+    assert events[1] == ["started", "requests"]
+    # (It may be killed before it even logs that it started.)
+    assert all("requests" not in later for later in events[2:]) and len(events) <= 3
+    assert runner._prewarmed is None
+
+
+def test_a_prewarmed_worker_that_died_is_replaced_by_a_fresh_one(tmp_path):
+    runner = Runner(
+        tmp_path,
+        limits={"owls": 1, "kalshi_rest": 0, "websocket": 0},
+        dry_run=True,
+    )
+    dead = runner._spawn_worker([sys.executable, "-c", "pass"], None, go=True)
+    dead.wait()
+    runner._prewarmed = dead
+    assert runner._take_prewarmed() is None
+    log = tmp_path / "worker.log"
+    returncode, stdout, _ = runner._run_worker_process(
+        [sys.executable, "-c", GO_WORKER, str(log)], None, None, go=True
+    )
+    assert returncode == 0 and "request_attempts" in stdout
+    assert list(_events(log).values()) == [["started", "requests"]]
+
+
+def test_without_prewarm_no_worker_is_started_ahead(tmp_path):
+    clock = FakeClock()
+    runner = make_runner(
+        tmp_path,
+        clock,
+        None,
+        limits={"owls": 5, "kalshi_rest": 5, "websocket": 1},
+        max_cycles=1,
+    )
+    log = tmp_path / "worker.log"
+    runner.cycle = runner.worker_cycle([sys.executable, "-c", GO_WORKER, str(log)])
+    assert runner.run()["cycles_completed"] == 1
+    assert list(_events(log).values()) == [["started", "requests"]]
