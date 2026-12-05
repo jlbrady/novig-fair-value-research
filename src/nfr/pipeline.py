@@ -35,6 +35,7 @@ def persist_scan_rows(
     model_version: str | None = None,
     database_url: str | None = None,
     session: Any = None,
+    skip_unchanged: bool = False,
 ) -> dict[str, Any]:
     """Record finished scan rows through the service layer and return a JSON-safe summary.
 
@@ -56,6 +57,7 @@ def persist_scan_rows(
                 model_id=model_id,
                 model_version=model_version,
                 environment=environment,
+                skip_unchanged=skip_unchanged,
             )
         )
 

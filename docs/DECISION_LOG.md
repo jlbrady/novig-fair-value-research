@@ -266,3 +266,14 @@
   ProphetX fixtures only until a key, a published fee rate and a results source exist; Kalshi at
   $1 uses whole contracts; `EXECUTION_MODE` stays `gated-live` (only tripwires added). Verified
   facts and open gaps: `docs/VENUE_VERIFICATION_NOVIG_PROPHETX.md`. Everything is off by default.
+
+- 2026-12-05 (owner): stop storing unchanged repeats. The runner re-reads every quote once a
+  minute; with NCAAB on three books a Saturday slate wrote 40-66k observations an hour, and in a
+  production hour (60,000 rows) only ~46% differed from the side's previous stored quote or had
+  to be kept. The runner (`skip_unchanged=True`; every other caller unchanged) now skips a row
+  whose quote fields match the side's last stored observation, except: robust fair above the
+  ask (every paper strategy needs robust - ask - fee > 0, so each entry keeps its own
+  observation), the last 30 min before the start (closing-line resolution), and a 5-min
+  heartbeat (the /system ingest check goes critical at 10 min). A skipped row's outcome is
+  `unchanged` and points at the stored quote it repeats (paper maker confirmations). History is
+  untouched; offline studies (maker simulation, lag study) must read gaps as "unchanged".

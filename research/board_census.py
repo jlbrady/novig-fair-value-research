@@ -876,7 +876,9 @@ async def _fast_paper_step(
         return set()
     candidates = [rows[i] for i in chosen]
     try:
-        summary = await asyncio.to_thread(persist_scan_rows, candidates, database_url=database_url)
+        summary = await asyncio.to_thread(
+            persist_scan_rows, candidates, database_url=database_url, skip_unchanged=True
+        )
         result = await asyncio.to_thread(
             process_scan_rows,
             candidates,
@@ -1076,7 +1078,9 @@ def store_in_batches(
     for start in range(0, len(todo), batch):
         _wait_for(writing, deadline)
         chunk = todo[start : start + batch]
-        summary = persist_scan_rows([rows[i] for i in chunk], database_url=database_url)
+        summary = persist_scan_rows(
+            [rows[i] for i in chunk], database_url=database_url, skip_unchanged=True
+        )
         for i, outcome in zip(chunk, summary["outcomes"], strict=True):
             outcomes[i] = outcome
         parts.append(summary)
@@ -1093,6 +1097,7 @@ def _merge_summaries(parts: list[dict], outcomes: list[dict]) -> dict:
         recorded=statuses.count("recorded"),
         duplicates=statuses.count("duplicate"),
         rejected=statuses.count("rejected"),
+        unchanged=statuses.count("unchanged"),
         events=len({o["event_id"] for o in outcomes if o.get("event_id")}),
         markets=len({o["market_id"] for o in outcomes if o.get("market_id")}),
         opportunities=len({o["opportunity_id"] for o in outcomes if o.get("opportunity_id")}),
@@ -1171,7 +1176,10 @@ class BestRun:
             if self.venues:
                 await asyncio.to_thread(append_rows, venue_rows, VENUE_ROWS)
                 summary = await asyncio.to_thread(
-                    persist_scan_rows, venue_rows, database_url=self.database_url
+                    persist_scan_rows,
+                    venue_rows,
+                    database_url=self.database_url,
+                    skip_unchanged=True,
                 )
             self.persisted += summary.get("observations") or 0
             self.all_rows += len(venue_rows)
@@ -1215,7 +1223,10 @@ class BestRun:
             return None  # nothing to store here: the bulk store takes every row
         try:
             summary = await asyncio.to_thread(
-                persist_scan_rows, [self.rows[i] for i in indexes], database_url=self.database_url
+                persist_scan_rows,
+                [self.rows[i] for i in indexes],
+                database_url=self.database_url,
+                skip_unchanged=True,
             )
             self.stored_candidates = {"indexes": indexes, "summary": summary}
         except Exception as error:  # noqa: BLE001 - phase 2 decides these games instead
