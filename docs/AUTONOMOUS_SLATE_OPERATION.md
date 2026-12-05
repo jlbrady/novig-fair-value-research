@@ -85,8 +85,9 @@ Owls allowance: 300,000 units/month. Kalshi: ≤ 12 requests/second aggregate.
 - Public historical/trade endpoints throttle bursty pagination (observed HTTP 429). Pace
   them at ~1 request/second with bounded backoff; never treat the 12/s ceiling as a budget
   to spend, and keep one collector per endpoint family. Exception (owner, 2026-12-05): the
-  runner's `/markets` series listings are read up to 8 at a time, starts 0.1 s apart (<= 10/s,
-  under the ceiling), with one 429 retry; watch `retries` in `board_census.json`.
+  runner's `/markets` series listings (~17 per cycle) all start at once, 20 ms apart, above the
+  12/s ceiling by owner decision; after any 429 the rest of that cycle's listings are spaced
+  0.25 s apart, and each 429 is retried once. Watch `retries` in `board_census.json`.
 
 ## 5. Kalshi usage discipline
 

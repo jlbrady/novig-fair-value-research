@@ -93,15 +93,17 @@ SCORING_VERSION = "v3-robust-devig"
 # Simulated entry size; the fee is evaluated at stake / ask contracts.
 EVALUATION_STAKE = Decimal("10.00")
 KALSHI_DISCOVERY_INTERVAL_SECONDS = 1.1  # pause after a failed page read
-# Series listings are read concurrently (2026-12-05 reaction-time work, tightened at the
-# owner's request): 16 pages 1.1 s apart took ~18 s of every cycle. At most this many requests
-# are in flight, and their starts are spaced so discovery stays at or below 10 requests/s,
-# under the 12/s ceiling this project keeps for Kalshi public reads
-# (nfr.runner.KALSHI_REST_PER_SECOND_ALLOWANCE; Kalshi's own Basic read budget is ~20/s with a
-# 3 s burst). Parsing the ~10 MB of pages costs ~1-1.5 s of CPU anyway, so going faster buys
-# little. Pages within one series still follow the cursor in order; a 429 is retried once.
-KALSHI_DISCOVERY_CONCURRENCY = 8
-KALSHI_DISCOVERY_SPACING_SECONDS = 0.1
+# Series listings are read concurrently (2026-12-05 reaction-time work; owner decision: all at
+# once, 20 ms apart). 16-17 pages 1.1 s apart took ~18 s of every cycle; now every series' first
+# page starts within ~0.3 s (a burst of ~17 requests, above the 12/s ceiling this project kept
+# for Kalshi public reads, nfr.runner.KALSHI_REST_PER_SECOND_ALLOWANCE, by owner decision; well
+# inside Kalshi's Basic read bucket of ~60 requests refilling at ~20/s). Further pages follow
+# each series' cursor in order. Safety net: once any listing in the cycle is answered 429, the
+# remaining starts in that cycle are spaced KALSHI_DISCOVERY_FALLBACK_SPACING_SECONDS apart
+# (the 429 itself is retried once after 2 s, as before).
+KALSHI_DISCOVERY_CONCURRENCY = 32
+KALSHI_DISCOVERY_SPACING_SECONDS = 0.02
+KALSHI_DISCOVERY_FALLBACK_SPACING_SECONDS = 0.25
 KALSHI_429_RETRY_DELAY_SECONDS = 2.0
 KALSHI_MAX_DISCOVERY_ATTEMPTS = 2
 KALSHI_MAX_PAGES_PER_SERIES = 4
@@ -862,11 +864,15 @@ async def _discover_markets(
     next_start = [loop.time()]
     first_pending = set(range(len(series)))
     out_of_budget = object()
+    retries_before = len(retries)
 
     async def paced_page(position, ticker, cursor, page):
         async with gate:
+            throttled = len(retries) > retries_before  # a 429 was seen this cycle
             start = max(loop.time(), next_start[0])
-            next_start[0] = start + spacing
+            next_start[0] = start + (
+                max(spacing, KALSHI_DISCOVERY_FALLBACK_SPACING_SECONDS) if throttled else spacing
+            )
             if start > loop.time():
                 await asyncio.sleep(start - loop.time())
             # The budget check and _read_market_page's reservation run with no await between
@@ -1831,6 +1837,7 @@ async def run(
         "retries": retries,
         "discovery_concurrency": KALSHI_DISCOVERY_CONCURRENCY,
         "discovery_spacing_seconds": KALSHI_DISCOVERY_SPACING_SECONDS,
+        "discovery_fallback_spacing_seconds": KALSHI_DISCOVERY_FALLBACK_SPACING_SECONDS,
         "phase_seconds": phase_marks,
         "coverage_by_league": coverage_by_league(
             scanned_leagues,

@@ -91,8 +91,8 @@ pulled in the ~6.4 s between scoring and sending (≈4 s runner store before the
 (`fair_valid` and expected profit > 0) before the bulk store
 (`research.board_census._fast_paper_step`), then touches `data/runner/live/new_paper_signal`;
 the executor checks that flag every 0.25 s (`nfr.live.wakeup`) instead of sleeping 5 s.
-2026-12-05: the six Owls reads run concurrently, Kalshi series listings are read up to 8 at a
-time with starts 0.1 s apart (<= 10/s) (they were 16 pages 1.1 s apart, ~18 s), and the runner pre-starts
+2026-12-05: the six Owls reads run concurrently, Kalshi series listings all start at once, 20 ms
+apart (owner decision; spaced 0.25 s for the rest of a cycle after any 429) (they were 16 pages 1.1 s apart, ~18 s), and the runner pre-starts
 the next worker so its imports are done before the cycle (`runner-start --prewarm-worker`).
 `board_census.json` `phase_seconds` records when each step of each poll finished. Still
 upstream: Pinnacle data arrives 15–25 s old, and Kalshi says REST market data can lag the

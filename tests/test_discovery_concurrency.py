@@ -100,3 +100,34 @@ async def test_a_failed_series_does_not_stop_the_others(monkeypatch):
     found = await bc._discover_markets(fake, budget(), ["A", "B", "C"], 0, errors, [])
     assert [m["ticker"] for m in found] == ["A-0", "C-0"]
     assert errors and errors[0]["series"] == "B"
+
+
+async def test_after_a_429_the_rest_of_the_cycle_is_spaced_out(monkeypatch):
+    monkeypatch.setattr(bc, "KALSHI_429_RETRY_DELAY_SECONDS", 0)
+    monkeypatch.setattr(bc, "KALSHI_DISCOVERY_FALLBACK_SPACING_SECONDS", 0.1)
+    fake = FakeKalshi({f"S{i}": 1 for i in range(6)}, delay=0.0)
+    first = [True]
+
+    async def markets(**params):
+        if params["series_ticker"] == "S0" and first[0]:
+            first[0] = False
+            raise RuntimeError("Kalshi read HTTP 429; response retained")
+        return await FakeKalshi.markets(fake, **params)
+
+    fake.markets = markets
+    retries = []
+    found = await bc._discover_markets(
+        fake, budget(), [f"S{i}" for i in range(6)], 0, [], retries, concurrency=1, spacing=0.001
+    )
+    assert len(found) == 6 and len(retries) == 1
+    starts = sorted(t for *_, t in fake.calls)
+    gaps = [b - a for a, b in pairwise(starts)]
+    assert min(gaps[-3:]) >= 0.09  # spaced out once the 429 was seen
+
+
+async def test_by_default_every_first_page_starts_within_half_a_second():
+    fake = FakeKalshi({f"S{i}": 1 for i in range(17)}, delay=0.6)
+    await bc._discover_markets(fake, budget(), [f"S{i}" for i in range(17)], 0, [], [])
+    starts = sorted(t for *_, t in fake.calls)
+    assert starts[-1] - starts[0] < 0.5
+    assert fake.max_in_flight == 17
