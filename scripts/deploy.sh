@@ -6,6 +6,17 @@
 #                                     # for the backup, then restart on their images)
 #   scripts/deploy.sh <git-ref>       # a specific commit (e.g. for rollback)
 #   VERIFY_ONLY=1 scripts/deploy.sh   # only run the post-deploy health checks
+#   CODE_ONLY=1 SERVICES=runner scripts/deploy.sh
+#                                     # code-only: real money stays as it is (see below)
+#
+# CODE_ONLY=1 (owner request 2026-12-05) updates api and/or runner without disarming or
+# stopping anything and without a database backup: it backs up the current source, rsyncs,
+# builds the new images while the old containers keep running, restarts the API at once and the
+# runner only between cycles, then runs the same checks. It refuses the executor (an executor
+# change always goes through the full deploy, so real money is turned off and the owner
+# re-arms) and any release whose database definition differs from the deployed commit
+# (src/nfr/persistence/models.py or db.py: the schema is migrated on start, so that needs the
+# full deploy's backup). On failure nothing is started or stopped; the deploy is recorded failed.
 #
 # Steps: record the deploy in data/ops/deploy.json (the System page reads it, so the stopped
 # containers, the gzip and the backup's disk use show as "paused for deploy", not faults); turn
@@ -61,12 +72,13 @@ COMPOSE="docker compose -f docker-compose.backend.yml"
 
 # Write data/ops/deploy.json; a finished or failed deploy is also appended to deploys.jsonl
 # (newest 100 kept). JSON is built here and sent on stdin, so no quoting crosses SSH.
+MODE="$([ -n "${CODE_ONLY:-}" ] && echo code-only || echo full)"
 mark() {
   python3 -c 'import json,sys
-state, commit, services, started, finished = sys.argv[1:6]
-print(json.dumps({"state": state, "commit": commit, "services": services,
+state, commit, services, started, finished, mode = sys.argv[1:7]
+print(json.dumps({"state": state, "commit": commit, "services": services, "mode": mode,
                   "started_at": started, "finished_at": finished or None}))' \
-    "$1" "$COMMIT" "$SERVICES" "$STARTED" "${2:-}" |
+    "$1" "$COMMIT" "$SERVICES" "$STARTED" "${2:-}" "$MODE" |
     "${SSH[@]}" "cd $ROOT; mkdir -p data/ops
       cat > data/ops/deploy.json.tmp && mv data/ops/deploy.json.tmp data/ops/deploy.json
       if [ $1 != running ]; then
@@ -80,7 +92,10 @@ on_exit() {
   local code=$?
   rm -rf "$RELEASE"
   [ -n "$MARKED" ] || return 0
-  if [ $code -ne 0 ]; then
+  if [ $code -ne 0 ] && [ "$MODE" = code-only ]; then
+    echo "code-only deploy FAILED (exit $code): nothing was stopped; check the containers" >&2
+    mark failed "$(date -u +%Y-%m-%dT%H:%M:%SZ)" || true
+  elif [ $code -ne 0 ]; then
     echo "deploy FAILED (exit $code): starting the runner and executor again on their images" >&2
     "${SSH[@]}" "cd $ROOT; $COMPOSE start executor runner" >&2 || true
     mark failed "$(date -u +%Y-%m-%dT%H:%M:%SZ)" || true
@@ -90,9 +105,55 @@ on_exit() {
 }
 trap on_exit EXIT
 
+if [ "$MODE" = code-only ]; then
+  for service in $SERVICES; do
+    case "$service" in
+      api | runner) ;;
+      *) echo "CODE_ONLY refuses '$service': only api and runner (executor changes need the full deploy)" >&2
+         exit 1 ;;
+    esac
+  done
+  DEPLOYED="$("${SSH[@]}" "cat $ROOT/DEPLOYED_COMMIT 2>/dev/null" || true)"
+  if [ -z "$DEPLOYED" ] || ! git cat-file -e "$DEPLOYED^{commit}" 2>/dev/null; then
+    echo "CODE_ONLY refused: the deployed commit '${DEPLOYED:-unknown}' is not known here" >&2
+    exit 1
+  fi
+  if ! git diff --quiet "$DEPLOYED" "$REF" -- src/nfr/persistence/models.py src/nfr/persistence/db.py; then
+    echo "CODE_ONLY refused: the database definition changed since $DEPLOYED; use the full deploy" >&2
+    exit 1
+  fi
+fi
+
 git archive "$REF" | tar -x -C "$RELEASE"
 echo "$COMMIT" > "$RELEASE/DEPLOYED_COMMIT"
-echo "deploying $COMMIT ($REF) -> $HOST:$ROOT [$SERVICES]"
+echo "deploying $COMMIT ($REF) -> $HOST:$ROOT [$SERVICES] ($MODE)"
+
+if [ "$MODE" = code-only ]; then
+  mark running
+  MARKED=1
+  "${SSH[@]}" "set -e; cd $ROOT; T=\$(date -u +%Y%m%dT%H%M%SZ); mkdir -p backups
+    tar czf backups/source-pre-$COMMIT-\$T.tar.gz --exclude=./data --exclude=./backups --exclude=./secrets --exclude=./.env .
+    echo source backup \$T: previous \$(cat DEPLOYED_COMMIT 2>/dev/null || echo unknown)
+    ls -1t backups/source-pre-*.tar.gz 2>/dev/null | tail -n +$((KEEP_BACKUPS + 1)) | xargs -r rm -f --"
+  rsync -a -e "ssh -i $KEY" --exclude data --exclude secrets --exclude .env --exclude backups \
+    "$RELEASE/" "$HOST:$ROOT/"
+  # Build while the old containers keep serving; then swap the API at once and the runner
+  # only while it is idle between cycles (never mid-cycle).
+  "${SSH[@]}" "set -e; cd $ROOT
+    $COMPOSE build $SERVICES 2>&1
+    for service in $SERVICES; do
+      if [ \$service = runner ]; then
+        status() { python3 -c \"import json;print(json.load(open('data/runner/live/heartbeat.json'))['status'])\"; }
+        for i in \$(seq 1 75); do [ \"\$(status)\" = waiting_interval ] && break; sleep 1; done
+      fi
+      $COMPOSE up -d --no-deps \$service 2>&1
+    done
+    install -m 0644 deploy/cron-sillysportsdash /etc/cron.d/sillysportsdash
+    docker builder prune -f --keep-storage 2GB >/dev/null 2>&1 || true"
+  "${SSH[@]}" "$VERIFY"
+  echo "deployed $COMMIT (code-only; real money untouched)"
+  exit 0
+fi
 
 mark running
 MARKED=1

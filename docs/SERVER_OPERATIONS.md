@@ -208,19 +208,31 @@ Options: `SERVICES="api executor" scripts/deploy.sh` (subset), `scripts/deploy.s
 
 ### Backend: code-only deploy (no database backup)
 
-Only for a release that changes no database tables, when a recent good backup exists (owner
-decision). From the laptop:
+Updates the API and/or runner **without turning real money off** (owner request 2026-12-05):
+nothing is disarmed or stopped, and there is no database backup.
 
 ```bash
-# [laptop]
-cd ~/projects/novig-fair-value-research && git fetch -q origin
-REL=$(mktemp -d); git archive origin/main | tar -x -C "$REL"; git rev-parse --short origin/main > "$REL/DEPLOYED_COMMIT"
-rsync -a -e "ssh -i ~/.ssh/sillysportsdash_server" --exclude data --exclude secrets --exclude .env --exclude backups \
-  "$REL/" root@162.243.122.231:/opt/sillysportsdash/
-ssh -i ~/.ssh/sillysportsdash_server root@162.243.122.231 \
-  'cd /opt/sillysportsdash && docker compose -f docker-compose.backend.yml up -d --build api executor'
-rm -rf "$REL"
+# [laptop] runner only; SERVICES="api runner" for both, SERVICES=api for the API
+cd ~/projects/novig-fair-value-research && git fetch && CODE_ONLY=1 SERVICES=runner scripts/deploy.sh
 ```
+
+It backs up the current source (`backups/source-pre-*`), rsyncs the release, builds the new
+images while the old containers keep running, restarts the API at once and the runner only
+while it is idle between cycles, then runs the usual checks (API healthy, two clean cycles).
+The executor keeps running untouched throughout. `data/ops/deploy.json` records
+`"mode": "code-only"`.
+
+It refuses, before touching the server:
+
+- the executor: an executor change always goes through the full deploy, so real money is
+  turned off and you re-arm;
+- any release whose database definition (`src/nfr/persistence/models.py` or `db.py`) differs
+  from the deployed commit: the schema is migrated when a service starts, so that needs the full
+  deploy's backup;
+- a deployed commit this checkout does not know (`git fetch` first).
+
+If a step fails nothing is started or stopped; the deploy is recorded as failed and the
+containers keep whatever image they had at that moment (check with `VERIFY_ONLY=1`).
 
 ### Website
 
