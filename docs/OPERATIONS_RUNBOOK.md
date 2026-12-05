@@ -192,11 +192,12 @@ misreported as stale merely because the worker has not exited.
 
 The purchased Owls MVP plan allows 300,000 REST requests/month and 400/minute. Six
 rotating league-board reads per minute have a raw upper bound of 8,640/day (267,840 in a
-31-day month), below that monthly allowance. Kalshi public REST allows 12 requests/second;
-discovery is paced at roughly one request/second and capped at 40 attempts per cycle, with
-three of those reserved for settlement. Every attempt, retry and page is reserved before it
-is sent. The persistent six-hour ceilings are therefore 2,160 Owls and 7,200 Kalshi REST
-attempts. `config/runner.yaml` may lower them; a higher number is refused. A deliberate
+31-day month), below that monthly allowance. Kalshi meters reads with a token
+bucket (600 tokens, 200/s); discovery is paced against it (research.board_census) and capped at
+40 attempts per cycle, with three of those reserved for settlement. Every attempt, retry and
+page is reserved before it is sent. The persistent six-hour ceilings are therefore 2,160 Owls
+and 14,400 Kalshi REST attempts (40 x 360 cycles; it was 7,200 until 2026-12-05, which ran out
+~4 h into busy windows and paused scanning). `config/runner.yaml` may lower them; a higher number is refused. A deliberate
 ceiling change migrates the ledger in place and preserves its window, spend and lifetime
 totals. Two runners cannot share a ledger: `runner-start` refuses while a live pid holds the
 lock and recovers a lock whose process died.

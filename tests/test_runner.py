@@ -608,3 +608,18 @@ def test_without_prewarm_no_worker_is_started_ahead(tmp_path):
     runner.cycle = runner.worker_cycle([sys.executable, "-c", GO_WORKER, str(log)])
     assert runner.run()["cycles_completed"] == 1
     assert list(_events(log).values()) == [["started", "requests"]]
+
+
+def test_the_kalshi_ceiling_covers_a_full_window_of_cycles_at_the_per_cycle_cap():
+    # 2026-12-05: 7,200 ran out ~4 h into a window and the runner stopped scanning.
+    from nfr.runner import (
+        AUTHORIZED_LIMITS,
+        DEFAULT_INTERVAL_SECONDS,
+        DEFAULT_KALSHI_REST_PER_CYCLE,
+        DEFAULT_OWLS_PER_CYCLE,
+        DEFAULT_WINDOW_SECONDS,
+    )
+
+    cycles = DEFAULT_WINDOW_SECONDS // DEFAULT_INTERVAL_SECONDS
+    assert AUTHORIZED_LIMITS["kalshi_rest"] >= DEFAULT_KALSHI_REST_PER_CYCLE * cycles
+    assert AUTHORIZED_LIMITS["owls"] >= DEFAULT_OWLS_PER_CYCLE * cycles
