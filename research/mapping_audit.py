@@ -80,9 +80,23 @@ def variants(team: str, league: str) -> set[str]:
     return {norm(n) for n in names if n}
 
 
-def names_team(subject: str, team: str, league: str) -> bool:
+def name_match(subject: str, team: str, league: str) -> int:
+    """2: the subject is the team's full name or alias; 1: a shortening of it; 0: neither."""
+
     s = norm(subject)
-    return s in variants(team, league) or norm(team).startswith(s)
+    if s in {norm(team), norm(ALIASES.get(league, {}).get(team, team))}:
+        return 2
+    return int(s in variants(team, league) or norm(team).startswith(s))
+
+
+def names_only(subject: str, team: str, other: str, league: str) -> bool:
+    """The rule's subject is ``team`` rather than ``other``: an exact name beats a shortening.
+
+    "If Colorado wins the Colorado St. vs Colorado game" names Colorado, although "Colorado"
+    also begins "Colorado St" (audit false alarm 2026-12-05).
+    """
+
+    return name_match(subject, team, league) > name_match(subject, other, league)
 
 
 def mentions(rules: str, team: str, league: str) -> bool:
@@ -159,10 +173,7 @@ def check_row(row: dict, contract: dict | None) -> list[tuple[str, str]]:
         if yes_side == "DRAW":
             if prop["kind"] != "draw":
                 problems.append(("PROP", f"DRAW mapped to a non-tie rule: {rules[:100]}"))
-        elif prop["kind"] != "winner" or not (
-            names_team(prop["subject"], yes_team, league)
-            and not names_team(prop["subject"], other, league)
-        ):
+        elif prop["kind"] != "winner" or not names_only(prop["subject"], yes_team, other, league):
             problems.append(("PROP", f"YES={yes_side} ({yes_team}) but rule: {rules[:100]}"))
     elif market_type == "SPREAD":
         favourite_side = "HOME" if strike is not None and strike < 0 else "AWAY"
@@ -171,7 +182,9 @@ def check_row(row: dict, contract: dict | None) -> list[tuple[str, str]]:
         else:
             if prop["line"] != abs(strike):
                 problems.append(("PROP", f"line {prop['line']} vs strike {strike}"))
-            if yes_side != favourite_side or not names_team(prop["subject"], yes_team, league):
+            if yes_side != favourite_side or not names_only(
+                prop["subject"], yes_team, other, league
+            ):
                 problems.append(("PROP", f"YES={yes_side} strike {strike} but rule: {rules[:100]}"))
     elif market_type == "TOTAL" and (
         prop["kind"] != "over" or prop["line"] != strike or yes_side != "OVER"

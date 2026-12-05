@@ -276,6 +276,9 @@ ALIASES["NCAAB"] = {
     "Hou Christian": "Houston Christian",
     "Miami": "Miami (FL)",
     "Ohio State": "Ohio St.",
+    # Kalshi KXNCAAMBTOTAL-26DEC05TARLPITT rule: "the Tarleton St. vs Pittsburgh men's college
+    # basketball game" (2026-12-05); Pinnacle lists the school as "Pitt".
+    "Pitt": "Pittsburgh",
 }
 
 
