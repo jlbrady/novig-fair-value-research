@@ -107,3 +107,27 @@ def test_a_provider_market_pairing_with_two_venue_events_is_dropped():
     game2 = venue_event("KXNFLGAME-26SEP18BUFDETG2", start + timedelta(hours=3))
     assert len(proposals(quotes, game2)) == 1
     assert proposals(quotes, game1 + game2) == []
+
+
+def test_each_venue_date_is_parsed_once_however_many_provider_markets(monkeypatch):
+    # 2026-12-05: proposals re-parsed every venue date once per provider market (1.3 million
+    # parses, 4-8 s a cycle). The result must not depend on the cache.
+    from nfr import sports
+
+    calls = []
+    real = sports.utc
+
+    def counting(value):
+        calls.append(value)
+        return real(value)
+
+    venue = venue_event("KXNFLGAME-A", NOW + timedelta(hours=4)) + venue_event(
+        "KXNFLGAME-B", NOW + timedelta(days=2)
+    )
+    quotes = []
+    for hours in range(1, 6):  # five provider games, same teams, different starts
+        quotes += owls_market(NOW + timedelta(hours=hours))
+    expected = proposals(quotes, venue)
+    monkeypatch.setattr(sports, "utc", counting)
+    assert proposals(quotes, venue) == expected
+    assert len(calls) == len(venue)
