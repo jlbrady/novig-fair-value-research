@@ -102,3 +102,51 @@ def test_health_serves_cached_counts_but_live_ingest_freshness(store):
 
     assert first["observations"] == second["observations"] == 1  # counts cached for the TTL
     assert second["last_ingest_at"]["owls_insight"] > first["last_ingest_at"]["owls_insight"]
+
+
+def _without_clock(aggregates: dict) -> dict:
+    return {k: v for k, v in aggregates.items() if k not in {"at", "full_at"}}
+
+
+def test_health_aggregates_refresh_incrementally_and_match_a_full_recount(store):
+    record.record_scan([poll(0, "0.0100")])
+    with db.session_scope(read_only=True) as session:
+        first = routes._compute_health_aggregates(session)
+    record.record_scan([poll(1, "0.0200")])
+    record.record_scan([poll(2, "0.0300")])
+    statements: list[str] = []
+    with db.session_scope(read_only=True) as session:
+        from sqlalchemy import event
+
+        bind = session.get_bind()
+        listener = lambda *args: statements.append(args[2])
+        event.listen(bind, "before_cursor_execute", listener)
+        try:
+            resumed = routes._compute_health_aggregates(session, first)
+        finally:
+            event.remove(bind, "before_cursor_execute", listener)
+        full = routes._compute_health_aggregates(session)
+
+    assert _without_clock(resumed) == _without_clock(full)
+    assert resumed["counts"]["observations"] == 3
+    assert resumed["full_at"] == first["full_at"]  # no full recount happened
+    observation_reads = [s for s in statements if "FROM observations" in s]
+    assert observation_reads and all("rowid" in s for s in observation_reads)
+
+
+def test_a_deletion_or_the_recount_period_forces_a_full_recount(store, monkeypatch):
+    record.record_scan([poll(0, "0.0100")])
+    record.record_scan([poll(1, "0.0200")])
+    with db.session_scope(read_only=True) as session:
+        first = routes._compute_health_aggregates(session)
+    # The newest rowid went down (rows deleted): recount rather than trust the running total.
+    claimed = {**first, "max_rowid": first["max_rowid"] + 5, "counts": {**first["counts"]}}
+    claimed["counts"]["observations"] = 99
+    with db.session_scope(read_only=True) as session:
+        recounted = routes._compute_health_aggregates(session, claimed)
+    assert recounted["counts"]["observations"] == 2
+    # Past the recount period, a full recount even if nothing changed.
+    stale = {**first, "full_at": first["full_at"] - routes.HEALTH_FULL_RECOUNT_SECONDS - 1}
+    stale["counts"] = {**first["counts"], "observations": 99}
+    with db.session_scope(read_only=True) as session:
+        assert routes._compute_health_aggregates(session, stale)["counts"]["observations"] == 2
