@@ -1,7 +1,7 @@
 """Venue price snapshots read by the executor (latency, 2026-12-03).
 
-Novig: one signed read of the whole board every ~2 s (the key's own ``read`` allowance instead
-of the per-IP public catalog). ProphetX: game lists reused for 5 min, prices re-read
+Novig: one signed read of the whole board when the runner asks (once a cycle) and at least
+every 30 s (the key's own ``read`` allowance instead of the per-IP public catalog). ProphetX: game lists reused for 5 min, prices re-read
 continuously across leagues, each event stamped with its own read time, paced per endpoint.
 """
 
@@ -31,7 +31,11 @@ from nfr.venues.novig import (
     NovigClient,
     NovigReadError,
     NovigSigner,
+    board_loop,
     read_board,
+    request_board,
+    request_stamp,
+    wait_for_board,
     write_board,
 )
 from research.venue_census import novig_board_collect, novig_rows
@@ -161,7 +165,7 @@ def test_the_board_file_is_used_only_while_fresh(tmp_path):
     assert read_board(path, now=NOW + timedelta(seconds=SNAPSHOT_MAX_AGE_SECONDS)) is not None
     assert read_board(path, now=NOW + timedelta(seconds=SNAPSHOT_MAX_AGE_SECONDS + 1)) is None
     assert read_board(tmp_path / "missing.json", now=NOW) is None
-    # Production 2026-12-04: the executor rewrites the board every ~2 s, so it is often a
+    # Production 2026-12-04: the executor's board is often a
     # moment newer than the runner's scan time. That board is fresher, not invalid.
     assert read_board(path, now=NOW - timedelta(seconds=1)) is not None
     assert read_board(path, now=NOW - timedelta(seconds=SNAPSHOT_MAX_AHEAD_SECONDS)) is not None
@@ -240,6 +244,121 @@ async def test_a_stale_board_falls_back_to_the_public_catalog(tmp_path, monkeypa
     assert reads == ["listing"] and venue_runs[-1]["novig_source"] == "public"
 
 
+# -- Novig board on request (2026-12-05 stability review) ------------------------------------
+
+
+class CountingBoard:
+    def __init__(self):
+        self.reads = 0
+        self.last_error = None
+
+    async def snapshot(self):
+        self.reads += 1
+        return {"fetched_at": datetime.now(UTC).isoformat(), "events": [], "markets_by_event": {}}
+
+
+async def _run_loop_for(seconds, board, tmp_path, *, during=None, **kwargs):
+    import asyncio
+
+    task = asyncio.create_task(
+        board_loop(
+            board,
+            poll=0.01,
+            request_path=tmp_path / "request",
+            board_path=tmp_path / "board.json",
+            **kwargs,
+        )
+    )
+    try:
+        await asyncio.sleep(0.05)  # the first pass at start-up
+        if during is not None:
+            await during()
+        await asyncio.sleep(seconds)
+    finally:
+        task.cancel()
+
+
+async def test_the_board_is_read_once_at_start_then_only_when_the_runner_asks(tmp_path):
+    import asyncio
+
+    board = CountingBoard()
+
+    async def two_requests():
+        before = board.reads
+        assert before == 1
+        request_board(tmp_path / "request")
+        await asyncio.sleep(0.1)
+        assert board.reads == 2
+        await asyncio.sleep(0.1)
+        assert board.reads == 2  # no request, not idle yet: no read
+        request_board(tmp_path / "request")
+        await asyncio.sleep(0.1)
+        assert board.reads == 3
+
+    await _run_loop_for(0, board, tmp_path, during=two_requests, idle=60, min_gap=0)
+    assert (tmp_path / "board.json").exists()
+
+
+async def test_with_no_request_the_board_is_still_refreshed_every_idle_interval(tmp_path):
+    board = CountingBoard()
+    await _run_loop_for(0.35, board, tmp_path, idle=0.1, min_gap=0)
+    assert 3 <= board.reads <= 6
+
+
+async def test_requests_closer_than_the_minimum_gap_share_one_read(tmp_path):
+    import asyncio
+
+    board = CountingBoard()
+
+    async def burst():
+        for _ in range(5):
+            request_board(tmp_path / "request")
+            await asyncio.sleep(0.02)
+
+    await _run_loop_for(0.05, board, tmp_path, during=burst, idle=60, min_gap=10)
+    assert board.reads == 1  # only the start-up read: every request fell inside the gap
+
+
+def test_a_request_flag_that_cannot_be_written_returns_none(tmp_path):
+    blocker = tmp_path / "file"
+    blocker.write_text("")
+    assert request_board(blocker / "request") is None
+    assert request_stamp(tmp_path / "missing") is None
+
+
+async def test_the_runner_waits_for_the_board_it_asked_for(tmp_path):
+    import asyncio
+
+    path = tmp_path / "board.json"
+    write_board(board(NOW - timedelta(seconds=10)), path)
+    requested = datetime.now(UTC)
+
+    async def executor_writes_later():
+        await asyncio.sleep(0.2)
+        write_board(board(NOW), path)
+
+    writer = asyncio.create_task(executor_writes_later())
+    data = await wait_for_board(requested, now=NOW, path=path, timeout=2, poll=0.01)
+    await writer
+    assert data is not None and data["fetched_at"] == NOW.isoformat()
+
+
+async def test_if_the_board_never_comes_the_runner_uses_a_still_fresh_one_or_none(tmp_path):
+    path = tmp_path / "board.json"
+    write_board(board(NOW - timedelta(seconds=10)), path)
+    import os
+    import time
+
+    old = time.time() - 60
+    os.utime(path, (old, old))  # written well before the request
+    requested = datetime.now(UTC)
+    fresh_enough = await wait_for_board(requested, now=NOW, path=path, timeout=0.05, poll=0.01)
+    assert fresh_enough is not None  # 10 s old at the scan: still within 15 s
+    write_board(board(NOW - timedelta(minutes=5)), path)
+    os.utime(path, (old, old))
+    assert await wait_for_board(requested, now=NOW, path=path, timeout=0.05, poll=0.01) is None
+
+
 # -- ProphetX: cached game lists, batched price reads, per-event stamps ---------------------
 
 
@@ -299,7 +418,8 @@ async def test_prophetx_pacing_is_per_endpoint_and_reserved_before_sleeping():
 # -- /system ---------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("age", "status"), [(3, "ok"), (14, "ok"), (16, "warn")])
+# Read on request plus every 30 s: up to ~30 s old between cycles is normal (2026-12-05).
+@pytest.mark.parametrize(("age", "status"), [(3, "ok"), (31, "ok"), (44, "ok"), (46, "warn")])
 def test_system_watches_the_board_age(tmp_path, age, status):
     import os
 
