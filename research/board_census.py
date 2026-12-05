@@ -966,10 +966,20 @@ BOARD_FIRST_GAMES = 12
 
 
 async def _start_venue_reads(
-    http, store, budget, pairs, rows, scored_at, risk, venues, errors, listing_cache=None
+    http,
+    store,
+    budget,
+    pairs,
+    rows,
+    scored_at,
+    risk,
+    venues,
+    errors,
+    listing_cache=None,
+    board_requested_at=None,
 ):
     from nfr.venues.fees import load_venue_fees
-    from nfr.venues.novig import NovigClient, read_board
+    from nfr.venues.novig import NovigClient, wait_for_board
     from nfr.venues.prophetx import read_snapshot
     from research.venue_census import (
         event_game,
@@ -992,10 +1002,11 @@ async def _start_venue_reads(
             )
         board = None
         if "novig" in venues:
-            # Prices from the executor's signed board read (no request from the runner); a
+            # Prices from the executor's signed board read (no request from the runner): the
+            # one it read on this cycle's request (``board_requested_at``), waiting briefly; a
             # missing or stale board falls back to the public catalog, as before.
             # (venue_runs[-1]["novig_source"] says which; /system watches the board's age.)
-            board = await asyncio.to_thread(read_board, now=scored_at)
+            board = await wait_for_board(board_requested_at, now=scored_at)
         limit = BOARD_FIRST_GAMES if board is not None else NOVIG_FIRST_GAMES
         prep.candidates = candidate_games(list(rows) + prep.prophetx_rows, limit=limit)
         if board is not None:
@@ -1463,6 +1474,13 @@ async def run(
                             "error": "Kalshi discovery pagination incomplete: page cap",
                         }
                     )
+            # Ask the executor for this cycle's Novig board now: it is read while the Kalshi
+            # rows below are scored and saved, then waited for in _start_venue_reads.
+            board_requested_at = None
+            if persist and "novig" in venues:
+                from nfr.venues.novig import request_board
+
+                board_requested_at = request_board()
             pairs = defaultdict(list)
             for quote in quotes:
                 pairs[quote.market.key].append(quote)
@@ -1488,6 +1506,7 @@ async def run(
                     venues,
                     errors,
                     listing_cache=settings.data_dir / "derived" / NOVIG_LISTING_CACHE,
+                    board_requested_at=board_requested_at,
                 )
                 best_step = BestRun(
                     http, budget, pairs, rows, scored_at, risk, venues, best, database_url,

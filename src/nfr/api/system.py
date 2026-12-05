@@ -998,7 +998,9 @@ def _budget_checks(c: _Checks, data_dir: Path, runner: dict, now: datetime) -> d
 
 PROPHETX_FRESH_SECONDS = 60  # the executor's reader refreshes every few seconds (2026-12-03)
 PROPHETX_STALE_SECONDS = 900
-NOVIG_BOARD_FRESH_SECONDS = 15  # older: the runner prices Novig from public reads instead
+# The board is read on the runner's request (once a cycle) and at least every 30 s, so between
+# cycles it is up to ~30 s old by design; older than this means the reader stopped.
+NOVIG_BOARD_FRESH_SECONDS = 45
 
 
 def _prophetx_check(c: _Checks, data_dir: Path, now: datetime) -> None:
@@ -1039,8 +1041,9 @@ def _prophetx_check(c: _Checks, data_dir: Path, now: datetime) -> None:
 
 
 def _novig_board_check(c: _Checks, data_dir: Path, now: datetime) -> None:
-    """The executor's signed Novig board read (``nfr.venues.novig.NovigBoard``, every ~2 s).
-    Judged by the file's age (it is ~1-2 MB; not parsed here)."""
+    """The executor's signed Novig board read (``nfr.venues.novig.board_loop``: on the
+    runner's request and at least every 30 s). Judged by the file's age (it is up to ~5 MB;
+    not parsed here)."""
 
     path = data_dir / "derived" / "novig_snapshot.json"
     try:
@@ -1060,8 +1063,10 @@ def _novig_board_check(c: _Checks, data_dir: Path, now: datetime) -> None:
         "Novig board reader (signed)",
         "ok" if age <= NOVIG_BOARD_FRESH_SECONDS else "warn",
         f"Board {_duration(age)} old",
-        "One signed read of every Novig market every ~2 s (the key's own allowance: 64, refill "
-        "16/s). Older than 15 s: the runner falls back to the slower public reads.",
+        "One signed read of every Novig market when the runner asks (once a cycle, just "
+        "after its Kalshi scan) and at least every 30 s (the key's own allowance: 64, refill "
+        "16/s). If the board the runner asked for is not there within 3 s and the last one is "
+        "older than 15 s, the runner falls back to the slower public reads.",
     )
 
 

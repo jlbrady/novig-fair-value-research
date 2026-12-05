@@ -275,15 +275,23 @@ NOVIG_LEAGUES = {
     "EPL": "EPL",
     "UCL": "Champions League",
 }
-BOARD_EVERY_SECONDS = 2.0  # one markets read per pass (~0.2 s, 1 read token)
+# The board is read when the runner asks for it (once a cycle, right after its Kalshi scan:
+# :func:`request_board`), plus an idle refresh. It used to be re-read every 2 s for a runner
+# that reads it once a minute: on a full Saturday slate (7,000+ markets, a 5 MB file) that kept
+# ~15-20% of the server's one vCPU busy for nothing (2026-12-05 stability review).
+BOARD_IDLE_SECONDS = 30.0  # refresh at least this often with no request (health, fallback)
+BOARD_MIN_GAP_SECONDS = 1.0  # never two markets reads closer than this
+BOARD_REQUEST_POLL_SECONDS = 0.25  # how often the executor checks for a request (a stat)
+BOARD_WAIT_SECONDS = 3.0  # how long the runner waits for the board it asked for
+BOARD_REQUEST_FILE = "novig_board_request"
 BOARD_EVENTS_EVERY_SECONDS = 60.0  # the game list (no prices) is reused this long
 BOARD_HORIZON = timedelta(hours=48)
 BOARD_PAGE_LIMIT = 5000
 BOARD_MAX_PAGES = 5
 BOARD_RETRY_SECONDS = 30.0
 SNAPSHOT_MAX_AGE_SECONDS = 15  # the runner falls back to public reads past this
-# The executor rewrites the board every ~2 s, so it is often a moment newer than the runner's
-# scan time: that is fresher, not invalid. Only a board implausibly far ahead is refused.
+# The executor reads the board just after the runner's scan, so it is normally a moment newer
+# than the scan time: that is fresher, not invalid. Only a board implausibly far ahead is refused.
 SNAPSHOT_MAX_AHEAD_SECONDS = 60
 SNAPSHOT_FILE = "novig_snapshot.json"
 _DROPPED_MARKET_FIELDS = ("volume", "openInterest", "voids")
@@ -392,20 +400,96 @@ def read_board(path: Path | None = None, *, now: datetime | None = None) -> dict
     return data
 
 
-async def board_loop(board: NovigBoard, every: float = BOARD_EVERY_SECONDS) -> None:
-    """Executor background task: refresh forever; failures back off, never raise."""
+def request_file() -> Path:
+    return snapshot_file().with_name(BOARD_REQUEST_FILE)
 
-    while True:  # pragma: no cover - exercised on the server
-        started = monotonic()
-        try:
-            data = await board.snapshot()
-            await asyncio.to_thread(write_board, data)
-            board.last_error = None
-        except Exception as error:  # noqa: BLE001 - paper prices never stop the executor
-            board.last_error = f"{type(error).__name__}: {str(error)[:80]}"
-            logger.warning("novig board read failed: %s", board.last_error)
-            await asyncio.sleep(BOARD_RETRY_SECONDS)
-        await asyncio.sleep(max(0.5, every - (monotonic() - started)))
+
+def request_board(path: Path | None = None) -> datetime | None:
+    """Runner: ask the executor for a fresh board now (atomic flag rewrite; never raises).
+
+    Returns the request time, or None if the flag could not be written; the runner then uses
+    whatever board is still fresh, or the public catalog. Nothing is trusted from the file:
+    the executor only reads its modification time.
+    """
+
+    now = datetime.now(UTC)
+    path = path or request_file()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(now.isoformat() + "\n")
+        os.replace(temporary, path)
+    except OSError:
+        return None
+    return now
+
+
+def request_stamp(path: Path | None = None) -> int | None:
+    """The request flag's modification time in ns, or None if it does not exist."""
+
+    try:
+        return (path or request_file()).stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+async def wait_for_board(
+    requested_at: datetime | None,
+    *,
+    now: datetime,
+    path: Path | None = None,
+    timeout: float = BOARD_WAIT_SECONDS,
+    poll: float = 0.1,
+) -> dict | None:
+    """The runner's board: the one written after ``requested_at`` if it lands within
+    ``timeout``, else whatever :func:`read_board` still accepts (fresh enough) or None.
+
+    Only the file's modification time is polled; the 5 MB board is parsed once.
+    """
+
+    if requested_at is not None:
+        deadline = monotonic() + timeout
+        while monotonic() < deadline:
+            try:
+                written = (path or snapshot_file()).stat().st_mtime
+            except OSError:
+                written = None
+            if written is not None and written >= requested_at.timestamp():
+                break
+            await asyncio.sleep(poll)
+    if path is None:
+        return await asyncio.to_thread(read_board, now=now)
+    return await asyncio.to_thread(read_board, path, now=now)
+
+
+async def board_loop(
+    board: NovigBoard,
+    *,
+    idle: float = BOARD_IDLE_SECONDS,
+    min_gap: float = BOARD_MIN_GAP_SECONDS,
+    poll: float = BOARD_REQUEST_POLL_SECONDS,
+    request_path: Path | None = None,
+    board_path: Path | None = None,
+) -> None:
+    """Executor background task: read the board when the runner asks (:func:`request_board`)
+    and at least every ``idle`` seconds; failures back off, never raise."""
+
+    seen = request_stamp(request_path)
+    last: float | None = None
+    while True:
+        stamp = request_stamp(request_path)
+        since = None if last is None else monotonic() - last
+        if since is None or since >= idle or (stamp != seen and since >= min_gap):
+            seen, last = stamp, monotonic()
+            try:
+                data = await board.snapshot()
+                await asyncio.to_thread(write_board, data, board_path)
+                board.last_error = None
+            except Exception as error:  # noqa: BLE001 - paper prices never stop the executor
+                board.last_error = f"{type(error).__name__}: {str(error)[:80]}"
+                logger.warning("novig board read failed: %s", board.last_error)
+                await asyncio.sleep(BOARD_RETRY_SECONDS)
+        await asyncio.sleep(poll)
 
 
 _TEAMS = re.compile(r"^\s*(?P<away>.+?)\s+@\s+(?P<home>.+?)\s*$")

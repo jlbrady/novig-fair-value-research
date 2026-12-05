@@ -1100,9 +1100,10 @@ async def serve(
             },
         )
         balance_task = asyncio.create_task(balance_loop(executor.balance_watch))
-        # Novig prices for the runner's census: one signed read of the whole board every ~2 s
-        # (nfr.venues.novig.NovigBoard; GET only, the key never leaves this process). Its own
-        # client, so its pacing never delays a settlement read.
+        # Novig prices for the runner's census: one signed read of the whole board when the
+        # runner asks (once a cycle) and at least every 30 s (nfr.venues.novig.board_loop;
+        # GET only, the key never leaves this process). Its own client, so its pacing never
+        # delays a settlement read.
         from nfr.venues.novig import NOVIG_LEAGUES, NovigBoard, board_loop
 
         board = (
