@@ -194,7 +194,7 @@ class FakeTrader:
             self.position_list.append({"ticker": order.ticker, "position_fp": str(sign * filled)})
         return response
 
-    async def balance(self):
+    async def balance(self, *, urgent=False):
         self.reads.append(("balance",))
         if self.balance_error:
             raise self.balance_error

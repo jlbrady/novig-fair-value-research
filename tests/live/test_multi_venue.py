@@ -164,7 +164,7 @@ class FakeNovig:
             raise answer
         return answer
 
-    async def order(self, order_id):
+    async def order(self, order_id, *, urgent=False):
         state = self.states.pop(0) if self.states else {"status": "FILLED", "remaining": 0}
         if isinstance(state, Exception):
             raise state
@@ -216,7 +216,7 @@ class FakeProphetX:
         self.fail_create = None
         self.funds = Decimal(20)
 
-    async def balance(self):
+    async def balance(self, *, urgent=False):
         if isinstance(self.funds, Exception):
             raise self.funds
         return self.funds
@@ -230,7 +230,7 @@ class FakeProphetX:
     async def order_history(self, created_from):
         return list(self.history)
 
-    async def order(self, order_id):
+    async def order(self, order_id, *, urgent=False):
         state = (
             self.states.pop(0)
             if self.states
@@ -1153,3 +1153,35 @@ async def test_a_failing_lookup_is_noted_on_the_unclear_order(live_store):
     await eng.reconcile(NOW + timedelta(seconds=20))
     row = _row(live_store)
     assert row.status == "unknown" and row.error.count("lookup failing") == 1
+
+
+async def test_a_started_prophetx_position_is_asked_about_at_most_every_five_minutes(live_store):
+    # 2026-12-05: asked every 5 s cycle, these reads pushed the key into 429s.
+    arm(live_store)
+    seed_best(live_store, venue="prophetx", ask="0.48780488", ev="0.0322", fee="0.01")
+    prophetx = FakeProphetX()
+    eng = engine(live_store, prophetx=prophetx)
+    calls: list[bool] = []
+    real_order = prophetx.order
+
+    async def order(order_id, *, urgent=False):
+        calls.append(urgent)
+        return await real_order(order_id, urgent=urgent)
+
+    prophetx.order = order
+    await run(eng, live_store)
+    assert calls and all(calls)  # confirming the order just sent: ahead of routine reads
+    calls.clear()
+    start = NOW + timedelta(hours=4)
+    for minutes in (0, 1, 2, 4.9):  # not graded yet ("open"): asked once
+        assert await eng.settle(start + timedelta(minutes=minutes)) == 0
+    assert calls == [False]
+    prophetx.states = [
+        {"status": "closed", "winning_status": "profit", "fee": 0.02,
+         "filled_quantity": 1, "open_quantity": 0}
+    ]  # fmt: skip
+    assert await eng.settle(start + timedelta(minutes=5)) == 1
+    # The settling read, then the existing re-grade check of a just-settled position.
+    assert calls == [False, False, False]
+    await eng.settle(start + timedelta(minutes=6))
+    assert eng.prophetx_settle_checked == {}  # settled positions are forgotten next pass

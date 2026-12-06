@@ -26,7 +26,6 @@ ProphetX specifics (docs.prophetx.co, read 2026-12-02):
 from __future__ import annotations
 
 import asyncio
-import time
 from dataclasses import dataclass
 from decimal import ROUND_FLOOR, Decimal, InvalidOperation
 from hashlib import sha256
@@ -35,7 +34,7 @@ from urllib.parse import urlsplit
 
 from nfr.live.venue import VenueError, VenueRefusal
 from nfr.safety import PROPHETX_ORDER_CREATE_PATH, assert_venue_write
-from nfr.venues.prophetx import BASE_URL
+from nfr.venues.prophetx import BASE_URL, KeyPacer
 
 ORDER_STRATEGY = "fillOrKill"
 SUBMIT_PATH = PROPHETX_ORDER_CREATE_PATH.removeprefix("/partner")  # BASE_URL ends in /partner
@@ -43,7 +42,6 @@ ORDER_PATH = "/v4/mm/get_order/"
 BALANCE_PATH = "/v4/mm/get_balance"
 POSITIONS_PATH = "/v4/mm/positions"
 HISTORY_PATH = "/v4/mm/get_order_history"  # rows carry our external_id
-REQUEST_SPACING_SECONDS = 1.1
 CENT = Decimal("0.01")
 HUNDRED = Decimal(100)
 # Final states for a fill-or-kill order (meaning-of-enums): nothing more will fill.
@@ -185,18 +183,15 @@ class ProphetXTrader:
         self.http, self.session = http, session  # session: ProphetXReader (bearer())
         self.base = base_url.rstrip("/")
         self._sleep = sleep
-        self._last: dict[str, float] = {}
+        # One pacer per key (nfr.venues.prophetx.KeyPacer): ProphetX limits the key to one
+        # request a second across endpoints, so the trader shares the price reader's pacer.
+        self._pacer = getattr(session, "pacer", None) or KeyPacer(sleep=sleep)
 
-    async def _pace(self, endpoint: str) -> None:
-        """Space requests per endpoint. Each caller reserves its slot before sleeping, so two
-        concurrent callers (the balance task and an order's balance check) never send at once."""
+    async def _pace(self, endpoint: str, *, urgent: bool = False) -> None:
+        """A slot on the key-wide pacer; ``urgent`` (an order and its own reads) goes first.
+        Slots are reserved before sleeping, so concurrent callers never send at once."""
 
-        now = time.monotonic()
-        last = self._last.get(endpoint)
-        slot = now if last is None else max(now, last + REQUEST_SPACING_SECONDS)
-        self._last[endpoint] = slot
-        if slot > now:
-            await self._sleep(slot - now)
+        await self._pacer.wait(urgent=urgent)
 
     async def _token(self, *, before_send: bool = False) -> str:
         """The shared session token. A failed login is a ``VenueError``; before an order it is
@@ -210,12 +205,14 @@ class ProphetXTrader:
                 raise VenueRefusal(f"{message}; nothing sent", status=None) from error
             raise VenueError(message, status=None) from error
 
-    async def _read(self, path: str, endpoint: str, params: dict | None = None) -> Any:
+    async def _read(
+        self, path: str, endpoint: str, params: dict | None = None, *, urgent: bool = False
+    ) -> Any:
         if not (
             path in {BALANCE_PATH, POSITIONS_PATH, HISTORY_PATH} or path.startswith(ORDER_PATH)
         ):
             raise ValueError(f"not a ProphetX trader read: {path}")
-        await self._pace(endpoint)
+        await self._pace(endpoint, urgent=urgent)
         token = await self._token()
         try:
             response = await self.http.get(
@@ -247,7 +244,7 @@ class ProphetXTrader:
         if urlsplit(url).path != PROPHETX_ORDER_CREATE_PATH:  # pragma: no cover - belt and braces
             raise VenueError("ProphetX order path is not the allow-listed one")
         body = order.body()
-        await self._pace("submit")
+        await self._pace("submit", urgent=True)
         token = await self._token(before_send=True)
         try:
             response = await self.http.post(
@@ -274,8 +271,12 @@ class ProphetXTrader:
             raise VenueError(f"ProphetX order answer HTTP {response.status_code}", status=None)
         return parse_order(payload)
 
-    async def order(self, order_id: str) -> ProphetXOrderState:
-        return parse_order(await self._read(ORDER_PATH + order_id, "get_order"), strict=True)
+    async def order(self, order_id: str, *, urgent: bool = False) -> ProphetXOrderState:
+        """``urgent``: confirming an order just sent (ahead of routine reads)."""
+
+        return parse_order(
+            await self._read(ORDER_PATH + order_id, "get_order", urgent=urgent), strict=True
+        )
 
     async def order_history(self, created_from: int) -> list[dict]:
         """Orders created since ``created_from`` (Unix seconds), newest update first.
@@ -291,8 +292,10 @@ class ProphetXTrader:
         orders = (data or {}).get("orders") if isinstance(data, dict) else None
         return [o for o in orders if isinstance(o, dict)] if isinstance(orders, list) else []
 
-    async def balance(self) -> Decimal | None:
-        payload = await self._read(BALANCE_PATH, "get_balance")
+    async def balance(self, *, urgent: bool = False) -> Decimal | None:
+        """``urgent``: the balance check right before sending an order."""
+
+        payload = await self._read(BALANCE_PATH, "get_balance", urgent=urgent)
         data = payload.get("data") if isinstance(payload, dict) else None
         return _dec((data or {}).get("balance"))
 

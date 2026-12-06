@@ -196,7 +196,8 @@ async def test_novig_main_wallet_needs_the_management_key():
 async def test_prophetx_pacing_never_sends_two_concurrent_reads_together():
     import asyncio
 
-    from nfr.live.prophetx_trader import REQUEST_SPACING_SECONDS, ProphetXTrader
+    from nfr.live.prophetx_trader import ProphetXTrader
+    from nfr.venues.prophetx import REQUEST_SPACING_SECONDS
 
     sleeps = []
 

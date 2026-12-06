@@ -348,7 +348,8 @@ cannot show a tie).
   0.5 s apart (`nfr.venues.novig.MIN_REQUEST_SPACING_SECONDS`) and the first 429 ends Novig
   reads for that cycle. We cap ourselves at 20 reads per cycle (7,200 per 6 h budget line), at
   most 4 events and 24 books per cycle: about 10 s per cycle.
-- **ProphetX**: 1 request/second per endpoint per key (measured `429`), batch disabled; next tier
+- **ProphetX**: 1 request/second per key across endpoints (measured `429`; 2026-12-05: two endpoints
+  each paced 1.1 s on its own both got 429s while sharing the key), batch disabled; next tier
   10 RPS after 500+ sandbox orders and a review. A full pregame snapshot of NFL, NBA, NHL, CFB
   and CBB is about 7-12 GETs (`get_sport_events` + `get_multiple_markets`, <= 50 events each),
   i.e. 8-14 s at 1.1 s spacing; refreshing every 30 s stays well inside the limit.
