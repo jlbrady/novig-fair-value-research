@@ -7,6 +7,7 @@ partial ``.gz.tmp`` behind each time.
 
 import gzip
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -51,7 +52,9 @@ def test_recovers_a_chained_segment_and_rotates_only_live_files(tmp_path):
     names = sorted(p.name for p in raw.iterdir())
     assert "kalshi_rest-20261118T231701Z.jsonl.gz" in names
     assert not [n for n in names if n.endswith(".tmp")]
-    assert not [n for n in names if n.count("2026") > 1]
+    # A chained name holds more than one segment timestamp. (Counting "2026" also matched
+    # a fresh segment stamped at 20:26 UTC, e.g. kalshi_rest-20261205T202651Z.)
+    assert not [n for n in names if len(re.findall(r"\d{8}T\d{6}Z", n)) > 1]
     assert "kalshi_rest.jsonl" not in names  # rotated: over MIN_BYTES
     assert list(iter_raw_lines(raw, "kalshi_rest")) == [b"old1\n", b"old2\n", b"new1\n"]
     assert list(iter_jsonl_lines(derived / "board_census_rows.jsonl")) == [b"row1\n", b"row2\n"]
