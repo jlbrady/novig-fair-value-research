@@ -923,6 +923,10 @@ def _pipeline_checks(c: _Checks, data_dir: Path, health: dict, runner: dict, now
 # A window may run dry this close to its reset without alarm: the runner then waits under
 # this long for the next one.
 BUDGET_SLACK_SECONDS = 5 * 60
+# Pace is only judged once this much of the window has passed: early on, one extra cycle
+# (a restart, the in-flight reservation) swings the projection by tens of minutes
+# (2026-12-07 07:06: 96 reads 15 min in projected "24 min early" at a true 6.0 a minute).
+BUDGET_PACE_MIN_ELAPSED_SECONDS = 3600
 
 
 def _budget_pace(
@@ -931,7 +935,8 @@ def _budget_pace(
     """Judge an allowance by pace, not by percentage (owner, 2026-12-07).
 
     The runner is meant to use most of each window, so a high percentage near the reset is
-    normal. ok: on pace to last the window. warn: on course to run dry more than
+    normal. ok: on pace to last the window (pace is judged from the first hour on). warn: on
+    course to run dry more than
     BUDGET_SLACK_SECONDS before the reset, or ran dry within it (a short pause). critical: ran
     dry with more than BUDGET_SLACK_SECONDS to go (scanning is paused). Without the window's
     timing, the old thresholds apply (warn from 90%, critical at 100%).
@@ -950,7 +955,7 @@ def _budget_pace(
             )
         return "warn", "Used up just before the reset: scanning paused briefly"
     elapsed = window_seconds - left
-    if elapsed <= 0 or used <= 0:
+    if elapsed < BUDGET_PACE_MIN_ELAPSED_SECONDS or used <= 0:
         return "ok", None
     runs_dry_in = (limit - used) / (used / elapsed)
     if runs_dry_in < left - BUDGET_SLACK_SECONDS:

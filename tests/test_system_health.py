@@ -657,6 +657,8 @@ def test_owls_allowance_is_judged_by_pace_not_percentage():
         return system._budget_pace(used, limit, reset, window, NOW)
 
     assert status(2176, 7) == ("ok", "On pace to last the window")  # 98%, on schedule
+    # Too early to judge pace: 96 reads 15 min in (just after a restart) is not a warning.
+    assert status(96, 345) == ("ok", None)
     assert status(1500, 180)[0] == "warn"  # 68% at half time: dry ~1 h early
     assert "about 90 min before" in status(1480, 180)[1]  # 740 left at 8.2 a min: 90 min
     assert status(2220, 1)[0] == "warn"  # ran dry in the last minute: a short pause
