@@ -3343,6 +3343,11 @@
             "title": "Entry Audit",
             "type": "string"
           },
+          "entry_edge": {
+            "default": "unknown",
+            "title": "Entry Edge",
+            "type": "string"
+          },
           "entry_fair_probability": {
             "anyOf": [
               {
@@ -3532,6 +3537,11 @@
             "title": "Trade Status",
             "type": "string"
           },
+          "venue": {
+            "default": "kalshi",
+            "title": "Venue",
+            "type": "string"
+          },
           "venue_move": {
             "anyOf": [
               {
@@ -3594,6 +3604,13 @@
             "title": "By Entry Audit",
             "type": "object"
           },
+          "by_entry_edge": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ClosingLineCohortDTO"
+            },
+            "title": "By Entry Edge",
+            "type": "object"
+          },
           "by_entry_lead": {
             "additionalProperties": {
               "$ref": "#/components/schemas/ClosingLineCohortDTO"
@@ -3620,6 +3637,13 @@
               "$ref": "#/components/schemas/ClosingLineCohortDTO"
             },
             "title": "By Strategy Version",
+            "type": "object"
+          },
+          "by_venue": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ClosingLineCohortDTO"
+            },
+            "title": "By Venue",
             "type": "object"
           },
           "clean_summary": {

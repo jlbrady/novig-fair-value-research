@@ -268,7 +268,7 @@ def live_size(option: VenueOption, fees: VenueFees | None) -> LiveSize:
         return no("displayed size does not cover the live quantity", contracts, stake, fee)
     ev = option.robust_fair - ask - fee
     expected = contracts * ev
-    if ev <= 0:
+    if ev <= 0 or ev < limits.LIVE_MIN_EV_PER_CONTRACT:
         return LiveSize(
             option,
             contracts,
@@ -276,7 +276,10 @@ def live_size(option: VenueOption, fees: VenueFees | None) -> LiveSize:
             fee,
             ev,
             expected,
-            f"expected profit {ev:.4f}/contract at the live size is not positive",
+            f"expected profit {ev:.4f}/contract at the live size is not positive"
+            if ev <= 0
+            else f"expected profit {ev:.4f}/contract at the live size is below the "
+            f"{(limits.LIVE_MIN_EV_PER_CONTRACT * 100).normalize()}c minimum",
         )
     return LiveSize(option, contracts, stake, fee, ev, expected)
 
