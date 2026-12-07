@@ -299,6 +299,21 @@ def test_runner_keeps_the_latest_pre_start_ladder_and_scores_each_trade_once(tmp
     assert item["entry_lead"] == ">2h"
     assert report["by_close_source"]["pinnacle_converted"]["closed"] == 1
     assert report["by_entry_lead"][">2h"]["closed"] == 1
+    # Owner, 2026-12-07: by book and by entry edge, to set the minimum edge from data.
+    assert item["venue"] == "kalshi" and report["by_venue"]["kalshi"]["closed"] == 1
+    assert item["entry_edge"] in {"<0.5c", "0.5-1c", ">=1c"}
+    assert report["by_entry_edge"][item["entry_edge"]]["closed"] == 1
+
+
+def test_entry_edge_buckets():
+    from nfr.services.closing_line import entry_edge_bucket
+
+    assert entry_edge_bucket(None) == "unknown"
+    assert entry_edge_bucket(Decimal("0.0001")) == "<0.5c"
+    assert entry_edge_bucket(Decimal("0.0049")) == "<0.5c"
+    assert entry_edge_bucket(Decimal("0.005")) == "0.5-1c"
+    assert entry_edge_bucket(Decimal("0.0099")) == "0.5-1c"
+    assert entry_edge_bucket(Decimal("0.01")) == ">=1c"
 
 
 def test_runner_close_step_runs_on_an_empty_read(tmp_path, monkeypatch):
