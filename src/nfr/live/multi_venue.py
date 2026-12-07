@@ -74,7 +74,7 @@ from nfr.venues.fees import VenueFees, fee_for, settlement_fee
 
 logger = logging.getLogger(__name__)
 
-MULTI_EXECUTOR_VERSION = "live-best-0.3.0"
+MULTI_EXECUTOR_VERSION = "live-best-0.4.0"  # 0.4.0: a book short of funds falls through
 # ProphetX is sent without a pre-send book read, so its paper quote must be recent.
 PROPHETX_MAX_QUOTE_AGE_SECONDS = Decimal(30)
 NOVIG_CONFIRM_POLLS = 10  # x 0.5 s
@@ -85,6 +85,9 @@ NOVIG_LOOKUP_STATUSES = ("FILLED", "CANCELED", "REJECTED", "OPEN", "PENDING")
 # Novig refuses orders when the key holder's phone hasn't geolocated within 3 days (451).
 # Novig is skipped for this long; Kalshi and ProphetX keep trading.
 VENUE_PAUSE = timedelta(minutes=30)
+# Novig's trading subaccount, read once a minute for the Live page, is trusted for routing
+# while this recent; older, the order is sent and a refusal for funds pauses Novig.
+NOVIG_BALANCE_MAX_AGE = timedelta(minutes=5)
 # A charged fee above the model's by more than this disarms (config/venue_fees.yaml is wrong).
 FEE_TOLERANCE = Decimal("0.01")
 NOVIG_LOCATION_HELP = (
@@ -603,6 +606,8 @@ class MultiVenueExecutor:
     version: str = MULTI_EXECUTOR_VERSION
     # live_order_id -> when its settlement was last asked of ProphetX (PROPHETX_SETTLE_EVERY).
     prophetx_settle_checked: dict[str, datetime] = field(default_factory=dict)
+    # Stakes (with fees) sent to Novig since its subaccount was last read (_novig_available).
+    novig_sent: list[tuple[datetime, Decimal]] = field(default_factory=list)
 
     @property
     def database_url(self):
@@ -728,31 +733,39 @@ class MultiVenueExecutor:
         }
         reason = self._static_reason(signal, now)
         chosen: LiveSize | None = None
+        balance = None
         if reason is None and not ranked:
             reason = "no enabled venue offers positive expected profit at the live size"
         if reason is None:
+            # Best first. A book whose price moved, or that lacks the cash for this order, is
+            # passed over for the next qualifying one (owner request 2026-12-07); nothing is
+            # ever chased to a worse price, and every book's own checks still apply.
             for size in ranked:
                 moved = await self.book_check(size)
-                if moved is None:
-                    chosen = size
-                    break
-                result.setdefault("price_moved", []).append({size.option.venue: moved})
+                if moved is not None:
+                    result.setdefault("price_moved", []).append({size.option.venue: moved})
+                    continue
+                balance, reason, short = await self._funds(signal, size, now)
+                if short:
+                    self._count("skipped_short_of_funds")
+                    result.setdefault("short_of_funds", []).append({size.option.venue: reason})
+                    balance, reason = None, None
+                    continue
+                chosen = size
+                break
             if chosen is None:
                 # Keep what each book showed, so the skip explains itself on the Live page.
-                moves = "; ".join(
+                passed = "; ".join(
                     f"{venue}: {why}"
-                    for item in result["price_moved"]
+                    for key in ("price_moved", "short_of_funds")
+                    for item in result.get(key, [])
                     for venue, why in item.items()
                 )
-                reason = f"price moved on every qualifying venue; not chased ({moves})"
-        balance = None
-        if reason is None and chosen.option.venue == KALSHI:
-            balance, reason = await self._kalshi_funds(signal, chosen, now)
-        elif reason is None and chosen.option.venue == PROPHETX:
-            # Novig: the trading path reads no balance (the subaccount's is read for the Live
-            # page only, nfr.live.balances); a refusal for insufficient balance pauses Novig
-            # instead (_send_exchange).
-            balance, reason = await self._prophetx_funds(now)
+                reason = (
+                    f"no qualifying venue has the funds or the price; not sent ({passed})"
+                    if result.get("short_of_funds")
+                    else f"price moved on every qualifying venue; not chased ({passed})"
+                )
         with self._session() as session:
             current = control.read_control(session)
             if not current.armed or current.armed_at != state.armed_at:
@@ -775,6 +788,59 @@ class MultiVenueExecutor:
         if chosen.option.venue == KALSHI:
             return {**result, **await self.kalshi._send(row, now)}
         return {**result, **await self._send_exchange(row, chosen, now)}
+
+    async def _funds(
+        self, signal: Signal, size: LiveSize, now: datetime
+    ) -> tuple[Decimal | None, str | None, bool]:
+        """``(balance for the limits, reason to skip, short of funds)`` for this book.
+
+        ``short`` means the book lacks the cash for this order: the next qualifying book is
+        tried instead. A balance that cannot be read is a skip as before, never a fallback.
+        Kalshi and ProphetX: the balance read before every order (the limits check it again).
+        Novig: the trading key reads no balance, so the trading subaccount as last read for
+        the Live page (``nfr.live.balances``, once a minute) less what was sent to Novig since;
+        when that read is missing or old the order is sent and a refusal pauses Novig.
+        """
+
+        venue = size.option.venue
+        if venue == KALSHI:
+            balance, reason = await self._kalshi_funds(signal, size, now)
+            if reason is not None:
+                # shard_check returns a balance with its reason only when the market's
+                # exchange shard cannot cover the order; read failures carry no balance.
+                return balance, reason, balance is not None
+        elif venue == PROPHETX:
+            balance, reason = await self._prophetx_funds(now)
+            if reason is not None:
+                return None, reason, False
+        else:
+            available = self._novig_available(now)
+            needed = size.stake + size.contracts * size.fee_per_contract
+            if available is not None and available < needed:
+                return None, f"Novig subaccount ${available} does not cover ${needed:.2f}", True
+            return None, None, False
+        if balance is not None and balance < size.stake:
+            return balance, f"venue balance ${balance} does not cover ${size.stake}", True
+        return balance, None, False
+
+    def _novig_available(self, now: datetime) -> Decimal | None:
+        """Novig's trading subaccount as last read (if recent) less stakes sent since."""
+
+        watch = getattr(self.kalshi, "balance_watch", None)
+        book = (getattr(watch, "books", None) or {}).get(NOVIG) or {}
+        value, read_at = _dec(book.get("subaccount")), book.get("subaccount_read_at")
+        if value is None or not read_at:
+            return None
+        try:
+            read = datetime.fromisoformat(read_at)
+        except (TypeError, ValueError):
+            return None
+        if read.tzinfo is None:
+            read = read.replace(tzinfo=UTC)
+        if now - read > NOVIG_BALANCE_MAX_AGE:
+            return None
+        self.novig_sent = [(at, stake) for at, stake in self.novig_sent if at >= read]
+        return value - sum((stake for _, stake in self.novig_sent), ZERO)
 
     async def _kalshi_funds(
         self, signal: Signal, size: LiveSize, now: datetime
@@ -932,6 +998,9 @@ class MultiVenueExecutor:
             self._count("skipped")
             return {**result, "reason": reason}
         result["sent"] = True
+        if option.venue == NOVIG:
+            # Counted against the last subaccount read until the next one (_novig_available).
+            self.novig_sent.append((now, size.stake + size.contracts * size.fee_per_contract))
         try:
             if option.venue == NOVIG:
                 order_id = await self.novig.create_order(order)
