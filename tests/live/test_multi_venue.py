@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 from decimal import ROUND_CEILING, Decimal
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
@@ -1185,3 +1186,112 @@ async def test_a_started_prophetx_position_is_asked_about_at_most_every_five_min
     assert calls == [False, False, False]
     await eng.settle(start + timedelta(minutes=6))
     assert eng.prophetx_settle_checked == {}  # settled positions are forgotten next pass
+
+
+# -- a book short of funds passes the bet to the next one (owner request 2026-12-07) -----------
+
+KALSHI_ALT = {
+    "qualified": True,
+    "venue": "kalshi",
+    "ask": "0.49",
+    "ev_per_contract": "0.0225",
+    "fee_per_contract": "0.0175",
+    "ticker": "KXNBAGAME-26DEC05ALT-HOM",
+    "side": "HOME",
+    "yes_side": "HOME",
+    "liquidity": "500",
+}
+
+
+def novig_watch(subaccount, read_at=NOW):
+    return SimpleNamespace(
+        books={"novig": {"subaccount": subaccount, "subaccount_read_at": read_at.isoformat()}}
+    )
+
+
+async def test_a_prophetx_short_of_funds_passes_the_bet_to_the_next_book(live_store):
+    arm(live_store)
+    seed_best(
+        live_store,
+        venue="prophetx",
+        ask="0.48780488",
+        ev="0.0322",
+        fee="0.01",
+        alternatives=[KALSHI_ALT],
+    )
+    prophetx, kalshi = FakeProphetX(), FakeTrader()
+    prophetx.funds = Decimal("0.40")  # the test stake is $1
+    summary = await run(engine(live_store, kalshi=kalshi, prophetx=prophetx), live_store)
+    assert prophetx.created == [] and len(kalshi.created) == 1
+    order = summary["orders"][0]
+    assert order["venue"] == "kalshi" and "prophetx" in order["short_of_funds"][0]
+    [row] = live_rows(live_store)
+    assert row["venue"] == "kalshi" and row["status"] == "filled" and armed(live_store)
+
+
+async def test_novig_short_by_its_last_subaccount_read_is_passed_over_unsent(live_store):
+    arm(live_store)
+    seed_best(live_store, alternatives=[KALSHI_ALT])
+    novig, kalshi = FakeNovig(), FakeTrader()
+    eng = engine(live_store, kalshi=kalshi, novig=novig)
+    eng.kalshi.balance_watch = novig_watch("0.50", NOW - timedelta(seconds=40))
+    summary = await run(eng, live_store)
+    assert novig.created == [] and len(kalshi.created) == 1
+    assert "Novig subaccount $0.50" in summary["orders"][0]["short_of_funds"][0]["novig"]
+    assert "novig" in eng.enabled(NOW)  # nothing was refused: Novig is not paused
+
+
+async def test_novig_stakes_sent_since_the_read_count_against_it(live_store):
+    arm(live_store)
+    eng = engine(live_store, novig=FakeNovig())
+    eng.kalshi.balance_watch = novig_watch("15.00", NOW - timedelta(seconds=30))
+    assert eng._novig_available(NOW) == Decimal("15.00")
+    eng.novig_sent = [(NOW - timedelta(seconds=10), Decimal("10.07"))]
+    assert eng._novig_available(NOW) == Decimal("4.93")
+    # A fresh read already includes it.
+    eng.kalshi.balance_watch = novig_watch("4.93", NOW)
+    assert eng._novig_available(NOW) == Decimal("4.93") and eng.novig_sent == []
+
+
+async def test_an_old_or_missing_novig_read_still_sends_to_novig(live_store):
+    arm(live_store)
+    seed_best(live_store, alternatives=[KALSHI_ALT])
+    novig = FakeNovig()
+    eng = engine(live_store, novig=novig)
+    eng.kalshi.balance_watch = novig_watch("1.00", NOW - multi_venue.NOVIG_BALANCE_MAX_AGE * 2)
+    await run(eng, live_store)
+    assert len(novig.created) == 1 and eng.novig_sent[0][0] == NOW
+
+
+async def test_every_book_short_of_funds_is_a_skip_that_says_so(live_store):
+    arm(live_store)
+    seed_best(live_store, alternatives=[KALSHI_ALT])
+    novig, kalshi = FakeNovig(), FakeTrader(balance="0.20")
+    eng = engine(live_store, kalshi=kalshi, novig=novig)
+    eng.kalshi.balance_watch = novig_watch("0.00")
+    summary = await run(eng, live_store)
+    assert novig.created == [] and kalshi.created == []
+    reason = summary["skipped"][0]["reason"]
+    assert reason.startswith("no qualifying venue has the funds or the price")
+    assert (
+        "novig: Novig subaccount" in reason
+        and "kalshi: Kalshi exchange shard 0 holds $0.20" in reason
+    )
+    assert live_rows(live_store)[0]["status"] == "skipped" and armed(live_store)
+
+
+async def test_an_unreadable_balance_is_a_skip_not_a_fallback(live_store):
+    arm(live_store)
+    seed_best(
+        live_store,
+        venue="prophetx",
+        ask="0.48780488",
+        ev="0.0322",
+        fee="0.01",
+        alternatives=[KALSHI_ALT],
+    )
+    prophetx, kalshi = FakeProphetX(), FakeTrader()
+    prophetx.funds = VenueError("timeout")
+    summary = await run(engine(live_store, kalshi=kalshi, prophetx=prophetx), live_store)
+    assert prophetx.created == [] and kalshi.created == []
+    assert "could not read the ProphetX balance" in summary["skipped"][0]["reason"]

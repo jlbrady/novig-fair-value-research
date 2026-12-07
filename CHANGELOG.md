@@ -6,6 +6,15 @@ same version number when the two ship together.
 
 ## Unreleased
 
+### Changed (real-money routing, owner request 2026-12-07)
+
+- `live-best-0.4.0`: a book short of funds passes the bet to the next qualifying book, as a
+  moved price already did (same bet, positive EV after fees, never a worse price; the limits
+  are unchanged). Kalshi and ProphetX: the balance read before each order. Novig: its trading
+  subaccount as last read for the Live page (under 5 min old) less stakes sent since, so a
+  short Novig is passed over without sending; an old or missing read sends as before and a
+  refusal still pauses Novig for 30 min. An unreadable balance is still a skip.
+
 ### Changed (Owls window, owner request 2026-12-07)
 
 - Runner Owls ceiling 2,160 → 2,220 reads per 6 h window. Each cycle reserves 6, and 2,160 was

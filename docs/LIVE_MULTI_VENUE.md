@@ -69,9 +69,15 @@ paper trade:
    - One order in flight on any venue.
 
    Kalshi also keeps its balance and exchange-shard check; ProphetX's balance is read before
-   sending. Novig's trading path reads no balance (the subaccount's balance is read for the
-   Live page only, below), so a Novig refusal for insufficient balance pauses Novig for 30 min
-   instead (shown on the Live page) and is not counted as an order error.
+   sending. **A book short of funds passes the bet to the next qualifying one** (owner request
+   2026-12-07), exactly like a moved price: same bet, positive EV after fees, never a worse
+   price. Novig's trading key reads no balance, so Novig is judged by its trading subaccount as
+   last read for the Live page (once a minute, below; trusted while under 5 min old) less the
+   stakes sent to Novig since. Without a recent read the order is sent as before, and a Novig
+   refusal for insufficient balance pauses Novig for 30 min (shown on the Live page; not an
+   order error); that one bet is not re-sent elsewhere, because each paper trade gets one
+   real order. A balance that cannot be read is a skip, never a fallback. If every qualifying
+   book is short or moved, nothing is sent and the skip lists each book's reason.
 5. **One order, no resting.**
 
    | Venue | Order | Time in force | Answer |
