@@ -6,6 +6,14 @@ same version number when the two ship together.
 
 ## Unreleased
 
+### Changed (start window, owner rule 2026-12-07: "Do not allow bets more than 3 days in the future")
+
+- Paper strategies `ssd-paper-ev` 2.6.0, `ssd-paper-ev-best` 1.2.0 and `ssd-paper-maker` 1.1.0
+  enter only events starting within 3 days (`PAPER_MAX_TIME_TO_START`, in the shared
+  `reference_eligibility`). Earlier entries keep their versions and settle unchanged.
+- Real money: `nfr.live.limits.LIVE_MAX_TIME_TO_START` (3 days), checked by both the
+  best-venue engine and the Kalshi executor before anything is sent.
+
 ### Changed (real-money routing, owner request 2026-12-07)
 
 - `live-best-0.4.0`: a book short of funds passes the bet to the next qualifying book, as a

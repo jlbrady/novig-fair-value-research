@@ -18,7 +18,7 @@ from nfr.live.executor import Executor
 from nfr.live.venue import VenueError, VenueRefusal
 from nfr.paper_best import BEST_STRATEGY_ID
 from nfr.persistence import db
-from nfr.persistence.models import DemoTradeRow, LiveOrderRow, MarketRow
+from nfr.persistence.models import DemoTradeRow, EventRow, LiveOrderRow, MarketRow
 from nfr.venues.fees import load_venue_fees
 from tests.live.conftest import ENABLED, NOW, FakeTrader, arm, armed, seed_signal
 
@@ -1295,3 +1295,17 @@ async def test_an_unreadable_balance_is_a_skip_not_a_fallback(live_store):
     summary = await run(engine(live_store, kalshi=kalshi, prophetx=prophetx), live_store)
     assert prophetx.created == [] and kalshi.created == []
     assert "could not read the ProphetX balance" in summary["skipped"][0]["reason"]
+
+
+@pytest.mark.start_window
+async def test_real_money_never_bets_an_event_more_than_three_days_ahead(live_store):
+    arm(live_store)
+    trade_id = seed_best(live_store)
+    with db.session_scope(live_store) as session:
+        trade = session.get(DemoTradeRow, trade_id)
+        event = session.get(EventRow, trade.event_id)
+        event.scheduled_start = NOW + timedelta(days=3, hours=1)
+    novig = FakeNovig()
+    summary = await run(engine(live_store, novig=novig), live_store)
+    assert novig.created == []
+    assert summary["skipped"][0]["reason"] == "event starts more than 3 days ahead"

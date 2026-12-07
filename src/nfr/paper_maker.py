@@ -50,7 +50,7 @@ from nfr.persistence.records import DemoTradeRecord, OpportunityRecord
 from nfr.persistence.repositories import OpportunityRepository, TradeRepository
 
 MAKER_STRATEGY_ID = "ssd-paper-maker"
-MAKER_STRATEGY_VERSION = "1.0.0"
+MAKER_STRATEGY_VERSION = "1.1.0"  # 1.1.0 (2026-12-07): no event over 3 days ahead
 # Opportunity records that anchor maker fills; excluded from the opportunity listing.
 MAKER_MODEL_ID = "ssd-paper-maker"
 MAKER_MARGIN = Decimal("0.005")

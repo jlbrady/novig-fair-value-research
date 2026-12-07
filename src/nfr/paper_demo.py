@@ -49,12 +49,18 @@ from nfr.sports import settlement_policy
 #                        Pinnacle's 1X2 de-vigged jointly, NO on an outcome valued as its
 #                        complement (nfr.three_way). Entry rule, stake, caps unchanged; the
 #                        per-game cap spans all three contracts of a match.
+# ssd-paper-ev    2.6.0  (2026-12-07, owner rule) no entry on an event starting more than
+#                        PAPER_MAX_TIME_TO_START (3 days) ahead. Earlier entries settle unchanged.
 PAPER_STRATEGY_ID = "ssd-paper-ev"
-PAPER_STRATEGY_VERSION = "2.5.0"
+PAPER_STRATEGY_VERSION = "2.6.0"
 PAPER_STAKE = Decimal("10.00")
 PAPER_MAX_OPEN = 50
 PAPER_MAX_OPEN_PER_EVENT = 1
 PAPER_MAX_SOURCE_AGE_SECONDS = Decimal(120)
+# No bet on an event starting further ahead than this (owner rule 2026-12-07: "Do not allow
+# bets more than 3 days in the future"). Applies to every paper strategy through
+# reference_eligibility; real money has its own copy (nfr.live.limits.LIVE_MAX_TIME_TO_START).
+PAPER_MAX_TIME_TO_START = timedelta(days=3)
 # Strictly positive expected profit per contract after fees; no allowance stack.
 PAPER_MIN_NET_EDGE = Decimal(0)
 # Selection-bias haircut on the fair probability (2.2.0 used 0.5c). Zero since 2.3.0; set it
@@ -191,7 +197,7 @@ def market_eligibility(row: Mapping[str, Any]) -> str | None:
 def reference_eligibility(row: Mapping[str, Any], now: datetime) -> str | None:
     """Why a scan row's reference cannot be traded on at ``now``, or None.
 
-    Pregame, a valid fresh two-sided Pinnacle reference scored after receipt, and a source age
+    Pregame and starting within ``PAPER_MAX_TIME_TO_START``, a valid fresh two-sided Pinnacle reference scored after receipt, and a source age
     within ``PAPER_MAX_SOURCE_AGE_SECONDS``.
     """
 
@@ -200,6 +206,8 @@ def reference_eligibility(row: Mapping[str, Any], now: datetime) -> str | None:
     source_age = _decimal(row.get("source_age_seconds"))
     if scheduled_start is None or scheduled_start <= now:
         return "event start is missing, naive or not in the future"
+    if scheduled_start - now > PAPER_MAX_TIME_TO_START:
+        return f"event starts more than {PAPER_MAX_TIME_TO_START.days} days ahead"
     if bool(row.get("is_live", False)):
         return "in-play markets are excluded by the paper strategy"
     if row.get("fair_valid") is not True:

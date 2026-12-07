@@ -715,6 +715,8 @@ class MultiVenueExecutor:
     def _static_reason(self, signal: Signal, now: datetime) -> str | None:
         if signal.scheduled_start is None or signal.scheduled_start <= now:
             return "event has started"
+        if signal.scheduled_start - now > limits.LIVE_MAX_TIME_TO_START:
+            return f"event starts more than {limits.LIVE_MAX_TIME_TO_START.days} days ahead"
         age = Decimal(str((now - signal.written_at).total_seconds()))
         if age > limits.LIVE_MAX_SIGNAL_AGE_SECONDS:
             return f"signal is {age:.1f}s old (limit {limits.LIVE_MAX_SIGNAL_AGE_SECONDS}s)"
