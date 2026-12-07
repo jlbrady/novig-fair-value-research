@@ -1362,6 +1362,23 @@ class BestRun:
                 wakeup.notify()  # the live executor mirrors this strategy: send it now
         except Exception as error:  # noqa: BLE001
             self._fail("best", phase, error, self.best_runs)
+        try:
+            # Research (owner, 2026-12-07): paper only, never mirrored; after best-venue so it
+            # never delays a real-money signal, and a failure here touches nothing else.
+            from nfr.paper_best import process_best
+            from nfr.paper_lead import LEAD
+
+            result = await asyncio.to_thread(
+                process_best,
+                batch,
+                list(kalshi_outcomes) + list(summary["outcomes"]),
+                now=self.scored_at,
+                database_url=self.database_url,
+                variant=LEAD,
+            )
+            self.best_runs.append({**result, "phase": phase, "decisions": None})
+        except Exception as error:  # noqa: BLE001
+            self._fail("lead", phase, error, self.best_runs)
 
     async def store_candidates(self) -> dict | None:
         """Store the candidate games' Kalshi rows on their own (one short transaction, while
@@ -1799,7 +1816,7 @@ async def run(
                     from nfr.paper_best import BEST_STRATEGY_ID
 
                     strategy_ids = (PAPER_STRATEGY_ID, MAKER_STRATEGY_ID) + (
-                        (BEST_STRATEGY_ID,) if best else ()
+                        (BEST_STRATEGY_ID, "ssd-paper-lead") if best else ()
                     )
                     try:
                         settlements.append(

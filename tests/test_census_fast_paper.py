@@ -17,6 +17,11 @@ from tests.test_paper_demo import NOW, paper_store, qualifying_row  # noqa: F401
 pytestmark = pytest.mark.usefixtures("paper_store")
 
 
+def only_best(runs):
+    """The best-venue runs; each phase also runs the research strategy (ssd-paper-lead)."""
+    return [r for r in runs if r.get("strategy_id") == "ssd-paper-ev-best"]
+
+
 def scan():
     return [
         qualifying_row(),
@@ -145,6 +150,9 @@ async def test_novig_reads_candidate_games_first_and_they_are_decided_before_the
     real_best = paper_best.process_best
 
     def best(rows, outcomes, **kw):
+        if kw.get("variant") is not None:  # the research strategy (ssd-paper-lead), after best
+            calls.append("lead")
+            return real_best(rows, outcomes, **kw)
         calls.append("best")
         seen.append({row_game(r) for r in rows})
         return real_best(rows, outcomes, **kw)
@@ -162,7 +170,7 @@ async def test_novig_reads_candidate_games_first_and_they_are_decided_before_the
         rows, persist_scan_rows(rows), venues=("novig",), prep=prep
     )
     assert step_errors == [] and errors == []
-    assert calls == ["listing", "read:first", "best", "read:rest", "best"]
+    assert calls == ["listing", "read:first", "best", "lead", "read:rest", "best", "lead"]
     assert seen[0] <= prep.candidates and not (seen[1] & prep.candidates)
     assert best_runs[0]["phase"] == 1 and best_runs[0]["opened"] == 1
 
@@ -215,6 +223,7 @@ async def test_phase_one_stores_its_own_kalshi_rows_and_decides_before_the_bulk_
         assert session.scalar(select(func.count(DemoTradeRow.demo_trade_id))) == 1
     stored = persist_scan_rows(rows)  # the bulk store (idempotent for phase 1's rows)
     await step.phase_two(stored)
+    best_runs = only_best(best_runs)
     assert step_errors == [] and [b["phase"] for b in best_runs] == [1, 2]
     assert best_runs[1]["opened"] == 0  # the other game: no valid reference
     with db.session_scope() as session:
@@ -242,6 +251,7 @@ async def test_phase_one_failing_to_store_moves_every_game_to_phase_two(tmp_path
     assert step.games == set() and [e["step"] for e in step_errors] == ["persist"]
     monkeypatch.setattr(census, "persist_scan_rows", real)
     await step.phase_two(real(rows))
+    best_runs = only_best(best_runs)
     assert best_runs[-1]["phase"] == 2 and best_runs[-1]["opened"] == 1
 
 

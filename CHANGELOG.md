@@ -6,6 +6,15 @@ same version number when the two ship together.
 
 ## Unreleased
 
+### Added (research, owner request 2026-12-07)
+
+- `ssd-paper-lead` 1.0.0 (`nfr.paper_lead`), paper only: the best-venue candidates, opened only
+  when the gap appeared because Pinnacle's robust fair rose at least 0.5¢ toward the side over the
+  last 3-15 min while the book's ask fell no more than 0.25¢ (the book did not move first). Own
+  positions and caps; settles with best-venue; the numbers behind each decision are stored on
+  the trade (`venue_ref["gate"]`). `process_best` takes a `BestVariant` so further research
+  variants reuse the same rules. Real money can never copy it (`live_mirror_strategy`).
+
 ### Changed (start window, owner rule 2026-12-07: "Do not allow bets more than 3 days in the future")
 
 - Real-money minimum edge (owner, 2026-12-07): expected profit after fees at the live price

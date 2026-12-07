@@ -27,7 +27,7 @@ The live executor mirrors only ``ssd-paper-ev``; this strategy is never sent to 
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_FLOOR, Decimal
@@ -92,6 +92,23 @@ def position_quantity(venue: str, ask: Decimal, fees: VenueFees) -> Decimal:
         return raw.to_integral_value(rounding=ROUND_FLOOR)
     step = NOVIG_CONTRACT_STEP
     return (raw / step).to_integral_value(rounding=ROUND_FLOOR) * step
+
+
+@dataclass(frozen=True)
+class BestVariant:
+    """A paper strategy built on the best-venue rules: its own id, version, caps and keys.
+
+    ``gate(scoped, row, outcome, now) -> (reason or None, details)`` can refuse a candidate
+    that otherwise qualifies; ``details`` are stored on the trade (``venue_ref["gate"]``).
+    Only ``ssd-paper-ev-best`` is ever mirrored by real money (``nfr.live.multi_venue``).
+    """
+
+    strategy_id: str
+    version: str
+    gate: Callable[..., tuple[str | None, dict[str, Any]]] | None = None
+
+
+BEST = BestVariant(BEST_STRATEGY_ID, BEST_STRATEGY_VERSION)
 
 
 @dataclass
@@ -226,26 +243,26 @@ def rank_key(candidate: Candidate):
     )
 
 
-def best_key(row: Mapping[str, Any]) -> str:
+def best_key(row: Mapping[str, Any], variant: BestVariant = BEST) -> str:
     raw = "|".join(
         [
             row_venue(row),
             str(row_ticker(row) or ""),
             str(row.get("venue_outcome_id") or ""),
             str(row.get("side") or "").upper(),
-            BEST_STRATEGY_ID,
-            BEST_STRATEGY_VERSION,
+            variant.strategy_id,
+            variant.version,
         ]
     )
     return "paperbest:" + sha256(raw.encode()).hexdigest()[:48]
 
 
-def held_identities(scoped) -> tuple[set[str], set[str], int]:
+def held_identities(scoped, strategy_id: str = BEST_STRATEGY_ID) -> tuple[set[str], set[str], int]:
     """(event ids, venue game keys, count) of this strategy's open, resolvable positions."""
 
     trades = [
         t
-        for t in TradeRepository(scoped).open_for_strategy(BEST_STRATEGY_ID)
+        for t in TradeRepository(scoped).open_for_strategy(strategy_id)
         if t.settlement_status != "unresolved"
     ]
     events = {t.event_id for t in trades}
@@ -266,6 +283,7 @@ def process_best(
     database_url: str | None = None,
     fees_by_venue: dict[str, VenueFees] | None = None,
     session=None,
+    variant: BestVariant = BEST,
 ) -> dict[str, Any]:
     """Open at most one ``BEST_STAKE`` position per event across venues for one scan.
 
@@ -283,6 +301,15 @@ def process_best(
             assess_candidate(row, i, now=now, fees_by_venue=fees_by_venue)
             for i, row in enumerate(rows)
         ]
+        gated: dict[int, dict[str, Any]] = {}
+        if variant.gate is not None:
+            for c in candidates:
+                if not c.qualified:
+                    continue
+                reason, details = variant.gate(scoped, rows[c.index], outcomes[c.index], now)
+                gated[c.index] = details
+                if reason is not None:
+                    c.qualified, c.reason = False, reason
         # Group by the venue-independent Pinnacle event id, then merge groups that share a
         # venue game key (same game seen under two event identities).
         event_of: dict[int, str | None] = {}
@@ -297,7 +324,7 @@ def process_best(
         group_keys = {
             event: set().union(*(c.keys for c in members)) for event, members in groups.items()
         }
-        held_events, held_keys, open_count = held_identities(scoped)
+        held_events, held_keys, open_count = held_identities(scoped, variant.strategy_id)
         opened, decisions = 0, []
         for event_id in sorted(groups, key=lambda e: min(rank_key(c) for c in groups[e])):
             members = sorted(groups[event_id], key=rank_key)
@@ -335,10 +362,10 @@ def process_best(
                 outcome["opportunity_id"],
                 observation_id=outcome.get("observation_id"),
                 stake=chosen.stake,
-                strategy_id=BEST_STRATEGY_ID,
-                strategy_version=BEST_STRATEGY_VERSION,
+                strategy_id=variant.strategy_id,
+                strategy_version=variant.version,
                 opened_at=now,
-                paper_key=best_key(row),
+                paper_key=best_key(row, variant),
                 entry_source=str(row.get("source") or "owls_insight"),
                 execution_assumption=PAPER_EXECUTION_ASSUMPTION,
                 entry_observed_at=_aware_or_none(row),
@@ -362,6 +389,7 @@ def process_best(
                     "venue_quote_age_seconds": row.get("venue_quote_age_seconds"),
                     "settlement_ref_ticker": row.get("settlement_ref_ticker"),
                     "settlement_ref_yes_side": row.get("settlement_ref_yes_side"),
+                    **({"gate": gated[chosen.index]} if chosen.index in gated else {}),
                 },
                 entry_alternatives=alternatives,
                 session=scoped,
@@ -371,8 +399,8 @@ def process_best(
             held_events.add(event_id)
             held_keys |= keys
         return {
-            "strategy_id": BEST_STRATEGY_ID,
-            "strategy_version": BEST_STRATEGY_VERSION,
+            "strategy_id": variant.strategy_id,
+            "strategy_version": variant.version,
             "rows": len(rows),
             "opened": opened,
             "decisions": sorted(decisions, key=lambda d: d["row"]),
@@ -388,6 +416,15 @@ def _aware_or_none(row):
     from nfr.paper_demo import _aware
 
     return _aware(row.get("latest_quote_received_at") or row.get("received_at"))
+
+
+# Paper strategies on the best-venue rules: their Novig and ProphetX positions settle here.
+FAMILY_STRATEGY_IDS = (BEST_STRATEGY_ID, "ssd-paper-lead")
+
+
+def _open_family(scoped) -> list:
+    repository = TradeRepository(scoped)
+    return [t for sid in FAMILY_STRATEGY_IDS for t in repository.open_for_strategy(sid)]
 
 
 async def settle_novig_best(
@@ -408,7 +445,7 @@ async def settle_novig_best(
     now = now or datetime.now(UTC)
     with db.session_scope(database_url) as scoped:
         pending = []
-        for trade in TradeRepository(scoped).open_for_strategy(BEST_STRATEGY_ID):
+        for trade in _open_family(scoped):
             if trade.venue != NOVIG or trade.settlement_status == "unresolved":
                 continue
             event = scoped.get(EventRow, trade.event_id)
@@ -516,7 +553,7 @@ async def settle_from_kalshi_equivalent(
     fees_by_venue = fees_by_venue or load_venue_fees()
     with db.session_scope(database_url) as scoped:
         pending = []
-        for trade in TradeRepository(scoped).open_for_strategy(BEST_STRATEGY_ID):
+        for trade in _open_family(scoped):
             if trade.venue not in venues or trade.settlement_status == "unresolved":
                 continue
             event = scoped.get(EventRow, trade.event_id)
