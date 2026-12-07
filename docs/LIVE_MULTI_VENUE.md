@@ -66,6 +66,8 @@ paper trade:
    - **One position per game.** Every option carries its Kalshi game key, so a Kalshi
      position blocks a Novig or ProphetX one on the same game.
    - $100 realized daily loss.
+   - No event starting more than 3 days ahead (`LIVE_MAX_TIME_TO_START`, owner rule
+     2026-12-07; the paper strategies apply the same window).
    - One order in flight on any venue.
 
    Kalshi also keeps its balance and exchange-shard check; ProphetX's balance is read before

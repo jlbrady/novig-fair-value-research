@@ -15,6 +15,14 @@ GOLDEN = Path(__file__).resolve().parents[1] / "fixtures" / "kalshi_regression" 
 
 def test_kalshi_census_assess_paper_key_and_paper_entries_are_unchanged(monkeypatch):
     golden = json.loads(GOLDEN.read_text())
+    # 2.6.0 (2026-12-07) only adds the owner's 3-day start window, widened for these fixtures
+    # by tests/conftest.py. Compared at the golden's version label, every decision, key and
+    # entry must still match byte for byte.
+    from nfr import paper_demo
+
+    monkeypatch.setattr(
+        paper_demo, "PAPER_STRATEGY_VERSION", golden["process_scan_rows"]["strategy_version"]
+    )
     current = snapshot()
     # Additive diagnostic (2026-12-05, nfr.trade_close): rows record Pinnacle's main line. It
     # feeds no decision; every other field must still match the golden file byte for byte.

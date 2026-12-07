@@ -269,6 +269,8 @@ def plan_signal(signal: Signal, now: datetime) -> Plan:
         return no(f"selection {signal.selection} does not map to YES/NO ({signal.yes_side})")
     if signal.scheduled_start is None or signal.scheduled_start <= now:
         return no("event has started")
+    if signal.scheduled_start - now > limits.LIVE_MAX_TIME_TO_START:
+        return no(f"event starts more than {limits.LIVE_MAX_TIME_TO_START.days} days ahead")
     signal_age = Decimal(str((now - signal.written_at).total_seconds()))
     if signal_age > limits.LIVE_MAX_SIGNAL_AGE_SECONDS:
         return no(f"signal is {signal_age:.1f}s old (limit {limits.LIVE_MAX_SIGNAL_AGE_SECONDS}s)")

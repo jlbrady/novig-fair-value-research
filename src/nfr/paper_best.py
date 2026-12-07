@@ -1,6 +1,6 @@
-"""Best-venue $10 paper strategy ``ssd-paper-ev-best`` 1.1.0 (paper only, never mirrored live).
+"""Best-venue $10 paper strategy ``ssd-paper-ev-best`` 1.2.0 (paper only, never mirrored live).
 
-The same entry rules as ``ssd-paper-ev`` 2.5.0 (``nfr.paper_demo.market_eligibility`` and
+The same entry rules as ``ssd-paper-ev`` 2.6.0 (``nfr.paper_demo.market_eligibility`` and
 ``reference_eligibility``, unchanged) with a $10 stake (the Kalshi paper size; 1.0.0 used $1,
 owner change 2026-12-02), across Kalshi, Novig and ProphetX, all
 priced against the same Pinnacle robust fair value. Per event it opens **only the single most
@@ -50,7 +50,7 @@ from nfr.venues import KALSHI, NOVIG, PROPHETX, VENUE_ORDER
 from nfr.venues.fees import VenueFees, fee_for, load_venue_fees, settlement_fee
 
 BEST_STRATEGY_ID = "ssd-paper-ev-best"
-BEST_STRATEGY_VERSION = "1.1.0"
+BEST_STRATEGY_VERSION = "1.2.0"  # 1.2.0 (2026-12-07): no event over 3 days ahead
 BEST_STAKE = Decimal("10.00")  # matches the Kalshi paper size (1.0.0: $1)
 BEST_MAX_OPEN = 50
 BEST_MAX_OPEN_PER_EVENT = 1

@@ -39,7 +39,7 @@ def paper_row(league, ticker, sport, **overrides):
         sport=sport,
         kalshi_ticker=ticker,
         kalshi_event_ticker=ticker.rsplit("-", 1)[0],
-        scheduled_start="2099-01-01T00:00:00+00:00",
+        scheduled_start="2026-11-15T00:00:00+00:00",  # inside the 3-day start window
         latest_quote_received_at="2026-11-14T02:59:55+00:00",
         scored_after_receipt=True,
         source_age_seconds="5",

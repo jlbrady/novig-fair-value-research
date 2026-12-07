@@ -312,7 +312,7 @@ def test_paper_entry_takes_the_one_positive_side_and_caps_the_match_at_one(store
     assert result["opened"] == 1
     with db.session_scope() as session:
         trade = session.scalars(select(DemoTradeRow)).one()
-        assert trade.strategy_version == PAPER_STRATEGY_VERSION == "2.5.0"
+        assert trade.strategy_version == PAPER_STRATEGY_VERSION == "2.6.0"
         assert trade.selection == "NOT_DRAW"
     # A second positive side on the same match (any of its three contracts) is capped.
     again = [
