@@ -13,7 +13,7 @@
 | New code signing another write *(updated)* | `nfr.kalshi.Signer` signs `GET` plus only `POST /portfolio/events/orders`; no cancel, amend, transfer or key route | `src/nfr/safety.py` |
 | The wrong process holding a trade key *(updated)* | API and runner get no venue key; only the `executor` gets the new trade key (its own mount); the old full-access key is blanked everywhere | `docker-compose.backend.yml` |
 | Silent regression of the above | System page "Trading safety": execution mode, credentials reachable by each container (presence only, never values), API access | `/api/v1/system/health` |
-| Owls overage | Runner budget ≤ 2,160 Owls reads per 6 h window (≈259k/month of the 300k plan); below 9,000 left in the month the runner drops to one read per cycle | `research/board_census.py`, `nfr.budget` |
+| Owls overage | Runner budget ≤ 2,220 Owls reads per 6 h window (≤275k in a 31-day month of the 300k plan; 2,160 until 2026-12-07); below 9,000 left in the month the runner drops to one read per cycle | `research/board_census.py`, `nfr.budget` |
 | The Odds API (paid credits) | Not used by the runner; key blanked in containers | `docker-compose.backend.yml` |
 | Disk/CPU incidents growing the bill | Rotation, disk guard, host monitor; the droplet is a fixed-price plan and nothing here can resize it (no DigitalOcean API token exists on this machine or the server) | `docs/OPERATIONS_RUNBOOK.md` §14 |
 | An AI assistant "helping" with money | `CLAUDE.md` hard rules in both repos; a Claude Code hook blocks order endpoints, key files and billing commands (`~/.claude/hooks/guard_spend.py`) | see below |

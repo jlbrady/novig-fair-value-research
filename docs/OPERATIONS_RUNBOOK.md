@@ -195,8 +195,9 @@ rotating league-board reads per minute have a raw upper bound of 8,640/day (267,
 31-day month), below that monthly allowance. Kalshi meters reads with a token
 bucket (600 tokens, 200/s); discovery is paced against it (research.board_census) and capped at
 40 attempts per cycle, with three of those reserved for settlement. Every attempt, retry and
-page is reserved before it is sent. The persistent six-hour ceilings are therefore 2,160 Owls
-and 14,400 Kalshi REST attempts (40 x 360 cycles; it was 7,200 until 2026-12-05, which ran out
+page is reserved before it is sent. The persistent six-hour ceilings are therefore 2,220 Owls
+(6 x 370 cycles, i.e. ten cycles of slack: 2,160 = 6 x 360 ran dry in the last minute of every
+window and paused scanning until it renewed; raised 2026-12-07, owner) and 14,400 Kalshi REST attempts (40 x 360 cycles; it was 7,200 until 2026-12-05, which ran out
 ~4 h into busy windows and paused scanning). `config/runner.yaml` may lower them; a higher number is refused. A deliberate
 ceiling change migrates the ledger in place and preserves its window, spend and lifetime
 totals. Two runners cannot share a ledger: `runner-start` refuses while a live pid holds the
