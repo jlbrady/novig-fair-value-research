@@ -17,6 +17,20 @@ from tests.test_paper_demo import NOW, paper_store, qualifying_row  # noqa: F401
 pytestmark = pytest.mark.usefixtures("paper_store")
 
 
+def best_count(session):
+    """Best-venue positions only: the research strategies open their own on the same games."""
+    return session.scalar(
+        select(func.count(DemoTradeRow.demo_trade_id)).where(
+            DemoTradeRow.strategy_id == "ssd-paper-ev-best"
+        )
+    )
+
+
+def only_best(runs):
+    """The best-venue runs; each phase also runs the research strategies (nfr.paper_research)."""
+    return [r for r in runs if r.get("strategy_id") == "ssd-paper-ev-best"]
+
+
 def scan():
     return [
         qualifying_row(),
@@ -212,13 +226,14 @@ async def test_phase_one_stores_its_own_kalshi_rows_and_decides_before_the_bulk_
     assert step_errors == [] and best_runs[0]["phase"] == 1 and best_runs[0]["opened"] == 1
     assert wakeup.stamp(tmp_path) is not None
     with db.session_scope() as session:  # only the candidate game's rows were stored so far
-        assert session.scalar(select(func.count(DemoTradeRow.demo_trade_id))) == 1
+        assert best_count(session) == 1
     stored = persist_scan_rows(rows)  # the bulk store (idempotent for phase 1's rows)
     await step.phase_two(stored)
+    best_runs = only_best(best_runs)
     assert step_errors == [] and [b["phase"] for b in best_runs] == [1, 2]
     assert best_runs[1]["opened"] == 0  # the other game: no valid reference
     with db.session_scope() as session:
-        assert session.scalar(select(func.count(DemoTradeRow.demo_trade_id))) == 1
+        assert best_count(session) == 1
 
 
 async def test_phase_one_failing_to_store_moves_every_game_to_phase_two(tmp_path, monkeypatch):
@@ -242,6 +257,7 @@ async def test_phase_one_failing_to_store_moves_every_game_to_phase_two(tmp_path
     assert step.games == set() and [e["step"] for e in step_errors] == ["persist"]
     monkeypatch.setattr(census, "persist_scan_rows", real)
     await step.phase_two(real(rows))
+    best_runs = only_best(best_runs)
     assert best_runs[-1]["phase"] == 2 and best_runs[-1]["opened"] == 1
 
 

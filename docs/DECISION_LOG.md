@@ -277,3 +277,18 @@
   heartbeat (the /system ingest check goes critical at 10 min). A skipped row's outcome is
   `unchanged` and points at the stored quote it repeats (paper maker confirmations). History is
   untouched; offline studies (maker simulation, lag study) must read gaps as "unchanged".
+
+- 2026-12-07 (owner): closing-line value was negative in every entry-edge bucket (240 closed
+  games: -0.59c ± 0.20c under 0.5c, -0.72c ± 0.38c at 0.5-1c, +0.21c ± 1.41c at 1c or more),
+  and the fair value moved against entries more the larger the edge (-0.7c, -1.1c, -2.6c).
+  Decisions: paper rules unchanged apart from the 3-day start window, so the report keeps
+  collecting every edge size; real money alone needs 0.5c (`LIVE_MIN_EV_PER_CONTRACT`); a
+  research paper strategy `ssd-paper-lead` 1.0.0 (`nfr.paper_lead`) tests whether gaps that
+  open because Pinnacle moved (the book stayed put) beat the close, against gaps that open
+  because the book moved first. Paper only: `nfr.safety.live_mirror_strategy` can select only
+  `ssd-paper-ev-best`. The owner then chose seven more research strategies
+  (`nfr.paper_research`: steam, persist, fresh, late, early, mid, major); not built: follow the
+  book (next), blended fair value, main lines only, deep books only. Evaluation rule fixed before
+  any result: no research strategy is considered for real money before about 100 closed games
+  and closing-line value above zero by more than two standard errors, judged against the
+  number of strategies tried (eight).

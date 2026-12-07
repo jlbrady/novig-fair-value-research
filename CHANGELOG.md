@@ -6,6 +6,19 @@ same version number when the two ship together.
 
 ## Unreleased
 
+### Added (research, owner request 2026-12-07)
+
+- Eight paper-only research strategies (`nfr.paper_research`), each the best-venue candidates
+  passing one extra test, with its own positions and caps, settling with best-venue:
+  `ssd-paper-lead` (Pinnacle moved >= 0.5¢ toward the side in 3-15 min, the book did not),
+  `-steam` (the same, >= 2¢), `-persist` (edge already there 45-180 s earlier), `-fresh`
+  (Pinnacle quote <= 15 s old), `-late` (start within 60 min), `-early` (start 6 h or more
+  away), `-mid` (price 30-70¢), `-major` (NFL, NBA, NHL, MLB, EPL, UCL). Candidates are assessed
+  once per scan and shared; each strategy runs in its own transaction after best-venue, and a
+  scan with no qualifying candidate touches no table. The numbers behind each decision are
+  stored on the trade (`venue_ref["gate"]`). Real money can never copy them
+  (`live_mirror_strategy`, tested for every id). `process_best` takes a `BestVariant`.
+
 ### Changed (start window, owner rule 2026-12-07: "Do not allow bets more than 3 days in the future")
 
 - Real-money minimum edge (owner, 2026-12-07): expected profit after fees at the live price
