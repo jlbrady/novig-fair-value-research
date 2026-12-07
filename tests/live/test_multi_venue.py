@@ -104,6 +104,8 @@ def test_the_best_expected_profit_at_the_live_size_wins_among_enabled_venues():
         (option("novig", "0.485", "0.49"), "not positive"),
         (option("novig", "0.485", "0.53", liquidity="1"), "displayed size"),
         (option("kalshi", "0.49", "0.505", fee="0.0175"), "not positive"),
+        # 0.511 - 0.49 - 0.0175 = 0.35c: positive but under the 0.5c minimum (owner, 2026-12-07)
+        (option("kalshi", "0.49", "0.511", fee="0.0175"), "below the 0.5c minimum"),
     ],
 )
 def test_options_that_do_not_qualify_live_say_why(opt, reason):

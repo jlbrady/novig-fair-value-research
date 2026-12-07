@@ -42,6 +42,10 @@ LIVE_MAX_QUOTE_AGE_SECONDS = Decimal(120)
 # No real-money order on an event starting further ahead than this (owner rule 2026-12-07:
 # "Do not allow bets more than 3 days in the future"); the paper strategies apply the same.
 LIVE_MAX_TIME_TO_START = timedelta(days=3)
+# Minimum expected profit per contract after fees at the live price and size (owner,
+# 2026-12-07; was strictly positive). Real money only: the paper strategies keep entering
+# every positive edge, so the closing-line report by entry edge keeps collecting evidence.
+LIVE_MIN_EV_PER_CONTRACT = Decimal("0.005")
 # Consecutive failed order submissions before the executor disarms itself.
 LIVE_MAX_CONSECUTIVE_ERRORS = 3
 # Tolerance for venue rounding when checking a reported fill cost against the order cap.
