@@ -6,6 +6,18 @@ same version number when the two ship together.
 
 ## Unreleased
 
+### Changed (Owls window, owner request 2026-12-07)
+
+- Runner Owls ceiling 2,160 → 2,220 reads per 6 h window. Each cycle reserves 6, and 2,160 was
+  exactly 6 x 360 one-minute cycles: every window ran dry in its last minute and the runner
+  paused all scanning until it renewed (seen 2026-12-07 06:51:10, reset 06:51:48 UTC). 2,220
+  leaves ten cycles of slack; at most ~275k a month of the 300k plan, with the monthly guard
+  (one read per cycle below 9,000 left) unchanged. The ledger migrates in place.
+- The System page's allowance check is judged by pace, not percentage: green while on pace to
+  last the window (98% near the reset is normal), yellow when on course to run out more than
+  5 min early or after a brief run-out at the end, red when it ran out with more than 5 min to
+  go. Without window timing the old 90% / 100% thresholds apply.
+
 ### Added (closing value for every paper trade, owner request, 2026-12-05)
 
 - `close-v2` / `line-conversion-v2`: a whole-number Pinnacle main line (215, -4, ...), which the

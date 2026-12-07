@@ -359,7 +359,7 @@ The DB grows ~1 GB/day: retention or a bigger disk is an open owner decision. Th
 | Symptom | Check / fix |
 | --- | --- |
 | CPU pinned near 100% | `top -bn1 | head -15`. A `sqlite3 .backup` running during a deploy with the executor up never finishes: stop the deploy, `pkill -f "sqlite3 data/research.db .backup"`, delete its partial `backups/research-pre-*.db` (not `.db.gz`), then redeploy as in section 6. Also see rsyslogd/journald (disk full, 2026-11-19). |
-| Owls allowance near 100% on the System page | Usually the **6-hour window** (2,160 reads), which the runner is designed to use nearly fully; check the monthly figure (`owls_monthly_remaining`). Below 9,000 left in the month the runner throttles itself. |
+| Owls allowance warning on the System page | The **6-hour window** (2,220 reads) is judged by pace: a high percentage near the reset is normal and stays green. Yellow means it is on course to run out more than 5 min before the reset (or just did, briefly); red means it ran out with more than 5 min to go and scanning is waiting. Check the monthly figure (`owls_monthly_remaining`) too: below 9,000 left in the month the runner throttles itself. |
 | Website "Offline" / 401 from the API | `RESEARCH_API_TOKEN` (Vercel) must equal `API_ACCESS_TOKEN` (server); Redeploy after changing. |
 | Live toggle says `LIVE_CONTROL_TOKEN is not set on the website` | Add it on Vercel and Redeploy. |
 | Live toggle: `cannot turn on real money: ...` | The message names the closed gate: executor offline, `LIVE_EXECUTION_ENABLED` missing, or trade key not loaded. Fix, then `live-status`. |

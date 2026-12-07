@@ -920,6 +920,47 @@ def _pipeline_checks(c: _Checks, data_dir: Path, health: dict, runner: dict, now
     }
 
 
+# A window may run dry this close to its reset without alarm: the runner then waits under
+# this long for the next one.
+BUDGET_SLACK_SECONDS = 5 * 60
+
+
+def _budget_pace(
+    used: int, limit: int, next_window_at: Any, window_seconds: Any, now: datetime
+) -> tuple[str, str | None]:
+    """Judge an allowance by pace, not by percentage (owner, 2026-12-07).
+
+    The runner is meant to use most of each window, so a high percentage near the reset is
+    normal. ok: on pace to last the window. warn: on course to run dry more than
+    BUDGET_SLACK_SECONDS before the reset, or ran dry within it (a short pause). critical: ran
+    dry with more than BUDGET_SLACK_SECONDS to go (scanning is paused). Without the window's
+    timing, the old thresholds apply (warn from 90%, critical at 100%).
+    """
+
+    reset = _parse(next_window_at)
+    if reset is None or not isinstance(window_seconds, int) or window_seconds <= 0:
+        pct = 100 * used / limit
+        return ("critical" if pct >= 100 else "warn" if pct >= 90 else "ok"), None
+    left = max(0.0, (reset - now).total_seconds())
+    if used >= limit:
+        if left > BUDGET_SLACK_SECONDS:
+            return (
+                "critical",
+                f"Used up {left / 60:.0f} min before the reset: scanning waits for it",
+            )
+        return "warn", "Used up just before the reset: scanning paused briefly"
+    elapsed = window_seconds - left
+    if elapsed <= 0 or used <= 0:
+        return "ok", None
+    runs_dry_in = (limit - used) / (used / elapsed)
+    if runs_dry_in < left - BUDGET_SLACK_SECONDS:
+        return (
+            "warn",
+            f"On pace to run out about {(left - runs_dry_in) / 60:.0f} min before the reset",
+        )
+    return "ok", "On pace to last the window"
+
+
 def _budget_checks(c: _Checks, data_dir: Path, runner: dict, now: datetime) -> dict:
     group = "Request budget"
     budget = runner.get("budget") or {}
@@ -939,13 +980,15 @@ def _budget_checks(c: _Checks, data_dir: Path, runner: dict, now: datetime) -> d
         used = spent.get(provider, 0)
         pct = 100 * used / limit
         windows[provider] = {"spent": used, "limit": limit, "used_percent": round(pct, 1)}
+        status, pace = _budget_pace(used, limit, budget.get("next_window_at"), seconds, now)
         c.add(
             f"budget_{provider}",
             group,
             f"{provider} allowance ({window_label})",
-            "critical" if pct >= 100 else "warn" if pct >= 90 else "ok",
+            status,
             f"{used:,} of {limit:,} used ({pct:.0f}%)",
-            f"Window resets {budget.get('next_window_at') or 'unknown'}",
+            f"Window resets {budget.get('next_window_at') or 'unknown'}"
+            + (f". {pace}" if pace else ""),
         )
 
     census = _read_json(data_dir / "derived" / "board_census.json") or {}

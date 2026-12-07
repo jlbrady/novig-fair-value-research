@@ -646,3 +646,33 @@ def test_disk_warns_at_seven_days_or_less(tmp_path, days, status):
     system._storage_checks(c, host, forecast, tmp_path, NOW)
     disk = next(item for item in c.items if item.id == "disk")
     assert disk.status == status
+
+
+def test_owls_allowance_is_judged_by_pace_not_percentage():
+    """2026-12-07: 98% with 7 min left was a warning every window though it was on schedule."""
+    window = 6 * 3600
+
+    def status(used, minutes_left, limit=2220):
+        reset = iso(NOW + timedelta(minutes=minutes_left))
+        return system._budget_pace(used, limit, reset, window, NOW)
+
+    assert status(2176, 7) == ("ok", "On pace to last the window")  # 98%, on schedule
+    assert status(1500, 180)[0] == "warn"  # 68% at half time: dry ~1 h early
+    assert "about 90 min before" in status(1480, 180)[1]  # 740 left at 8.2 a min: 90 min
+    assert status(2220, 1)[0] == "warn"  # ran dry in the last minute: a short pause
+    assert status(2220, 120) == (
+        "critical",
+        "Used up 120 min before the reset: scanning waits for it",
+    )
+    # Without the window's timing, the old thresholds.
+    assert system._budget_pace(2000, 2160, None, window, NOW) == ("warn", None)
+    assert system._budget_pace(2160, 2160, None, None, NOW) == ("critical", None)
+
+
+def test_runner_owls_ceiling_leaves_room_for_extra_cycles():
+    from nfr.runner import AUTHORIZED_LIMITS
+
+    per_cycle, cycles = 6, 6 * 60  # --owls-limit 6, one-minute cycles in a 6 h window
+    assert AUTHORIZED_LIMITS["owls"] >= per_cycle * (cycles + 10)
+    # Never more than the 300k monthly plan over a 31-day month of four windows a day.
+    assert AUTHORIZED_LIMITS["owls"] * 4 * 31 < 300_000

@@ -122,7 +122,7 @@ def test_budget_can_reserve_a_worker_block_and_refund_the_unused_part(tmp_path):
 
 def test_authorized_limits_may_be_lowered_but_not_raised(tmp_path):
     config = tmp_path / "runner.yaml"
-    config.write_text("limits:\n  owls: 2161\n")
+    config.write_text("limits:\n  owls: 2221\n")  # one above the authorized 2,220
     with pytest.raises(ValueError, match="exceeds the authorized"):
         load_limits(config)
     config.write_text("limits:\n  owls: 5\n  unknown_line: 1\n")
