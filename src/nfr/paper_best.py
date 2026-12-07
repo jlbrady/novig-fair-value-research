@@ -36,7 +36,6 @@ from typing import Any
 
 from nfr.paper_demo import (
     PAPER_EXECUTION_ASSUMPTION,
-    PAPER_MIN_NET_EDGE,
     _decimal,
     _trade_ticker,
     market_eligibility,
@@ -51,7 +50,7 @@ from nfr.venues import KALSHI, NOVIG, PROPHETX, VENUE_ORDER
 from nfr.venues.fees import VenueFees, fee_for, load_venue_fees, settlement_fee
 
 BEST_STRATEGY_ID = "ssd-paper-ev-best"
-BEST_STRATEGY_VERSION = "1.2.0"  # 1.2.0 (2026-12-07): no event over 3 days ahead, 0.5c min edge
+BEST_STRATEGY_VERSION = "1.2.0"  # 1.2.0 (2026-12-07): no event over 3 days ahead
 BEST_STAKE = Decimal("10.00")  # matches the Kalshi paper size (1.0.0: $1)
 BEST_MAX_OPEN = 50
 BEST_MAX_OPEN_PER_EVENT = 1
@@ -212,11 +211,6 @@ def assess_candidate(
         return no(f"{venue} fee schedule {fees.schedule_version} is not verified")
     if candidate.ev_per_contract <= 0:
         return no(f"expected profit {candidate.ev_per_contract} per contract is not above zero")
-    if candidate.ev_per_contract < PAPER_MIN_NET_EDGE:
-        return no(
-            f"expected profit {candidate.ev_per_contract} per contract is below the "
-            f"{(PAPER_MIN_NET_EDGE * 100).normalize()}c minimum"
-        )
     candidate.qualified = True
     candidate.reason = "most lucrative qualifying venue for the event"
     return candidate

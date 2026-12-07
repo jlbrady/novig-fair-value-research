@@ -409,12 +409,3 @@ def test_a_blocked_event_names_the_block_for_every_qualified_venue(store):
     reasons = {d["venue"]: d["reason"] for d in result["decisions"]}
     assert result["opened"] == 0
     assert all("already held" in reason for reason in reasons.values()), reasons
-
-
-def test_best_venue_needs_half_a_cent_per_contract_after_fees():
-    """Owner, 2026-12-07 (1.2.0): the 0.5c minimum, as for ssd-paper-ev (fair 0.56, no fee)."""
-    fees = venue_fees()
-    thin = assess_candidate(venue("novig", "0.5560"), 0, now=NOW, fees_by_venue=fees)
-    assert thin.qualified is False and "below the 0.5c minimum" in thin.reason
-    enough = assess_candidate(venue("novig", "0.5550"), 0, now=NOW, fees_by_venue=fees)
-    assert enough.qualified is True

@@ -49,10 +49,8 @@ from nfr.sports import settlement_policy
 #                        Pinnacle's 1X2 de-vigged jointly, NO on an outcome valued as its
 #                        complement (nfr.three_way). Entry rule, stake, caps unchanged; the
 #                        per-game cap spans all three contracts of a match.
-# ssd-paper-ev    2.6.0  (2026-12-07, owner rules) no entry on an event starting more than
-#                        PAPER_MAX_TIME_TO_START (3 days) ahead, and expected profit after the
-#                        fee must be at least PAPER_MIN_NET_EDGE (0.5c) per contract. Earlier
-#                        entries settle unchanged.
+# ssd-paper-ev    2.6.0  (2026-12-07, owner rule) no entry on an event starting more than
+#                        PAPER_MAX_TIME_TO_START (3 days) ahead. Earlier entries settle unchanged.
 PAPER_STRATEGY_ID = "ssd-paper-ev"
 PAPER_STRATEGY_VERSION = "2.6.0"
 PAPER_STAKE = Decimal("10.00")
@@ -63,11 +61,8 @@ PAPER_MAX_SOURCE_AGE_SECONDS = Decimal(120)
 # bets more than 3 days in the future"). Applies to every paper strategy through
 # reference_eligibility; real money has its own copy (nfr.live.limits.LIVE_MAX_TIME_TO_START).
 PAPER_MAX_TIME_TO_START = timedelta(days=3)
-# Minimum expected profit per contract after fees (owner, 2026-12-07; 0 = strictly positive
-# from 2.0.0 to 2.5.0). Paper-trade closing-line value was -0.4c to -0.6c per contract over
-# ~240 closed games, with the fair value moving ~1c against entries; set from the CLV
-# breakdown by entry edge (nfr.trade_close). Real money: nfr.live.limits.LIVE_MIN_EV_PER_CONTRACT.
-PAPER_MIN_NET_EDGE = Decimal("0.005")
+# Strictly positive expected profit per contract after fees; no allowance stack.
+PAPER_MIN_NET_EDGE = Decimal(0)
 # Selection-bias haircut on the fair probability (2.2.0 used 0.5c). Zero since 2.3.0; set it
 # from the post-fix closing-line report (`entered_after=2026-11-15T00:22:00Z`) only once that
 # shows a significant adverse move of the fair value after entry.
@@ -277,15 +272,10 @@ def assess_row(
         return rejection("displayed ask size does not cover the fixed-stake quantity")
     if fee is None or fee < 0:
         return rejection("fee evidence is unavailable or invalid")
-    if net_edge is None or net_edge <= 0:
+    if net_edge is None or net_edge <= PAPER_MIN_NET_EDGE:
         return rejection(
             f"expected profit {net_edge} per contract after the fee and the "
             "adverse-drift haircut is not above zero under the least favourable de-vig"
-        )
-    if net_edge < PAPER_MIN_NET_EDGE:
-        return rejection(
-            f"expected profit {net_edge} per contract after the fee and the adverse-drift "
-            f"haircut is below the {(PAPER_MIN_NET_EDGE * 100).normalize()}c minimum"
         )
     return PaperDecision(
         qualified=True,

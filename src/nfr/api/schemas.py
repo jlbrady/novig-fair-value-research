@@ -486,8 +486,6 @@ class TradeClosingLineItemDTO(DTO):
     line_source: str
     trade_status: str
     realized_net_pnl: OptionalNumber = None
-    venue: str = "kalshi"
-    entry_edge: str = "unknown"
     event_id: str
     event_name: str
     league: str
@@ -549,8 +547,6 @@ class TradeClosingLineReportDTO(DTO):
     by_line_source: dict[str, ClosingLineCohortDTO]
     by_close_source: dict[str, ClosingLineCohortDTO] = Field(default_factory=dict)
     by_entry_lead: dict[str, ClosingLineCohortDTO] = Field(default_factory=dict)
-    by_venue: dict[str, ClosingLineCohortDTO] = Field(default_factory=dict)
-    by_entry_edge: dict[str, ClosingLineCohortDTO] = Field(default_factory=dict)
     items: list[TradeClosingLineItemDTO]
 
 

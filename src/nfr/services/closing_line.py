@@ -511,17 +511,6 @@ TRADE_CLOSE_RULE = (
 ENTRY_LEAD_BUCKETS = ((120, ">2h"), (30, "30m-2h"), (0, "<30m"))
 
 
-# Entry edge: expected profit per contract after the fee at entry, in dollars (owner,
-# 2026-12-07: set the minimum edge from which of these beats the close).
-ENTRY_EDGE_BUCKETS = ((Decimal("0.01"), ">=1c"), (Decimal("0.005"), "0.5-1c"))
-
-
-def entry_edge_bucket(edge: Decimal | None) -> str:
-    if edge is None:
-        return "unknown"
-    return next((name for floor, name in ENTRY_EDGE_BUCKETS if edge >= floor), "<0.5c")
-
-
 def entry_lead_bucket(minutes: Decimal | None) -> str:
     if minutes is None:
         return "unknown"
@@ -780,11 +769,6 @@ def trade_report(
             )
             entered = trade.entry_observed_at or trade.opened_at
             lead = Decimal(str((event.scheduled_start - entered).total_seconds())) / Decimal(60)
-            edge = (
-                Decimal(trade.entry_expected_return)
-                if trade.entry_expected_return is not None
-                else None
-            )
             items.append(
                 {
                     "demo_trade_id": trade.demo_trade_id,
@@ -805,8 +789,6 @@ def trade_report(
                     "scheduled_start": _iso(event.scheduled_start),
                     "entry_lead_minutes": _text(lead),
                     "entry_lead": entry_lead_bucket(lead),
-                    "venue": trade.venue or "kalshi",
-                    "entry_edge": entry_edge_bucket(edge),
                     **evaluated,
                 }
             )
@@ -835,8 +817,6 @@ def trade_report(
             "by_line_source": split("line_source"),
             "by_close_source": split("close_source"),
             "by_entry_lead": split("entry_lead"),
-            "by_venue": split("venue"),
-            "by_entry_edge": split("entry_edge"),
             "items": sorted(
                 items,
                 key=lambda item: (item["status"] != "closed", item["scheduled_start"]),

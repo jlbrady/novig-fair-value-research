@@ -277,25 +277,20 @@ def test_best_line_on_an_event_wins_the_single_slot(paper_store):
         assert trade.entry_expected_return == Decimal("0.04")
 
 
-def test_the_minimum_edge_is_half_a_cent_per_contract_after_the_fee():
-    # Owner, 2026-12-07 (2.6.0): at least 0.5c (was any amount above zero). The census
-    # allowance diagnostic plays no part.
-    def row(fair):
-        return qualifying_row(
-            fair_probability=fair, net_edge="-0.04", allowance_adjusted_edge="-0.04"
-        )
+def test_strictly_positive_profit_after_fee_is_the_only_edge_threshold():
+    # 0.5201 - 0.50 - 0.02 = 0.0001 > 0: tiny but strictly profitable, so it qualifies even
+    # though the census allowance diagnostic is far below zero.
+    row = qualifying_row(
+        fair_probability="0.5201", net_edge="-0.04", allowance_adjusted_edge="-0.04"
+    )
 
-    tiny = assess_row(row("0.5201"), now=NOW)  # 0.5201 - 0.50 - 0.02 = 0.0001
-    assert tiny.qualified is False and "below the 0.5c minimum" in tiny.reason
-    assert assess_row(row("0.5249"), now=NOW).qualified is False  # 0.49c
-    assert assess_row(row("0.5250"), now=NOW).qualified is True  # exactly 0.5c
+    assert assess_row(row, now=NOW).qualified is True
 
 
 def test_adverse_drift_haircut_when_configured_rejects_smaller_edges(monkeypatch):
-    # 0.5240 - 0.50 - 0.02 = +0.004 qualifies with no haircut but not with a 0.5c haircut.
+    # 0.5240 - 0.50 - 0.02 = +0.004 qualifies with no haircut (2.3.0) but not with 0.5c.
     from nfr import paper_demo
 
-    monkeypatch.setattr(paper_demo, "PAPER_MIN_NET_EDGE", Decimal(0))
     assert assess_row(qualifying_row(fair_probability="0.5240"), now=NOW).qualified is True
     monkeypatch.setattr(paper_demo, "PAPER_ADVERSE_DRIFT", Decimal("0.005"))
     decision = assess_row(qualifying_row(fair_probability="0.5240"), now=NOW)

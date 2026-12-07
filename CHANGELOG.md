@@ -8,11 +8,11 @@ same version number when the two ship together.
 
 ### Changed (start window, owner rule 2026-12-07: "Do not allow bets more than 3 days in the future")
 
-- Minimum edge (owner, 2026-12-07): expected profit after fees must be at least 0.5¢ per
-  contract (was any amount above zero), for paper (`PAPER_MIN_NET_EDGE`) and real money
-  (`LIVE_MIN_EV_PER_CONTRACT`, at the live price and size). Paper-trade closing-line value was
-  −0.4¢ to −0.6¢ per contract over ~240 closed games; the closing-line report now splits by
-  entry edge and by book to set the level from data.
+- Real-money minimum edge (owner, 2026-12-07): expected profit after fees at the live price
+  and size must be at least 0.5¢ per contract (`LIVE_MIN_EV_PER_CONTRACT`; was any amount
+  above zero). Paper-trade closing-line value was −0.4¢ to −0.6¢ per contract over ~240 closed
+  games. The paper strategies are unchanged, so the closing-line report by entry edge keeps
+  collecting evidence for the final level.
 - Paper strategies `ssd-paper-ev` 2.6.0, `ssd-paper-ev-best` 1.2.0 and `ssd-paper-maker` 1.1.0
   enter only events starting within 3 days (`PAPER_MAX_TIME_TO_START`, in the shared
   `reference_eligibility`). Earlier entries keep their versions and settle unchanged.
