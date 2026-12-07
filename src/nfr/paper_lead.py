@@ -56,56 +56,75 @@ def _cents(value: Decimal) -> str:
     return f"{value * 100:+.2f}c"
 
 
-def pinnacle_led(
-    scoped, row: Mapping[str, Any], outcome: Mapping[str, Any], now: datetime
-) -> tuple[str | None, dict[str, Any]]:
-    """``(reason to refuse or None, numbers)`` for one otherwise-qualified candidate."""
+def current_and_earlier(
+    scoped, row: Mapping[str, Any], outcome: Mapping[str, Any], *, earliest, latest
+) -> tuple[ObservationRow | None, ObservationRow | None]:
+    """This scan's stored quote for the side, and the side's latest stored quote on the same
+    book observed between ``earliest`` and ``latest`` (or ``None``)."""
 
     current_id = outcome.get("observation_id")
     current = scoped.get(ObservationRow, current_id) if current_id else None
-    fair_now = _dec(row.get("robust_fair_probability"))
-    ask_now = _dec(row.get("ask"))
-    if current is None or fair_now is None or ask_now is None:
-        return "no stored quote for this side to compare with", {}
+    if current is None:
+        return None, None
     reference = scoped.scalars(
         select(ObservationRow)
         .where(
             ObservationRow.market_id == current.market_id,
             ObservationRow.selection == current.selection,
-            ObservationRow.observed_at <= now - LEAD_LOOKBACK_MIN,
-            ObservationRow.observed_at >= now - LEAD_LOOKBACK_MAX,
+            ObservationRow.observed_at <= latest,
+            ObservationRow.observed_at >= earliest,
         )
         .order_by(ObservationRow.observed_at.desc())
         .limit(1)
     ).first()
-    fair_then = _robust(reference) if reference is not None else None
-    if reference is None or fair_then is None:
-        return "no quote for this side 3-15 min earlier to tell who moved first", {}
-    ask_then = Decimal(reference.market_price)
-    fair_move, book_move = fair_now - fair_then, ask_now - ask_then
-    details = {
-        "rule": f"{LEAD_STRATEGY_ID} {LEAD_STRATEGY_VERSION}",
-        "reference_at": reference.observed_at.isoformat(),
-        "fair_then": str(fair_then),
-        "fair_now": str(fair_now),
-        "ask_then": str(ask_then),
-        "ask_now": str(ask_now),
-        "fair_move": str(fair_move),
-        "book_move": str(book_move),
-    }
-    if book_move < -LEAD_MAX_BOOK_DROP:
-        reason = (
-            f"book moved first: its ask fell {_cents(book_move)} while Pinnacle moved "
-            f"{_cents(fair_move)}"
-        )
-        return reason, details
-    if fair_move < LEAD_MIN_FAIR_MOVE:
-        reason = (
-            f"Pinnacle moved {_cents(fair_move)} toward this side (needs "
-            f"{_cents(LEAD_MIN_FAIR_MOVE)}); the gap did not open on a Pinnacle move"
-        )
-        return reason, details
-    return None, details
+    return current, reference
 
 
+def pinnacle_led_gate(strategy: str, min_fair_move: Decimal):
+    """A gate: Pinnacle's robust fair rose at least ``min_fair_move`` toward the side over the
+    last 3-15 min while the book's ask fell no more than ``LEAD_MAX_BOOK_DROP``."""
+
+    def gate(
+        scoped, row: Mapping[str, Any], outcome: Mapping[str, Any], now: datetime, candidate=None
+    ) -> tuple[str | None, dict[str, Any]]:
+        fair_now = _dec(row.get("robust_fair_probability"))
+        ask_now = _dec(row.get("ask"))
+        current, reference = current_and_earlier(
+            scoped, row, outcome, earliest=now - LEAD_LOOKBACK_MAX, latest=now - LEAD_LOOKBACK_MIN
+        )
+        if current is None or fair_now is None or ask_now is None:
+            return "no stored quote for this side to compare with", {}
+        fair_then = _robust(reference) if reference is not None else None
+        if reference is None or fair_then is None:
+            return "no quote for this side 3-15 min earlier to tell who moved first", {}
+        ask_then = Decimal(reference.market_price)
+        fair_move, book_move = fair_now - fair_then, ask_now - ask_then
+        details = {
+            "rule": strategy,
+            "reference_at": reference.observed_at.isoformat(),
+            "fair_then": str(fair_then),
+            "fair_now": str(fair_now),
+            "ask_then": str(ask_then),
+            "ask_now": str(ask_now),
+            "fair_move": str(fair_move),
+            "book_move": str(book_move),
+        }
+        if book_move < -LEAD_MAX_BOOK_DROP:
+            reason = (
+                f"book moved first: its ask fell {_cents(book_move)} while Pinnacle moved "
+                f"{_cents(fair_move)}"
+            )
+            return reason, details
+        if fair_move < min_fair_move:
+            reason = (
+                f"Pinnacle moved {_cents(fair_move)} toward this side (needs "
+                f"{_cents(min_fair_move)}); the gap did not open on a Pinnacle move"
+            )
+            return reason, details
+        return None, details
+
+    return gate
+
+
+pinnacle_led = pinnacle_led_gate(f"{LEAD_STRATEGY_ID} {LEAD_STRATEGY_VERSION}", LEAD_MIN_FAIR_MOVE)
 LEAD = BestVariant(LEAD_STRATEGY_ID, LEAD_STRATEGY_VERSION, gate=pinnacle_led)

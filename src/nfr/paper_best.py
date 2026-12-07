@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_FLOOR, Decimal
 from hashlib import sha256
@@ -98,8 +98,9 @@ def position_quantity(venue: str, ask: Decimal, fees: VenueFees) -> Decimal:
 class BestVariant:
     """A paper strategy built on the best-venue rules: its own id, version, caps and keys.
 
-    ``gate(scoped, row, outcome, now) -> (reason or None, details)`` can refuse a candidate
-    that otherwise qualifies; ``details`` are stored on the trade (``venue_ref["gate"]``).
+    ``gate(scoped, row, outcome, now, candidate) -> (reason or None, details)`` can refuse a
+    candidate that otherwise qualifies; ``details`` are stored on the trade
+    (``venue_ref["gate"]``).
     Only ``ssd-paper-ev-best`` is ever mirrored by real money (``nfr.live.multi_venue``).
     """
 
@@ -284,11 +285,14 @@ def process_best(
     fees_by_venue: dict[str, VenueFees] | None = None,
     session=None,
     variant: BestVariant = BEST,
+    assessed: list[Candidate] | None = None,
 ) -> dict[str, Any]:
     """Open at most one ``BEST_STAKE`` position per event across venues for one scan.
 
     ``outcomes`` are the store's per-row outcomes (opportunity and observation ids), aligned
     with ``rows``; Kalshi and venue rows may come from separate ``record_scan`` calls.
+    ``assessed``: the rows' ``assess_candidate`` results when already computed (research
+    variants share one pass); copied, never changed.
     """
 
     now = now or datetime.now(UTC)
@@ -297,16 +301,20 @@ def process_best(
         raise ValueError("outcomes do not align with rows")
 
     def run(scoped) -> dict[str, Any]:
-        candidates = [
-            assess_candidate(row, i, now=now, fees_by_venue=fees_by_venue)
-            for i, row in enumerate(rows)
-        ]
+        candidates = (
+            [replace(c, keys=set(c.keys)) for c in assessed]
+            if assessed is not None
+            else [
+                assess_candidate(row, i, now=now, fees_by_venue=fees_by_venue)
+                for i, row in enumerate(rows)
+            ]
+        )
         gated: dict[int, dict[str, Any]] = {}
         if variant.gate is not None:
             for c in candidates:
                 if not c.qualified:
                     continue
-                reason, details = variant.gate(scoped, rows[c.index], outcomes[c.index], now)
+                reason, details = variant.gate(scoped, rows[c.index], outcomes[c.index], now, c)
                 gated[c.index] = details
                 if reason is not None:
                     c.qualified, c.reason = False, reason
@@ -418,8 +426,20 @@ def _aware_or_none(row):
     return _aware(row.get("latest_quote_received_at") or row.get("received_at"))
 
 
-# Paper strategies on the best-venue rules: their Novig and ProphetX positions settle here.
-FAMILY_STRATEGY_IDS = (BEST_STRATEGY_ID, "ssd-paper-lead")
+# Research paper strategies on the best-venue rules (nfr.paper_research; owner 2026-12-07).
+# Listed here so settlement needs no import of them; tests pin the two lists together.
+RESEARCH_STRATEGY_IDS = (
+    "ssd-paper-lead",
+    "ssd-paper-persist",
+    "ssd-paper-steam",
+    "ssd-paper-fresh",
+    "ssd-paper-late",
+    "ssd-paper-early",
+    "ssd-paper-mid",
+    "ssd-paper-major",
+)
+# Their Novig and ProphetX positions settle with best-venue's.
+FAMILY_STRATEGY_IDS = (BEST_STRATEGY_ID, *RESEARCH_STRATEGY_IDS)
 
 
 def _open_family(scoped) -> list:

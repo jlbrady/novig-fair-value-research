@@ -286,5 +286,9 @@
   research paper strategy `ssd-paper-lead` 1.0.0 (`nfr.paper_lead`) tests whether gaps that
   open because Pinnacle moved (the book stayed put) beat the close, against gaps that open
   because the book moved first. Paper only: `nfr.safety.live_mirror_strategy` can select only
-  `ssd-paper-ev-best`. Other candidate tests, not built: an edge that persists two scans, entries
-  only in the last 30-60 min, a fair value blended with the book's own price.
+  `ssd-paper-ev-best`. The owner then chose seven more research strategies
+  (`nfr.paper_research`: steam, persist, fresh, late, early, mid, major); not built: follow the
+  book (next), blended fair value, main lines only, deep books only. Evaluation rule fixed before
+  any result: no research strategy is considered for real money before about 100 closed games
+  and closing-line value above zero by more than two standard errors, judged against the
+  number of strategies tried (eight).

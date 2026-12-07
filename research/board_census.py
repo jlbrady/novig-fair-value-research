@@ -1365,20 +1365,18 @@ class BestRun:
         try:
             # Research (owner, 2026-12-07): paper only, never mirrored; after best-venue so it
             # never delays a real-money signal, and a failure here touches nothing else.
-            from nfr.paper_best import process_best
-            from nfr.paper_lead import LEAD
+            from nfr.paper_research import process_research
 
-            result = await asyncio.to_thread(
-                process_best,
+            results = await asyncio.to_thread(
+                process_research,
                 batch,
                 list(kalshi_outcomes) + list(summary["outcomes"]),
                 now=self.scored_at,
                 database_url=self.database_url,
-                variant=LEAD,
             )
-            self.best_runs.append({**result, "phase": phase, "decisions": None})
+            self.best_runs.extend({**r, "phase": phase} for r in results)
         except Exception as error:  # noqa: BLE001
-            self._fail("lead", phase, error, self.best_runs)
+            self._fail("research", phase, error, self.best_runs)
 
     async def store_candidates(self) -> dict | None:
         """Store the candidate games' Kalshi rows on their own (one short transaction, while
@@ -1813,10 +1811,10 @@ async def run(
                             step_errors.append({"poll": index, "step": "maker", "error": message})
                     mark("paper_full_and_maker")
                 if paper:
-                    from nfr.paper_best import BEST_STRATEGY_ID
+                    from nfr.paper_best import BEST_STRATEGY_ID, FAMILY_STRATEGY_IDS
 
                     strategy_ids = (PAPER_STRATEGY_ID, MAKER_STRATEGY_ID) + (
-                        (BEST_STRATEGY_ID, "ssd-paper-lead") if best else ()
+                        FAMILY_STRATEGY_IDS if best else ()
                     )
                     try:
                         settlements.append(
