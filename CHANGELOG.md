@@ -6,6 +6,13 @@ same version number when the two ship together.
 
 ## Unreleased
 
+### Added (research, owner request 2026-12-08: "build option 1 as a research strategy")
+
+- `ssd-paper-within6h` (paper only): commits to no game until 6 h before the start, then takes
+  the game's most lucrative bet each scan (best-venue ranking across markets and books), one
+  per game. Tests first-come entry: the median best-venue bet is placed 16 h out, and
+  closing-line value improved the nearer the start. Eleven research strategies.
+
 ### Added (research, owner request 2026-12-08)
 
 - Two more paper-only research strategies (`nfr.paper_research`, ten in all), each the

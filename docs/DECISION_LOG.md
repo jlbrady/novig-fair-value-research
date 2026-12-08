@@ -322,4 +322,7 @@
   best-venue bets a larger per-contract edge appeared later on the same game (62% by 0.5c+;
   hindsight maximum, so an upper bound). Closing-line value improved the nearer the entry was to
   the start: 24 h+ -0.84c, 6-24 h -0.70c, 1-6 h -0.43c, last hour -0.11c (median entry 16 h out).
+- Owner chose option 1 ("commit late"): built as research strategy `ssd-paper-within6h` (no bet
+  on a game until 6 h before its start). Eleven research strategies; the evaluation rule is
+  judged against eleven.
 
