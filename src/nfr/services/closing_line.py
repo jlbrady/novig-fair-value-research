@@ -37,10 +37,12 @@ clustered: each event's candidates are averaged first, then the events are avera
 
 from __future__ import annotations
 
+import json
 import statistics
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import and_, select
@@ -265,6 +267,14 @@ def _cohort_summary(items: list[dict[str, Any]]) -> dict[str, Any]:
             _mean([Decimal(i["fair_move"]) for i in closed if i["fair_move"] is not None])
         ),
         "sample_sufficient": len(by_event) >= MIN_EVENTS_FOR_EVIDENCE,
+        # Censored because the close failed the data-error screen (screen_close).
+        "close_outliers": sum(item.get("close_excluded") is not None for item in items),
+        # Unscored spread/total closes by which way the line moved (unscored_line_moved).
+        "unscored_line_moved": dict(
+            Counter(
+                item["unscored_line_moved"] for item in items if item.get("unscored_line_moved")
+            )
+        ),
         # Secondary, clv-v2 only: the same closed set scored on the proportional de-vig.
         "mean_net_clv_by_event_proportional": _text(_proportional_event_mean(closed)),
     }
@@ -512,6 +522,11 @@ TRADE_CLOSE_RULE = (
     "the start); else the last valid venue observation strictly after the entry and before the "
     "start, within the window; else the line converted from the closing ladder"
 )
+# Data-error screen (owner, 2026-12-08: "extreme (assuming incorrect) outliers are not
+# included"): a closing fair this far from the entry fair is not a plausible pre-game move on
+# a main line (the largest seen in 703 trades was 11c, on NBA injury news); such a close is
+# reported as censored with ``close_excluded`` instead of counted.
+MAX_CLOSE_FAIR_MOVE = Decimal("0.15")
 # Entry lead: minutes from the entry to the scheduled start.
 ENTRY_LEAD_BUCKETS = ((120, ">2h"), (30, "30m-2h"), (0, "<30m"))
 
@@ -591,6 +606,45 @@ def merge_trade_close(
         ),
         "fair_move": _text(close_fair - entry_fair if entry_fair is not None else None),
     }
+
+
+def screen_close(evaluated: dict[str, Any]) -> dict[str, Any]:
+    """Censor a close more than :data:`MAX_CLOSE_FAIR_MOVE` from the entry fair (pure)."""
+
+    if evaluated.get("status") != "closed" or evaluated.get("close_fair_probability") is None:
+        return evaluated
+    entry = evaluated.get("entry_fair_probability") or evaluated.get(
+        "entry_fair_probability_proportional"
+    )
+    if entry is None:
+        return evaluated
+    move = Decimal(evaluated["close_fair_probability"]) - Decimal(entry)
+    if abs(move) <= MAX_CLOSE_FAIR_MOVE:
+        return evaluated
+    return {**evaluated, "status": "censored", "close_excluded": "implausible_close_move"}
+
+
+def unscored_line_moved(
+    market_type: str, strike: Any, selection: str, close_main_line: Any
+) -> str | None:
+    """Which way Pinnacle's line moved for a spread or total whose close could not be scored:
+    ``against`` when the closing main line is better for the side than the trade's line (the
+    trade's line is worse than the market's), ``for`` when worse, else ``None``. Unscored closes
+    are mostly lines that moved far, so this says which way leaving them out leans."""
+
+    if market_type not in ("SPREAD", "TOTAL") or strike is None or close_main_line is None:
+        return None
+    line, main = Decimal(str(strike)), Decimal(str(close_main_line))
+    # A home spread's strike is the home team's points; a total's strike is the total.
+    advantage = {
+        "HOME": line - main,
+        "AWAY": main - line,
+        "OVER": main - line,
+        "UNDER": line - main,
+    }.get(selection)
+    if advantage is None or advantage == 0:
+        return None
+    return "for" if advantage > 0 else "against"
 
 
 TRADE_ENTRY_RULE = (
@@ -715,6 +769,57 @@ def _entry_observation(scoped, trade) -> ObservationRow | None:
     ).first()
 
 
+REPLAY_SUMMARY_FIELDS = (
+    "trades",
+    "closed",
+    "censored",
+    "awaiting_close",
+    "closed_events",
+    "mean_net_clv_by_event",
+    "standard_error_by_event",
+    "median_net_clv",
+    "positive_share",
+    "mean_fair_move",
+    "mean_net_clv_by_event_proportional",
+    "mean_net_clv_by_event_with_bounds",
+    "censored_line_moved",
+    "mean_entry_price",
+    "sample_sufficient",
+    "excluded",
+    "blocked_by_open_cap",
+    "close_sources",
+)
+
+
+def research_replay(path: Path | None = None) -> dict[str, Any] | None:
+    """The research strategies replayed over the saved scans
+    (``research/replay_research_strategies.py``, daily), or ``None`` before its first run."""
+
+    if path is None:
+        from nfr.config import Settings
+
+        path = Path(Settings().data_dir) / "derived" / "research_replay.json"
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return {
+        "methodology_version": data.get("methodology_version"),
+        "generated_at": data.get("generated_at"),
+        "scored_before": data.get("scored_before"),
+        "coverage": {
+            key: data.get("coverage", {}).get(key)
+            for key in ("scans", "first", "last", "gaps_over_10min", "ladders")
+        },
+        "rules": data.get("rules") or {},
+        "check_against_live_best": data.get("check_against_live_best"),
+        "by_strategy": {
+            name: {key: summary.get(key) for key in REPLAY_SUMMARY_FIELDS}
+            for name, summary in (data.get("by_strategy") or {}).items()
+        },
+    }
+
+
 def research_recut(clean: list[dict[str, Any]]) -> dict[str, Any]:
     """Past valid-entry trades re-cut by each research strategy's check (owner 2026-12-07):
     ``baseline`` is every trade all eight checks could be run on; each strategy's cohort is
@@ -810,6 +915,12 @@ def trade_report(
                 entry_fee=Decimal(trade.entry_fee_per_contract or 0),
                 scheduled_start=event.scheduled_start,
             )
+            evaluated = screen_close(evaluated)
+            close = closes.get(trade.demo_trade_id)
+            if evaluated["status"] == "censored" and close is not None:
+                evaluated["unscored_line_moved"] = unscored_line_moved(
+                    market.market_type, market.strike, trade.selection, close.close_main_line
+                )
             entered = trade.entry_observed_at or trade.opened_at
             lead = Decimal(str((event.scheduled_start - entered).total_seconds())) / Decimal(60)
             edge = (
@@ -910,6 +1021,7 @@ def trade_report(
                 for name in RESEARCH_STRATEGY_IDS
             },
             "by_research_filter": research_recut(clean),
+            "research_replay": research_replay() if strategy_id is None else None,
             "items": sorted(
                 items,
                 key=lambda item: (item["status"] != "closed", item["scheduled_start"]),

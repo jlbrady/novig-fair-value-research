@@ -11,3 +11,7 @@
 # Hourly at :45: flag paper trades that fail an integrity check (nfr.services.trade_integrity;
 # writes only demo_trades.entry_audit, never deletes). Flagged trades count in no view.
 45 * * * * root docker exec -w /app sillysportsdash-runner-1 nice -n 15 python scripts/flag_trade_integrity.py --apply > /var/log/sillysportsdash-trade-integrity.log 2>&1
+# Daily 09:40 UTC (a quiet hour): replay every best-venue paper strategy over the saved scans
+# (research/replay_research_strategies.py; read-only, writes derived/research_replay.json for
+# the closing-line report). It stops itself at 900 MB (--max-memory-mb): never a kernel kill.
+40 9 * * * root docker exec -w /app sillysportsdash-runner-1 nice -n 19 python -m research.replay_research_strategies --from-db > /var/log/sillysportsdash-research-replay.log 2>&1
