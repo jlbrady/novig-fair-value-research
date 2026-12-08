@@ -90,6 +90,10 @@ OPEN_AFTER_START = timedelta(hours=3)
 # A closing fair further than this from the entry fair is treated as a data error.
 MAX_FAIR_MOVE = Decimal("0.15")
 MIN_EVENTS_FOR_EVIDENCE = 30
+# Scans replayed from (owner, 2026-12-08: no data poisoned by earlier bugs). Older rows sit in
+# one 441 MB segment from 2026-09-18, scored by earlier pricer versions and before the
+# withdrawn-alternate-line fix; Novig and ProphetX rows start on 2026-12-02.
+DEFAULT_SINCE = datetime(2026, 12, 1, 8, 0, tzinfo=UTC)
 # Address-space cap (the server's runner container is shared; research/mapping_audit.py).
 MAX_MEMORY_MB = 900
 
@@ -138,8 +142,10 @@ def _lines(path: str):
                 continue  # a partial last line of a file copied while being written
 
 
-def _segments(rows_dir: Path, stem: str) -> list[str]:
-    """Rotated segments in time order, then the live file (a .jsonl with a .gz is skipped)."""
+def _segments(rows_dir: Path, stem: str, since: datetime | None = None) -> list[str]:
+    """Rotated segments in time order, then the live file (a .jsonl with a .gz is skipped).
+    A segment is named by its rotation time, the end of what it holds: one rotated before
+    ``since`` is not read."""
 
     rotated = sorted(glob.glob(str(rows_dir / f"{stem}-*.jsonl.gz")))
     plain = [
@@ -148,7 +154,20 @@ def _segments(rows_dir: Path, stem: str) -> list[str]:
         if not Path(p + ".gz").exists()
     ]
     live = [str(rows_dir / f"{stem}.jsonl")] if (rows_dir / f"{stem}.jsonl").exists() else []
-    return sorted(rotated + plain) + live
+
+    def rotated_at(path: str) -> datetime | None:
+        stamp = Path(path).name.removeprefix(f"{stem}-").split(".")[0]
+        try:
+            return datetime.strptime(stamp, "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+        except ValueError:
+            return None
+
+    kept = [
+        p
+        for p in sorted(rotated + plain)
+        if since is None or (at := rotated_at(p)) is None or at >= since
+    ]
+    return kept + live
 
 
 def kalshi_polls(paths):
@@ -310,12 +329,12 @@ def replay(rows_dir: Path, *, since: datetime | None = None, until: datetime | N
     closes: dict[tuple, tuple[datetime, Decimal, Decimal | None]] = {}
     venue_iter = (
         row
-        for path in _segments(rows_dir, "venue_census_rows")
+        for path in _segments(rows_dir, "venue_census_rows", since)
         for row in _lines(path)
         if row.get("received_at")
     )
     pending_venue = next(venue_iter, None)
-    polls = kalshi_polls(_segments(rows_dir, "board_census_rows"))
+    polls = kalshi_polls(_segments(rows_dir, "board_census_rows", since))
     current = next(polls, None)
     coverage = {"scans": 0, "first": None, "last": None, "gaps_over_10min": []}
     previous_now = None
@@ -694,7 +713,7 @@ def main(argv=None) -> int:
     parser.add_argument("--rows", type=Path, default=Path("data/derived"))
     parser.add_argument("--ladders", nargs="*", default=[], help="ladder JSON lists")
     parser.add_argument("--live-trades", help="JSON list of live trades, for the check")
-    parser.add_argument("--since", help="first scan (ISO time)")
+    parser.add_argument("--since", default=DEFAULT_SINCE.isoformat(), help="first scan (ISO)")
     parser.add_argument("--until", help="scans before this (ISO time)")
     parser.add_argument("--now", help="games started before this are scored (ISO time)")
     parser.add_argument("--out", type=Path, help="default: <rows>/research_replay.json")

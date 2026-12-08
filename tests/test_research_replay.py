@@ -203,3 +203,17 @@ def test_replay_summary_weights_games_and_reports_bounds():
     assert Decimal(summary["mean_net_clv_by_event"]) == Decimal("0.01")
     assert summary["censored_line_moved"] == {"against": 1}
     assert Decimal(summary["mean_net_clv_by_event_with_bounds"]) == Decimal("-0.02")
+
+
+def test_segments_rotated_before_the_start_are_not_read(tmp_path):
+    for name in (
+        "board_census_rows-20261201T075905Z.jsonl.gz",
+        "board_census_rows-20261201T111709Z.jsonl.gz",
+        "board_census_rows.jsonl",
+    ):
+        (tmp_path / name).write_text("")
+    names = [
+        p.rsplit("/", 1)[-1]
+        for p in replay._segments(tmp_path, "board_census_rows", replay.DEFAULT_SINCE)
+    ]
+    assert names == ["board_census_rows-20261201T111709Z.jsonl.gz", "board_census_rows.jsonl"]
