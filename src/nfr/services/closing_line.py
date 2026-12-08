@@ -43,7 +43,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 
 from nfr.persistence import db
 from nfr.persistence.models import EventRow, MarketRow, ObservationRow, OpportunityRow
@@ -851,9 +851,28 @@ def trade_report(
             retro=strategy_id not in RESEARCH_STRATEGY_IDS,
         )
         research_items = (
-            build(scoped_trades(DemoTradeRow.strategy_id.in_(RESEARCH_STRATEGY_IDS)), retro=False)
+            build(
+                scoped_trades(
+                    and_(
+                        DemoTradeRow.strategy_id.in_(RESEARCH_STRATEGY_IDS),
+                        DemoTradeRow.entry_audit.is_(None),
+                    )
+                ),
+                retro=False,
+            )
             if strategy_id is None
             else []
+        )
+        # Flagged (invalid) trades in the same scope: excluded from every figure above and
+        # shown only as their own rows (owner, 2026-12-08: "remove the invalid bets").
+        flagged = build(
+            scoped_trades(
+                and_(
+                    trade_strategy_clause(strategy_id, venue, valid_only=False),
+                    DemoTradeRow.entry_audit.is_not(None),
+                )
+            ),
+            retro=False,
         )
 
         def split(key: str) -> dict[str, Any]:
@@ -862,7 +881,7 @@ def trade_report(
                 groups[item[key] or "none"].append(item)
             return {name: _cohort_summary(group) for name, group in sorted(groups.items())}
 
-        clean = [item for item in items if item["entry_audit"] == "clean"]
+        clean = items  # every view is valid trades only; flagged ones are reported apart
         return {
             "methodology_version": TRADE_METHODOLOGY_VERSION,
             "fair_basis": "robust",
@@ -876,7 +895,11 @@ def trade_report(
             "clean_summary": _cohort_summary(clean),
             "by_strategy": split("strategy_id"),
             "by_strategy_version": split("strategy_version"),
-            "by_entry_audit": split("entry_audit"),
+            "by_entry_audit": {
+                name: _cohort_summary([i for i in items + flagged if i["entry_audit"] == name])
+                for name in sorted({i["entry_audit"] for i in items + flagged})
+            },
+            "flagged_summary": _cohort_summary(flagged),
             "by_line_source": split("line_source"),
             "by_close_source": split("close_source"),
             "by_entry_lead": split("entry_lead"),

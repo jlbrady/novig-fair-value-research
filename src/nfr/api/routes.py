@@ -756,7 +756,10 @@ def best_venue_summary(session: SessionDep, environment: str | None = None) -> d
     from nfr.paper_best import BEST_STRATEGY_ID, BEST_STRATEGY_VERSION
 
     resolved = _environment(environment or default_environment())
-    statement = select(DemoTradeRow).where(DemoTradeRow.strategy_id == BEST_STRATEGY_ID)
+    statement = select(DemoTradeRow).where(
+        DemoTradeRow.strategy_id == BEST_STRATEGY_ID,
+        DemoTradeRow.entry_audit.is_(None),  # valid trades only (owner, 2026-12-08)
+    )
     if resolved != "all":
         statement = statement.where(DemoTradeRow.data_environment == resolved)
     by_venue: dict[str, dict] = {}

@@ -3698,6 +3698,16 @@
             "title": "Fair Basis",
             "type": "string"
           },
+          "flagged_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClosingLineCohortDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "generated_at": {
             "title": "Generated At",
             "type": "string"

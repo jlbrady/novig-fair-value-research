@@ -139,3 +139,43 @@ def test_pitt_is_pittsburgh_in_kalshi_rules():
     )  # fmt: skip
     text = "If over 147.5 total points are scored in the Tarleton St. vs Pittsburgh men's game"
     assert checks(total, rule(text)) == set()
+
+
+def test_only_the_checked_markets_are_kept_in_memory(tmp_path):
+    """2026-12-08: keeping every listed Kalshi market grew the daily run to ~800 MB."""
+
+    import gzip as _gzip
+    import json as _json
+
+    from research.mapping_audit import kalshi_contracts
+
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    page = {"markets": [{"ticker": f"KX-{i}"} for i in range(50)]}
+    record = {"metadata": {"route": "/markets"}, "payload": _json.dumps(page)}
+    with _gzip.open(raw / "kalshi_rest-20261208T000000Z.jsonl.gz", "wt") as handle:
+        handle.write(_json.dumps(record) + "\n")
+    assert set(kalshi_contracts(raw, 2, {"KX-3", "KX-9"})) == {"KX-3", "KX-9"}
+    assert len(kalshi_contracts(raw, 2)) == 50
+
+
+def test_a_run_over_its_memory_cap_stops_and_records_it(tmp_path, monkeypatch):
+    import json as _json
+
+    from research import mapping_audit
+
+    (tmp_path / "derived").mkdir()
+    caps = []
+    monkeypatch.setattr(mapping_audit, "cap_memory", caps.append)
+
+    def too_big(args):
+        raise MemoryError
+
+    monkeypatch.setattr(mapping_audit, "run_audit", too_big)
+    assert mapping_audit.main(["--data-dir", str(tmp_path), "--max-memory-mb", "500"]) == 2
+    assert caps == [500]
+    failure = _json.loads((tmp_path / "derived" / "mapping_audit_failure.json").read_text())
+    assert "500 MB memory cap" in failure["error"]
+    monkeypatch.setattr(mapping_audit, "run_audit", lambda args: 0)
+    assert mapping_audit.main(["--data-dir", str(tmp_path)]) == 0
+    assert not (tmp_path / "derived" / "mapping_audit_failure.json").exists()

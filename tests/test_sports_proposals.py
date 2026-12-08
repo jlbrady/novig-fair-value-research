@@ -131,3 +131,58 @@ def test_each_venue_date_is_parsed_once_however_many_provider_markets(monkeypatc
     monkeypatch.setattr(sports, "utc", counting)
     assert proposals(quotes, venue) == expected
     assert len(calls) == len(venue)
+
+
+def _spread_quotes(league, home, away, strike, start):
+    event = Event(league=league, scheduled_start=start, home_team=home, away_team=away)
+    market = Market(event=event, market_type="SPREAD", strike=Decimal(strike))
+    return [
+        Quote(
+            market=market,
+            source="pinnacle",
+            provider_event_id="ev-w",
+            side=side,
+            odds_decimal=Decimal("1.95"),
+            source_timestamp=NOW,
+            received_timestamp=NOW,
+            processed_timestamp=NOW,
+            raw_payload_id="raw-w",
+        )
+        for side in ("HOME", "AWAY")
+    ]
+
+
+def _nba_wizards_spread(start):
+    stamp = start.isoformat().replace("+00:00", "Z")
+    return [
+        {
+            "ticker": "KXNBASPREAD-26DEC06WASNYK-WAS11",
+            "event_ticker": "KXNBASPREAD-26DEC06WASNYK",
+            "yes_sub_title": "Washington wins by over 10.5 Points",
+            "floor_strike": 10.5,
+            "strike_type": "greater",
+            "rules_primary": "If Washington wins the Washington vs New York professional "
+            "basketball game by over 10.5 points, then the market resolves to Yes.",
+            "occurrence_datetime": stamp,
+            "status": "active",
+        }
+    ]
+
+
+def test_a_college_game_is_never_paired_with_an_nba_contract():
+    """2026-12-08 data audit: NCAAB N Dakota St at Washington St was priced against the NBA's
+    Wizards-at-Knicks spread at the same start (a 6c ask against a 50c fair)."""
+
+    start = NOW + timedelta(hours=1)
+    quotes = _spread_quotes("NCAAB", "Washington St", "N Dakota St", "-10.5", start)
+    assert proposals(quotes, _nba_wizards_spread(start)) == []
+
+
+def test_a_name_prefix_never_matches_the_start_of_a_longer_word():
+    from nfr.sports import _event_rule_matches, series_league
+
+    rule = "If Washington wins the Washington vs New York professional basketball game"
+    assert not _event_rule_matches(rule, "Washington St", "N Dakota St", "NCAAB")
+    assert _event_rule_matches(rule, "Washington Wizards", "New York Knicks", "NBA")
+    assert series_league("KXNBASPREAD") == "NBA" and series_league("KXNCAAMBGAME") == "NCAAB"
+    assert series_league("EVT") is None

@@ -169,12 +169,17 @@ def test_trade_report_splits_research_out_and_recuts_past_trades(store):
     research.process_research(rows, outcomes, now=NOW, database_url=store, fees_by_venue=fees)
 
     report = trade_report(environment="all", venue="all", now=NOW)
+    # Re-cut of persist: no quote on the next scan yet, so the edge is taken to have gone.
+    assert report["items"][0]["research_filters"]["ssd-paper-persist"] == "refused"
+    record_scan([quote("0.5000", "0.5550", "2026-09-18T12:02:00+00:00", league="MLB")])
+    report = trade_report(environment="all", venue="all", now=NOW)
     assert [item["strategy_id"] for item in report["items"]] == ["ssd-paper-ev-best"]
     assert report["summary"]["candidates"] == 1  # research trades never inflate the main view
     assert report["by_research_strategy"]["ssd-paper-persist"]["candidates"] == 1
     assert report["by_research_strategy"]["ssd-paper-late"]["candidates"] == 0
-    # The same checks, run on the best-venue trade at its entry: an edge 90 s earlier (persist
-    # kept), no quote 3-15 min earlier (lead and steam refused), 13 days out (early, not late).
+    # The same checks, run on the best-venue trade at its entry: the edge still there on the
+    # next scan 90 s later (persist kept), no quote 3-15 min earlier (lead and steam refused),
+    # 13 days out (early, not late).
     assert report["items"][0]["research_filters"] == {
         "ssd-paper-lead": "refused",
         "ssd-paper-persist": "kept",

@@ -5,5 +5,9 @@
 */5 * * * * root /opt/sillysportsdash/scripts/disk_guard.sh >> /var/log/sillysportsdash-disk-guard.log 2>&1
 # Every minute: host snapshot for the System page (scripts/host_agent.py; errors only in the log).
 * * * * * root nice -n 10 /usr/bin/python3 /opt/sillysportsdash/scripts/host_agent.py >> /var/log/sillysportsdash-host-agent.log 2>&1
-# Daily 06:30 UTC: independent mapping audit (research/mapping_audit.py; read-only, no provider calls).
+# Daily 06:30 UTC: independent mapping audit (research/mapping_audit.py; read-only, no provider
+# calls). It stops itself at 600 MB (--max-memory-mb) and records why: never a kernel kill.
 30 6 * * * root docker exec -w /app sillysportsdash-runner-1 nice -n 15 python -m research.mapping_audit --data-dir /data --rows 150000 --segments 2 --db /data/research.db > /var/log/sillysportsdash-mapping-audit.log 2>&1
+# Hourly at :45: flag paper trades that fail an integrity check (nfr.services.trade_integrity;
+# writes only demo_trades.entry_audit, never deletes). Flagged trades count in no view.
+45 * * * * root docker exec -w /app sillysportsdash-runner-1 nice -n 15 python scripts/flag_trade_integrity.py --apply > /var/log/sillysportsdash-trade-integrity.log 2>&1

@@ -1,5 +1,6 @@
 """Explicit sport profiles and candidate matching; milestone verification is separate."""
 
+import re
 from collections import defaultdict
 from datetime import datetime
 from decimal import Decimal
@@ -357,14 +358,43 @@ def _team_variants(team, league):
     return variants
 
 
+# Kalshi series prefix -> league. A venue event from another league's series is never a
+# candidate (2026-12-08: NCAAB "N Dakota St at Washington St" was paired with the NBA's
+# KXNBASPREAD-26DEC06WASNYK, whose rule reads "Washington vs New York": same start time,
+# "Washington" a prefix of "Washington St" and "N" a prefix of "N Dakota St").
+SERIES_LEAGUE_PREFIXES = {
+    "KXNBA": "NBA",
+    "KXNCAAMB": "NCAAB",
+    "KXNCAAF": "NCAAF",
+    "KXNFL": "NFL",
+    "KXNHL": "NHL",
+    "KXMLB": "MLB",
+    "KXEPL": "EPL",
+    "KXUCL": "UCL",
+    "KXATP": "ATP",
+    "KXWTA": "WTA",
+}
+
+
+def series_league(series: str) -> str | None:
+    """The league a Kalshi series belongs to, or ``None`` when the prefix is unknown."""
+
+    hits = [p for p in SERIES_LEAGUE_PREFIXES if series.upper().startswith(p)]
+    return SERIES_LEAGUE_PREFIXES[max(hits, key=len)] if hits else None
+
+
+def _names_pair(text, first, second):
+    """``"<first> vs <second>"`` in ``text`` as whole names: a variant never matches the
+    start of a longer word ("N" is not "New York")."""
+
+    pattern = rf"(?<![\w.]){re.escape(first)} vs {re.escape(second)}(?![\w])"
+    return re.search(pattern, text) is not None
+
+
 def _event_rule_matches(text, home, away, league):
     homes = _team_variants(home, league)
     aways = _team_variants(away, league)
-    return any(
-        f"{first} vs {second}" in text for first, second in ((h, a) for h in homes for a in aways)
-    ) or any(
-        f"{first} vs {second}" in text for first, second in ((a, h) for h in homes for a in aways)
-    )
+    return any(_names_pair(text, h, a) or _names_pair(text, a, h) for h in homes for a in aways)
 
 
 def proposals(quotes, markets):
@@ -435,6 +465,9 @@ def proposals(quotes, markets):
         home = alias(event.league, event.home_team)
         away = alias(event.league, event.away_team)
         for ticker, candidates in groups_near(event.scheduled_start):
+            owner = series_league(ticker.split("-")[0])
+            if owner is not None and owner != event.league:
+                continue
             if market.market_type == "MONEY" and is_three_way_league(event.league):
                 triple = three_way_contracts(candidates, event)
                 if triple is None:

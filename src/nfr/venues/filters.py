@@ -7,7 +7,7 @@ query unchanged, including its cost: the venue clause is added only once a venue
 
 from __future__ import annotations
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 
 from nfr.persistence.models import DemoTradeRow, MarketRow
 
@@ -49,16 +49,25 @@ def market_venue_clause(session, venue: str | None):
     return MarketRow.venue == venue
 
 
-def trade_strategy_clause(strategy_id: str | None, venue: str | None = None):
+def trade_strategy_clause(
+    strategy_id: str | None, venue: str | None = None, *, valid_only: bool = True
+):
     """Default views hide the opt-in strategies. An explicit non-Kalshi venue includes them:
     Novig and ProphetX are traded only by the best-venue strategy, and ``all`` asks for
-    everything (the website's "All books")."""
+    everything (the website's "All books").
+
+    Every view shows valid trades only (owner, 2026-12-08: "remove the invalid bets"): a trade
+    with an ``entry_audit`` flag (nfr.services.trade_integrity) stays in the database, flag and
+    all, but counts nowhere; ``valid_only=False`` selects the same scope with flagged trades
+    (the closing-line report's excluded rows)."""
 
     if strategy_id:
-        return DemoTradeRow.strategy_id == strategy_id
-    if venue and venue.lower() != DEFAULT_VENUE:
-        return DemoTradeRow.strategy_id.not_in(RESEARCH_STRATEGY_IDS)
-    return DemoTradeRow.strategy_id.not_in(OPT_IN_STRATEGIES + RESEARCH_STRATEGY_IDS)
+        scope = DemoTradeRow.strategy_id == strategy_id
+    elif venue and venue.lower() != DEFAULT_VENUE:
+        scope = DemoTradeRow.strategy_id.not_in(RESEARCH_STRATEGY_IDS)
+    else:
+        scope = DemoTradeRow.strategy_id.not_in(OPT_IN_STRATEGIES + RESEARCH_STRATEGY_IDS)
+    return and_(scope, DemoTradeRow.entry_audit.is_(None)) if valid_only else scope
 
 
 def trade_venue_clause(venue: str | None):

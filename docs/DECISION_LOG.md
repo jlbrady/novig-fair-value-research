@@ -292,3 +292,19 @@
   any result: no research strategy is considered for real money before about 100 closed games
   and closing-line value above zero by more than two standard errors, judged against the
   number of strategies tried (eight).
+
+## 2026-12-08: invalid bets out of every view; data audit; memory kills
+
+- Owner: "Fix the edge held two scans and remove the invalid bets. Ensure all strategies are only
+  tracking valid bets and ensure the data is not poisoned from any earlier bugs." Repository rule
+  (never delete results): invalid trades are flagged and excluded from every figure, not deleted.
+- Audit of all 703 paper trades (read-only, 2026-12-08): 22 already flagged (9 withdrawn
+  reference lines, 13 stale maker fills); one new: a wrong-game match (NCAAB game priced against
+  an NBA contract), fixed at the matcher. No entry at or after the start, no Pinnacle quote over
+  120 s, no settlement inconsistency, no duplicate position; every other Kalshi, Novig and
+  ProphetX trade's Kalshi series and date agree with its game (14 venue trades carry no Kalshi
+  key to compare). The recorded fair (proportional) differs from the robust fair behind the
+  edge by design, not a bug.
+- Memory kills: the daily mapping audit (not the runner) grew to ~800 MB; capped and trimmed. A
+  memory kill is now an event with a time and a process on the System page.
+

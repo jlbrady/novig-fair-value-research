@@ -678,3 +678,74 @@ def test_runner_owls_ceiling_leaves_room_for_extra_cycles():
     assert AUTHORIZED_LIMITS["owls"] >= per_cycle * (cycles + 10)
     # Never more than the 300k monthly plan over a 31-day month of four windows a day.
     assert AUTHORIZED_LIMITS["owls"] * 4 * 31 < 300_000
+
+
+def test_a_memory_kill_is_tracked_for_a_day_without_marking_the_container_broken(tmp_path):
+    """2026-12-08: a daily job run inside the runner container was killed for memory; Docker's
+    sticky OOMKilled flag then showed "runner: killed for memory" while the runner was fine."""
+
+    def snap(hours_ago):
+        at = iso(NOW - timedelta(hours=hours_ago))
+        return host_snapshot(
+            containers=[
+                {"service": "api", "name": "api-1", "running": True, "restart_count": 0},
+                {
+                    "service": "runner",
+                    "name": "runner-1",
+                    "running": True,
+                    "restart_count": 0,
+                    "oom_killed": True,
+                },
+                {"service": "executor", "name": "executor-1", "running": True, "restart_count": 0},
+            ],
+            memory_kills={
+                "events": [
+                    {
+                        "at": at,
+                        "pid": 7,
+                        "process": "python",
+                        "rss_mb": 765,
+                        "container": "runner-1",
+                    }
+                ],
+                "recorded": 1,
+            },
+        )
+
+    write_host(tmp_path, snap(2))
+    checks = by_id(build(tmp_path))
+    assert checks["containers"].status != "critical"
+    kills = checks["memory_kills"]
+    assert kills.status == "warn" and "python (765 MB) in runner-1" in kills.summary
+    assert "1 in the last 30 days" in kills.detail
+
+    write_host(tmp_path, snap(30))
+    kills = by_id(build(tmp_path))["memory_kills"]
+    assert kills.status == "ok" and kills.summary.startswith("None in the last 24 h · 1 in the")
+
+
+def test_an_older_agent_still_reports_dockers_flag(tmp_path):
+    snap = host_snapshot()
+    snap["containers"][1]["oom_killed"] = True
+    write_host(tmp_path, snap)
+    checks = by_id(build(tmp_path))
+    assert "killed for memory" in checks["containers"].summary
+    assert "memory_kills" not in checks
+
+
+def test_a_mapping_audit_stopped_by_its_memory_cap_warns(tmp_path):
+    write_host(tmp_path, host_snapshot())
+    derived = tmp_path / "derived"
+    derived.mkdir(exist_ok=True)
+    report = {"generated_at": iso(NOW - timedelta(hours=20)), "contract_sides": 5, "problems": {}}
+    (derived / "mapping_audit.json").write_text(json.dumps(report))
+    failure = derived / "mapping_audit_failure.json"
+    failure.write_text(
+        json.dumps(
+            {"at": iso(NOW - timedelta(hours=1)), "error": "stopped at its 600 MB memory cap"}
+        )
+    )
+    check = by_id(build(tmp_path))["mapping_audit"]
+    assert check.status == "warn" and "600 MB memory cap" in check.detail
+    failure.write_text(json.dumps({"at": iso(NOW - timedelta(hours=30)), "error": "x"}))
+    assert by_id(build(tmp_path))["mapping_audit"].status == "ok"  # an older failure: superseded

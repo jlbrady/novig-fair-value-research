@@ -489,7 +489,9 @@ def _server_checks(c: _Checks, host: dict | None, age: float | None, points: lis
                 problems.append(f"{service}: missing")
             elif not row.get("running"):
                 problems.append(f"{service}: {row.get('state')} (exit {row.get('exit_code')})")
-            elif row.get("oom_killed"):
+            elif row.get("oom_killed") and host.get("memory_kills") is None:
+                # Agents before v2 report only Docker's sticky flag. v2 records each kernel
+                # kill with its time and process: judged by "Memory kills" below.
                 problems.append(f"{service}: killed for memory")
         restarts = sum(int(row.get("restart_count") or 0) for row in containers)
         c.add(
@@ -501,6 +503,8 @@ def _server_checks(c: _Checks, host: dict | None, age: float | None, points: lis
             if problems
             else f"{', '.join(APP_CONTAINERS)} running · {restarts} automatic restarts",
         )
+
+    _memory_kills_check(c, group, host)
 
     tls = host.get("tls") or []
     now = datetime.now(UTC)
@@ -710,6 +714,48 @@ def _pause_for_deploy(c: _Checks, deploy: dict) -> None:
                 + (f" {check.detail}" if check.detail else "")
             )
             check.summary = f"Paused for deploy · {check.summary}"
+
+
+MEMORY_KILL_WARN_SECONDS = 24 * 3600
+MEMORY_KILL_HISTORY_DAYS = 30
+
+
+def _memory_kills_check(c: _Checks, group: str, host: dict) -> None:
+    """Kernel out-of-memory kills, one event each (scripts/host_agent.py, 2026-12-08). A kill
+    is an outage worth seeing for a day; Docker restarts a killed service by itself and the
+    runner's next cycle replaces a killed scan, so older kills are history, not a fault."""
+
+    kills = host.get("memory_kills")
+    if not isinstance(kills, dict):
+        return
+    at = _parse(host.get("collected_at")) or datetime.now(UTC)
+    events = [
+        (moment, event)
+        for event in kills.get("events") or []
+        if (moment := _parse(event.get("at"))) is not None
+    ]
+    recent = [(m, e) for m, e in events if (at - m).total_seconds() <= MEMORY_KILL_WARN_SECONDS]
+    month = [m for m, _ in events if (at - m).days < MEMORY_KILL_HISTORY_DAYS]
+    history = f"{len(month)} in the last {MEMORY_KILL_HISTORY_DAYS} days"
+    if events:
+        history += f" (last {events[-1][0].astimezone(UTC):%b %d %H:%M} UTC)"
+    if recent:
+        moment, last = recent[-1]
+        summary = (
+            f"{len(recent)} in the last 24 h: {last.get('process')} "
+            f"({last.get('rss_mb')} MB) in {last.get('container')} at {_clock(moment)}"
+        )
+        c.add(
+            "memory_kills",
+            group,
+            "Memory kills",
+            "warn",
+            summary,
+            f"{history}. The kernel stopped a process to free memory; Docker restarts a "
+            "killed service and the runner's next cycle replaces a killed scan.",
+        )
+    else:
+        c.add("memory_kills", group, "Memory kills", "ok", f"None in the last 24 h · {history}")
 
 
 def _clock(moment: datetime) -> str:
@@ -1133,11 +1179,17 @@ def _mapping_check(c: _Checks, data_dir: Path, now: datetime) -> None:
     settled = len((report.get("settled_trades") or {}).get("problems") or [])
     price = (problems.get("PRICE") or {}).get("count", 0)
     age = _age(report.get("generated_at"), now)
+    # A run stopped by its own memory cap (research/mapping_audit.py) leaves this record and
+    # the previous report in place.
+    failure = _read_json(data_dir / "derived" / "mapping_audit_failure.json")
+    failed_at = _parse(failure.get("at")) if isinstance(failure, dict) else None
+    reported_at = _parse(report.get("generated_at"))
+    stopped = failed_at is not None and (reported_at is None or failed_at > reported_at)
     status = (
         "critical"
         if any(semantic.values()) or settled
         else "warn"
-        if price or age is None or age > MAPPING_AUDIT_WARN_SECONDS
+        if price or stopped or age is None or age > MAPPING_AUDIT_WARN_SECONDS
         else "ok"
     )
     summary = (
@@ -1152,7 +1204,18 @@ def _mapping_check(c: _Checks, data_dir: Path, now: datetime) -> None:
         "Mapping audit",
         status,
         summary + f" · {_duration(age)} ago",
-        f"{price} sides priced >20c from Kalshi's mid (possible mis-map)" if price else None,
+        "; ".join(
+            text
+            for text in (
+                f"{price} sides priced >20c from Kalshi's mid (possible mis-map)" if price else "",
+                f"Last run {failure.get('error')} at {_clock(failed_at)}; showing the previous "
+                "report"
+                if stopped
+                else "",
+            )
+            if text
+        )
+        or None,
     )
     live = report.get("live")
     if isinstance(live, dict):

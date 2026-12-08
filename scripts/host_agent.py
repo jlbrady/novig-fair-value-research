@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -30,7 +31,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-AGENT_VERSION = "1"
+AGENT_VERSION = "2"
 ROOT = Path("/opt/sillysportsdash")
 HISTORY_KEEP = 7 * 24 * 60  # one line a minute for 7 days (~2 MB)
 TOP_PROCESSES = 8
@@ -258,6 +259,79 @@ def collect_containers() -> list:
     return sorted(rows, key=lambda row: row["name"])
 
 
+# Kernel out-of-memory kills (2026-12-08). Docker's per-container OOMKilled flag stays set for
+# the container's lifetime once any process in it was killed (even a short ``docker exec`` job),
+# so it cannot say when or how often. These are the kernel's own records: one event each.
+MEMORY_KILLS_FILE = "memory_kills.jsonl"
+MEMORY_KILLS_KEEP = 500
+_KILLED = re.compile(r"^(\S+) .*Out of memory: Killed process (\d+) \(([^)]*)\).*?anon-rss:(\d+)kB")
+_MEMCG = re.compile(r"oom-kill:.*task_memcg=([^,]*),task=[^,]*,pid=(\d+)")
+
+
+def parse_memory_kills(text: str, names: dict[str, str]) -> list[dict]:
+    """``journalctl -k -o short-iso-precise`` lines -> one event per killed process."""
+
+    cgroup_of: dict[str, str] = {}
+    events = []
+    for line in text.splitlines():
+        memcg = _MEMCG.search(line)
+        if memcg:
+            cgroup_of[memcg.group(2)] = memcg.group(1)
+            continue
+        killed = _KILLED.search(line)
+        if not killed:
+            continue
+        at, pid, process, rss_kb = killed.groups()
+        cgroup = cgroup_of.get(pid, "")
+        marker = cgroup.find("docker-")
+        container = cgroup[marker + len("docker-") :][:12] if marker >= 0 else None
+        events.append(
+            {
+                "at": at,
+                "pid": int(pid),
+                "process": process,
+                "rss_mb": round(int(rss_kb) / 1024),
+                "container": names.get(container, f"container {container}")
+                if container
+                else "host",
+            }
+        )
+    return events
+
+
+def collect_memory_kills(ops: Path, names: dict[str, str]) -> dict:
+    """New kernel memory kills appended to ``ops/memory_kills.jsonl`` (kept past the journal's
+    retention); returns the recorded events, newest last."""
+
+    result = subprocess.run(
+        [
+            "journalctl", "-k", "--since", "-8 days", "--no-pager", "-o", "short-iso-precise",
+            "--grep", "oom-kill:|Out of memory: Killed process",
+        ],
+        capture_output=True, text=True, timeout=20, check=False,
+    )  # fmt: skip
+    if result.returncode not in (0, 1):  # 1: no matching lines
+        raise RuntimeError(f"journalctl exited {result.returncode}: {result.stderr.strip()[:200]}")
+    path = ops / MEMORY_KILLS_FILE
+    known = []
+    if path.exists():
+        for line in path.read_text().splitlines():
+            try:
+                known.append(json.loads(line))
+            except ValueError:
+                continue
+    seen = {(event.get("at"), event.get("pid")) for event in known}
+    fresh = [
+        event
+        for event in parse_memory_kills(result.stdout, names)
+        if (event["at"], event["pid"]) not in seen
+    ]
+    if fresh:
+        known = (known + fresh)[-MEMORY_KILLS_KEEP:]
+        write_atomic(path, "".join(json.dumps(event) + "\n" for event in known))
+    return {"events": known[-50:], "recorded": len(known)}
+
+
 def collect_docker_disk(state: dict, now: float) -> dict | None:
     cached = state.get("docker_disk")
     if cached and now - cached.get("at", 0) < DOCKER_DF_EVERY_SECONDS:
@@ -432,6 +506,7 @@ def snapshot(data: Path, root: Path) -> dict:
         "disk": attempt("disk", collect_disk, data),
         "services": attempt("services", collect_services),
         "containers": containers,
+        "memory_kills": attempt("memory_kills", collect_memory_kills, ops, names),
         "docker_disk": attempt("docker_disk", collect_docker_disk, state, now),
         "logs": attempt("logs", collect_logs),
         "tls": attempt("tls", collect_tls),

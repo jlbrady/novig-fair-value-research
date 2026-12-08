@@ -59,3 +59,42 @@ def test_storage_groups_backups_by_kind(tmp_path):
     kinds = {row["kind"]: row for row in storage["backups"]}
     assert kinds["research-pre"]["count"] == 2 and kinds["research-pre"]["bytes"] == 7
     assert storage["backups_bytes"] == 8
+
+
+KERNEL = """\
+2026-12-08T06:50:45.318000+00:00 droplet kernel: oom-kill:constraint=CONSTRAINT_NONE,nodemask=(null),cpuset=init.scope,mems_allowed=0,global_oom,task_memcg=/system.slice/docker-2b7ca0b0f0ae267def3cd241309eba26b2.scope,task=python,pid=580423,uid=0
+2026-12-08T06:50:45.318521+00:00 droplet kernel: Out of memory: Killed process 580423 (python) total-vm:816912kB, anon-rss:783360kB, file-rss:128kB, shmem-rss:0kB, UID:0 pgtables:1644kB oom_score_adj:0
+2026-12-02T16:04:38.266603+00:00 droplet kernel: Out of memory: Killed process 137518 (python3) total-vm:1054248kB, anon-rss:1031552kB, file-rss:2304kB
+"""
+
+
+def test_memory_kills_are_parsed_per_process_with_their_container():
+    events = host_agent.parse_memory_kills(KERNEL, {"2b7ca0b0f0ae": "sillysportsdash-runner-1"})
+    assert events == [
+        {
+            "at": "2026-12-08T06:50:45.318521+00:00",
+            "pid": 580423,
+            "process": "python",
+            "rss_mb": 765,
+            "container": "sillysportsdash-runner-1",
+        },
+        {
+            "at": "2026-12-02T16:04:38.266603+00:00",
+            "pid": 137518,
+            "process": "python3",
+            "rss_mb": 1007,
+            "container": "host",
+        },
+    ]
+
+
+def test_memory_kills_are_recorded_once_and_kept_past_the_journal(tmp_path, monkeypatch):
+    class Done:
+        returncode, stdout, stderr = 0, KERNEL, ""
+
+    monkeypatch.setattr(host_agent.subprocess, "run", lambda *a, **k: Done())
+    first = host_agent.collect_memory_kills(tmp_path, {})
+    again = host_agent.collect_memory_kills(tmp_path, {})
+    assert first["recorded"] == again["recorded"] == 2
+    Done.stdout, Done.returncode = "", 1  # journal rotated: no lines, exit 1
+    assert host_agent.collect_memory_kills(tmp_path, {})["recorded"] == 2
