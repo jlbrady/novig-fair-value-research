@@ -19,15 +19,23 @@ positions and caps; none is ever mirrored by real money (``nfr.safety.live_mirro
 | ``ssd-paper-major`` | NFL, NBA, NHL, MLB, EPL or UCL | softer college lines |
 | ``ssd-paper-no-longshot`` | the price is 30c or more | longshots lost most to the close |
 | ``ssd-paper-pct`` | expected profit is >= 1% of the price paid | a % minimum, not 0.5c |
+| ``ssd-paper-within6h`` | the game starts within 6 h | commit late, best bet per scan |
 
 The last two (owner, 2026-12-08): contracts under 30c lost -1.58c per contract to the close
 (-10% of stake, 18 games) against -0.65c at 45-55c; and real money's minimum is 0.5c per
 contract whatever the price, which asks a 20c contract for 2.5% and a 90c one for 0.56%.
 ``pct`` asks every price for 1% of the price paid (= 0.5c at 50c, the typical entry).
 
+``within6h`` (owner, 2026-12-08, "option 1"): one bet per game is first-come across scans, and
+after 88% of best-venue bets a larger edge appeared later on the same game (hindsight upper
+bound); the median bet was placed 16 h before the start, and closing-line value improved the
+nearer the start (24 h+ -0.84c, 6-24 h -0.70c, 1-6 h -0.43c, last hour -0.11c). It commits to
+no game until 6 h before the start; each scan in that window still takes the game's most
+lucrative bet across markets and books (the best-venue ranking). ``late`` is the 60-min version.
+
 Evaluation rule, fixed before any result (owner discussion 2026-12-07): none is considered for
 real money before about 100 closed games and a closing-line value above zero by more than two
-standard errors, judged against the number of strategies tried (ten here).
+standard errors, judged against the number of strategies tried (eleven here).
 """
 
 from __future__ import annotations
@@ -55,6 +63,7 @@ STEAM_MIN_FAIR_MOVE = Decimal("0.02")
 PERSIST_WINDOW = (timedelta(seconds=45), timedelta(seconds=180))
 FRESH_MAX_SOURCE_AGE = Decimal(15)
 LATE_WITHIN = timedelta(minutes=60)
+COMMIT_WITHIN = timedelta(hours=6)
 EARLY_FROM = timedelta(hours=6)
 MID_PRICES = (Decimal("0.30"), Decimal("0.70"))
 MAJOR_LEAGUES = frozenset({"NFL", "NBA", "NHL", "MLB", "EPL", "UCL"})
@@ -97,6 +106,13 @@ def late(scoped, row, outcome, now, candidate=None) -> tuple[str | None, dict[st
     if until is None or until > LATE_WITHIN:
         return "the game starts more than 60 min from now", {}
     return None, {"minutes_to_start": round(until.total_seconds() / 60, 1)}
+
+
+def within6h(scoped, row, outcome, now, candidate=None) -> tuple[str | None, dict[str, Any]]:
+    until = _until_start(row, now)
+    if until is None or until > COMMIT_WITHIN:
+        return "the game starts more than 6 h from now: not committing yet", {}
+    return None, {"hours_to_start": round(until.total_seconds() / 3600, 2)}
 
 
 def early(scoped, row, outcome, now, candidate=None) -> tuple[str | None, dict[str, Any]]:
@@ -154,6 +170,7 @@ VARIANTS: tuple[BestVariant, ...] = (
     BestVariant("ssd-paper-major", RESEARCH_VERSION, gate=major),
     BestVariant("ssd-paper-no-longshot", RESEARCH_VERSION, gate=no_longshot),
     BestVariant("ssd-paper-pct", RESEARCH_VERSION, gate=pct),
+    BestVariant("ssd-paper-within6h", RESEARCH_VERSION, gate=within6h),
 )
 assert tuple(v.strategy_id for v in VARIANTS) == RESEARCH_STRATEGY_IDS
 assert LEAD_MIN_FAIR_MOVE < STEAM_MIN_FAIR_MOVE

@@ -69,6 +69,8 @@ def test_every_research_strategy_settles_with_best_venue_and_is_never_mirrored()
         ("ssd-paper-mid", {}, "0.71", False),
         ("ssd-paper-major", {"league": "NBA"}, "0.50", True),
         ("ssd-paper-major", {"league": "NCAAB"}, "0.50", False),
+        ("ssd-paper-within6h", {"scheduled_start": "2026-09-18T18:00:30+00:00"}, "0.50", True),
+        ("ssd-paper-within6h", {"scheduled_start": "2026-09-18T18:01:00+00:00"}, "0.50", False),
         ("ssd-paper-no-longshot", {}, "0.30", True),
         ("ssd-paper-no-longshot", {}, "0.29", False),
         # 1% of the price: 0.32c at 32c passes, 0.36c at 40c does not (0.9%).
@@ -209,6 +211,7 @@ def test_trade_report_splits_research_out_and_recuts_past_trades(store):
         "ssd-paper-major": "kept",
         "ssd-paper-no-longshot": "kept",
         "ssd-paper-pct": "kept",
+        "ssd-paper-within6h": "refused",
     }
     recut = report["by_research_filter"]
     assert recut["baseline"]["candidates"] == 1

@@ -30,6 +30,7 @@ RESEARCH_STRATEGY_IDS = (
     "ssd-paper-major",
     "ssd-paper-no-longshot",
     "ssd-paper-pct",
+    "ssd-paper-within6h",
 )
 
 
