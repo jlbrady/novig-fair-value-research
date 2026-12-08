@@ -48,6 +48,7 @@ from nfr.persistence.repositories import TradeRepository
 from nfr.services import trading
 from nfr.venues import KALSHI, NOVIG, PROPHETX, VENUE_ORDER
 from nfr.venues.fees import VenueFees, fee_for, load_venue_fees, settlement_fee
+from nfr.venues.filters import RESEARCH_STRATEGY_IDS
 
 BEST_STRATEGY_ID = "ssd-paper-ev-best"
 BEST_STRATEGY_VERSION = "1.2.0"  # 1.2.0 (2026-12-07): no event over 3 days ahead
@@ -426,18 +427,8 @@ def _aware_or_none(row):
     return _aware(row.get("latest_quote_received_at") or row.get("received_at"))
 
 
-# Research paper strategies on the best-venue rules (nfr.paper_research; owner 2026-12-07).
-# Listed here so settlement needs no import of them; tests pin the two lists together.
-RESEARCH_STRATEGY_IDS = (
-    "ssd-paper-lead",
-    "ssd-paper-persist",
-    "ssd-paper-steam",
-    "ssd-paper-fresh",
-    "ssd-paper-late",
-    "ssd-paper-early",
-    "ssd-paper-mid",
-    "ssd-paper-major",
-)
+# Research paper strategies on the best-venue rules (nfr.paper_research; owner 2026-12-07);
+# the list lives with the view filters, which hide them. Tests pin it to the module.
 # Their Novig and ProphetX positions settle with best-venue's.
 FAMILY_STRATEGY_IDS = (BEST_STRATEGY_ID, *RESEARCH_STRATEGY_IDS)
 

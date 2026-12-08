@@ -7,7 +7,7 @@ query unchanged, including its cost: the venue clause is added only once a venue
 
 from __future__ import annotations
 
-from sqlalchemy import func, select, true
+from sqlalchemy import func, select
 
 from nfr.persistence.models import DemoTradeRow, MarketRow
 
@@ -15,6 +15,20 @@ DEFAULT_VENUE = "kalshi"
 VENUES = ("kalshi", "novig", "prophetx", "all")
 # Strategies hidden from default trade, performance and CLV views (opt in by strategy_id).
 OPT_IN_STRATEGIES = ("ssd-paper-ev-best",)
+# Research paper strategies (nfr.paper_research; owner 2026-12-07). Eight filters of the same
+# best-venue candidates, so they would multiply every game in any view: hidden from every view,
+# whatever the venue, unless a caller names one by strategy_id. The trade closing-line report
+# shows them in their own section (by_research_strategy).
+RESEARCH_STRATEGY_IDS = (
+    "ssd-paper-lead",
+    "ssd-paper-persist",
+    "ssd-paper-steam",
+    "ssd-paper-fresh",
+    "ssd-paper-late",
+    "ssd-paper-early",
+    "ssd-paper-mid",
+    "ssd-paper-major",
+)
 
 
 def other_venues_present(session) -> bool:
@@ -43,8 +57,8 @@ def trade_strategy_clause(strategy_id: str | None, venue: str | None = None):
     if strategy_id:
         return DemoTradeRow.strategy_id == strategy_id
     if venue and venue.lower() != DEFAULT_VENUE:
-        return true()
-    return DemoTradeRow.strategy_id.not_in(OPT_IN_STRATEGIES)
+        return DemoTradeRow.strategy_id.not_in(RESEARCH_STRATEGY_IDS)
+    return DemoTradeRow.strategy_id.not_in(OPT_IN_STRATEGIES + RESEARCH_STRATEGY_IDS)
 
 
 def trade_venue_clause(venue: str | None):

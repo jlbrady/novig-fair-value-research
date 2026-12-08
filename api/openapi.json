@@ -3508,6 +3508,20 @@
             ],
             "title": "Realized Net Pnl"
           },
+          "research_filters": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Research Filters"
+          },
           "scheduled_start": {
             "title": "Scheduled Start",
             "type": "string"
@@ -3623,6 +3637,20 @@
               "$ref": "#/components/schemas/ClosingLineCohortDTO"
             },
             "title": "By Line Source",
+            "type": "object"
+          },
+          "by_research_filter": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ClosingLineCohortDTO"
+            },
+            "title": "By Research Filter",
+            "type": "object"
+          },
+          "by_research_strategy": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ClosingLineCohortDTO"
+            },
+            "title": "By Research Strategy",
             "type": "object"
           },
           "by_strategy": {

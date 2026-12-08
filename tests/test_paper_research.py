@@ -141,3 +141,55 @@ def test_one_failing_strategy_never_stops_the_others(store, monkeypatch):
         rows, outcomes, now=NOW, database_url=store, fees_by_venue=venue_fees()
     )
     assert "boom" in results[0]["error"] and results[1]["opened"] == 1
+
+
+def test_research_trades_are_hidden_from_every_default_view():
+    from sqlalchemy.dialects import sqlite
+
+    from nfr.venues.filters import trade_strategy_clause
+
+    def sql(clause):
+        return str(clause.compile(dialect=sqlite.dialect(), compile_kwargs={"literal_binds": True}))
+
+    for venue_name in (None, "kalshi", "novig", "prophetx", "all"):
+        text = sql(trade_strategy_clause(None, venue_name))
+        assert all(f"'{name}'" in text for name in RESEARCH_STRATEGY_IDS), venue_name
+    assert "ssd-paper-mid" in sql(trade_strategy_clause("ssd-paper-mid", "all"))
+
+
+def test_trade_report_splits_research_out_and_recuts_past_trades(store):
+    from nfr.paper_best import process_best
+    from nfr.services.closing_line import trade_report
+
+    record_scan([quote("0.5000", "0.5500", "2026-09-18T11:59:00+00:00", league="MLB")])
+    rows = [quote("0.5000", "0.5600", SCAN, league="MLB")]
+    outcomes = record_scan(rows).model_dump(mode="json")["outcomes"]
+    fees = venue_fees()
+    assert process_best(rows, outcomes, now=NOW, database_url=store, fees_by_venue=fees)["opened"]
+    research.process_research(rows, outcomes, now=NOW, database_url=store, fees_by_venue=fees)
+
+    report = trade_report(environment="all", venue="all", now=NOW)
+    assert [item["strategy_id"] for item in report["items"]] == ["ssd-paper-ev-best"]
+    assert report["summary"]["candidates"] == 1  # research trades never inflate the main view
+    assert report["by_research_strategy"]["ssd-paper-persist"]["candidates"] == 1
+    assert report["by_research_strategy"]["ssd-paper-late"]["candidates"] == 0
+    # The same checks, run on the best-venue trade at its entry: an edge 90 s earlier (persist
+    # kept), no quote 3-15 min earlier (lead and steam refused), 13 days out (early, not late).
+    assert report["items"][0]["research_filters"] == {
+        "ssd-paper-lead": "refused",
+        "ssd-paper-persist": "kept",
+        "ssd-paper-steam": "refused",
+        "ssd-paper-fresh": "kept",
+        "ssd-paper-late": "refused",
+        "ssd-paper-early": "kept",
+        "ssd-paper-mid": "kept",
+        "ssd-paper-major": "kept",
+    }
+    recut = report["by_research_filter"]
+    assert recut["baseline"]["candidates"] == 1
+    assert recut["ssd-paper-mid"]["candidates"] == 1 and recut["ssd-paper-late"]["candidates"] == 0
+    # A research strategy named explicitly: its own trades, no re-cut of them.
+    mid = trade_report(environment="all", venue="all", now=NOW, strategy_id="ssd-paper-mid")
+    assert [i["strategy_id"] for i in mid["items"]] == ["ssd-paper-mid"]
+    assert mid["items"][0]["research_filters"] is None
+    assert all(c["candidates"] == 0 for c in mid["by_research_strategy"].values())
