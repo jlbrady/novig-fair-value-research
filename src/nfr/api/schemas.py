@@ -488,6 +488,8 @@ class TradeClosingLineItemDTO(DTO):
     realized_net_pnl: OptionalNumber = None
     venue: str = "kalshi"
     entry_edge: str = "unknown"
+    # Would each research strategy have kept this trade? kept, refused or unknown (re-cut).
+    research_filters: dict[str, str] | None = None
     event_id: str
     event_name: str
     league: str
@@ -551,6 +553,10 @@ class TradeClosingLineReportDTO(DTO):
     by_entry_lead: dict[str, ClosingLineCohortDTO] = Field(default_factory=dict)
     by_venue: dict[str, ClosingLineCohortDTO] = Field(default_factory=dict)
     by_entry_edge: dict[str, ClosingLineCohortDTO] = Field(default_factory=dict)
+    # The research paper strategies' own trades (hidden from every other view).
+    by_research_strategy: dict[str, ClosingLineCohortDTO] = Field(default_factory=dict)
+    # Past valid entries re-cut by each research check; "baseline" = all checkable ones.
+    by_research_filter: dict[str, ClosingLineCohortDTO] = Field(default_factory=dict)
     items: list[TradeClosingLineItemDTO]
 
 

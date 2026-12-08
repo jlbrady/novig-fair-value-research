@@ -26,7 +26,7 @@ standard errors, judged against the number of strategies tried (eight here).
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -170,3 +170,61 @@ def process_research(
                 }
             )
     return results
+
+
+def _utc(value: datetime) -> datetime:
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
+# The checks that compare against earlier stored quotes need the entry's own observation.
+_NEEDS_HISTORY = frozenset({"ssd-paper-lead", "ssd-paper-steam", "ssd-paper-persist"})
+
+
+def retro_filters(scoped, trade, event, entry_observation) -> dict[str, str]:
+    """Would each research strategy have kept this already-made paper trade? ``kept``,
+    ``refused`` or ``unknown`` (an input the check needs was not stored), from the same checks
+    the strategies run live, evaluated at the trade's entry instant with what was stored then.
+
+    A re-cut of trades the base strategies took, not a replay: a research strategy might have
+    taken another book on a game where the chosen book failed its check (owner, 2026-12-07)."""
+
+    from nfr.paper_best import Candidate
+
+    fair = _robust(entry_observation) if entry_observation is not None else None
+    ask = (
+        Decimal(entry_observation.market_price)
+        if entry_observation is not None
+        else Decimal(trade.entry_price)
+    )
+    row = {
+        "robust_fair_probability": str(fair) if fair is not None else None,
+        "ask": str(ask),
+        "source_age_seconds": (
+            str(trade.entry_quote_age_seconds)
+            if trade.entry_quote_age_seconds is not None
+            else None
+        ),
+        "scheduled_start": _utc(event.scheduled_start),
+        "league": event.league,
+    }
+    outcome = {"observation_id": entry_observation.observation_id if entry_observation else None}
+    candidate = Candidate(
+        0,
+        trade.venue or "kalshi",
+        True,
+        "",
+        ask=Decimal(trade.entry_price),
+        fee_per_contract=Decimal(trade.entry_fee_per_contract or 0),
+    )
+    now = _utc(trade.opened_at)
+    verdicts: dict[str, str] = {}
+    for variant in VARIANTS:
+        if variant.strategy_id in _NEEDS_HISTORY and (entry_observation is None or fair is None):
+            verdicts[variant.strategy_id] = "unknown"
+            continue
+        if variant.strategy_id == "ssd-paper-fresh" and trade.entry_quote_age_seconds is None:
+            verdicts[variant.strategy_id] = "unknown"
+            continue
+        reason, _ = variant.gate(scoped, row, outcome, now, candidate)
+        verdicts[variant.strategy_id] = "kept" if reason is None else "refused"
+    return verdicts

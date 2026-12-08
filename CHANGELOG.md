@@ -6,6 +6,22 @@ same version number when the two ship together.
 
 ## Unreleased
 
+### Added (research re-cut, owner request 2026-12-07)
+
+- The trade closing-line report re-cuts past valid entries by each research check
+  (`by_research_filter`, with `baseline` = every trade all eight checks could be run on; each
+  item's `research_filters` says kept, refused or unknown), running the same checks the research
+  strategies run live, at each trade's entry instant. A re-cut, not a replay: a strategy might
+  have taken another book where the chosen one failed. Same data that suggested the checks, so a
+  lead, not proof.
+- The research strategies' own trades are reported in `by_research_strategy`.
+
+### Fixed
+
+- Research strategies' trades were counted in the default (Kalshi) and All-books trade,
+  performance and closing-line views after the 825d065 deploy; they are now hidden from every
+  view unless asked for by `strategy_id` (`RESEARCH_STRATEGY_IDS` in `nfr.venues.filters`).
+
 ### Added (research, owner request 2026-12-07)
 
 - Eight paper-only research strategies (`nfr.paper_research`), each the best-venue candidates

@@ -47,7 +47,12 @@ from sqlalchemy import select
 
 from nfr.persistence import db
 from nfr.persistence.models import EventRow, MarketRow, ObservationRow, OpportunityRow
-from nfr.venues.filters import market_venue_clause, trade_strategy_clause, trade_venue_clause
+from nfr.venues.filters import (
+    RESEARCH_STRATEGY_IDS,
+    market_venue_clause,
+    trade_strategy_clause,
+    trade_venue_clause,
+)
 
 METHODOLOGY_VERSION = "clv-v2"
 PROPORTIONAL_METHODOLOGY_VERSION = "clv-v1"
@@ -710,6 +715,25 @@ def _entry_observation(scoped, trade) -> ObservationRow | None:
     ).first()
 
 
+def research_recut(clean: list[dict[str, Any]]) -> dict[str, Any]:
+    """Past valid-entry trades re-cut by each research strategy's check (owner 2026-12-07):
+    ``baseline`` is every trade all eight checks could be run on; each strategy's cohort is
+    the trades its check would have kept. Same data that suggested the checks: a lead to
+    watch, not proof (the research strategies' own trades are the test)."""
+
+    known = [
+        item
+        for item in clean
+        if item.get("research_filters") and "unknown" not in item["research_filters"].values()
+    ]
+    out = {"baseline": _cohort_summary(known)}
+    for name in RESEARCH_STRATEGY_IDS:
+        out[name] = _cohort_summary(
+            [item for item in known if item["research_filters"].get(name) == "kept"]
+        )
+    return out
+
+
 def trade_report(
     *,
     environment: str = "live",
@@ -733,22 +757,29 @@ def trade_report(
         raise ValueError("naive datetime refused")
 
     def run(scoped) -> dict[str, Any]:
+        from nfr.paper_research import retro_filters  # lazy: it imports the paper strategies
+
         closes = {row.demo_trade_id: row for row in scoped.scalars(select(TradeCloseRow))}
-        statement = (
-            select(DemoTradeRow, MarketRow, EventRow)
-            .join(MarketRow, MarketRow.market_id == DemoTradeRow.market_id)
-            .join(EventRow, EventRow.event_id == DemoTradeRow.event_id)
-        )
-        if environment != "all":
-            statement = statement.where(DemoTradeRow.data_environment == environment)
-        # Default: every strategy but the opt-in best-venue one (unchanged report); a
-        # ``strategy_id`` and/or ``venue`` scopes it (nfr.venues.filters).
-        statement = statement.where(trade_strategy_clause(strategy_id, venue))
-        clause = trade_venue_clause(venue)
-        if clause is not None:
-            statement = statement.where(clause)
-        items: list[dict[str, Any]] = []
-        for trade, market, event in scoped.execute(statement).all():
+
+        def scoped_trades(strategy_clause):
+            statement = (
+                select(DemoTradeRow, MarketRow, EventRow)
+                .join(MarketRow, MarketRow.market_id == DemoTradeRow.market_id)
+                .join(EventRow, EventRow.event_id == DemoTradeRow.event_id)
+                .where(strategy_clause)
+            )
+            if environment != "all":
+                statement = statement.where(DemoTradeRow.data_environment == environment)
+            clause = trade_venue_clause(venue)
+            if clause is not None:
+                statement = statement.where(clause)
+            return scoped.execute(statement).all()
+
+        def build(rows, *, retro: bool) -> list[dict[str, Any]]:
+            built = [one(trade, market, event, retro=retro) for trade, market, event in rows]
+            return built
+
+        def one(trade, market, event, *, retro: bool) -> dict[str, Any]:
             recent = (
                 scoped.scalars(
                     select(ObservationRow)
@@ -763,13 +794,14 @@ def trade_report(
                 if now >= event.scheduled_start
                 else []
             )
+            entry_observation = _entry_observation(scoped, trade)
             evaluated = evaluate_trade(
                 trade,
                 list(recent),
                 scheduled_start=event.scheduled_start,
                 now=now,
                 close_window=close_window,
-                entry_observation=_entry_observation(scoped, trade),
+                entry_observation=entry_observation,
             )
             evaluated = merge_trade_close(
                 evaluated,
@@ -785,31 +817,44 @@ def trade_report(
                 if trade.entry_expected_return is not None
                 else None
             )
-            items.append(
-                {
-                    "demo_trade_id": trade.demo_trade_id,
-                    "strategy_id": trade.strategy_id,
-                    "strategy_version": trade.strategy_version,
-                    "entry_audit": trade.entry_audit or "clean",
-                    "line_source": trade.entry_line_source or "unknown",
-                    "trade_status": trade.status,
-                    "realized_net_pnl": _text(
-                        Decimal(trade.net_pnl) if trade.net_pnl is not None else None
-                    ),
-                    "event_id": event.event_id,
-                    "event_name": event.display_name,
-                    "league": event.league,
-                    "market_type": market.market_type,
-                    "selection": trade.selection,
-                    "venue_ticker": market.venue_ticker,
-                    "scheduled_start": _iso(event.scheduled_start),
-                    "entry_lead_minutes": _text(lead),
-                    "entry_lead": entry_lead_bucket(lead),
-                    "venue": trade.venue or "kalshi",
-                    "entry_edge": entry_edge_bucket(edge),
-                    **evaluated,
-                }
-            )
+            return {
+                "demo_trade_id": trade.demo_trade_id,
+                "strategy_id": trade.strategy_id,
+                "strategy_version": trade.strategy_version,
+                "entry_audit": trade.entry_audit or "clean",
+                "line_source": trade.entry_line_source or "unknown",
+                "trade_status": trade.status,
+                "realized_net_pnl": _text(
+                    Decimal(trade.net_pnl) if trade.net_pnl is not None else None
+                ),
+                "event_id": event.event_id,
+                "event_name": event.display_name,
+                "league": event.league,
+                "market_type": market.market_type,
+                "selection": trade.selection,
+                "venue_ticker": market.venue_ticker,
+                "scheduled_start": _iso(event.scheduled_start),
+                "entry_lead_minutes": _text(lead),
+                "entry_lead": entry_lead_bucket(lead),
+                "venue": trade.venue or "kalshi",
+                "entry_edge": entry_edge_bucket(edge),
+                "research_filters": (
+                    retro_filters(scoped, trade, event, entry_observation) if retro else None
+                ),
+                **evaluated,
+            }
+
+        # Default: every strategy but the opt-in best-venue one and the research ones
+        # (unchanged report); a ``strategy_id`` and/or ``venue`` scopes it (nfr.venues.filters).
+        items = build(
+            scoped_trades(trade_strategy_clause(strategy_id, venue)),
+            retro=strategy_id not in RESEARCH_STRATEGY_IDS,
+        )
+        research_items = (
+            build(scoped_trades(DemoTradeRow.strategy_id.in_(RESEARCH_STRATEGY_IDS)), retro=False)
+            if strategy_id is None
+            else []
+        )
 
         def split(key: str) -> dict[str, Any]:
             groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -837,6 +882,11 @@ def trade_report(
             "by_entry_lead": split("entry_lead"),
             "by_venue": split("venue"),
             "by_entry_edge": split("entry_edge"),
+            "by_research_strategy": {
+                name: _cohort_summary([i for i in research_items if i["strategy_id"] == name])
+                for name in RESEARCH_STRATEGY_IDS
+            },
+            "by_research_filter": research_recut(clean),
             "items": sorted(
                 items,
                 key=lambda item: (item["status"] != "closed", item["scheduled_start"]),
