@@ -308,3 +308,18 @@
 - Memory kills: the daily mapping audit (not the runner) grew to ~800 MB; capped and trimmed. A
   memory kill is now an event with a time and a process on the System page.
 
+## 2026-12-08: research strategies no-longshot and pct; best bet per game
+
+- Owner: "Add the skip under 30c research strategy, do not tighten the actual betting logic, just
+  a new research strategy. Add another research strategy that uses a percentage minimum instead
+  of our blanket minimum." Built as `ssd-paper-no-longshot` (price >= 30c) and `ssd-paper-pct`
+  (expected profit >= 1% of the price; 0.5c at 50c). Real money unchanged. Ten research
+  strategies now; the evaluation rule is judged against ten.
+- Valid taker + best-venue bets by price (474): under 30c -1.58c +- 0.26 per contract to the close
+  (18 games), 30-45c -0.32, 45-55c -0.65, 55-70c -0.48, 70c+ -1.04 (13 games).
+- Best bet per game: within a scan best-venue already ranks every qualifying bet on a game (all
+  markets and books) by profit on the $10 stake. Across scans it is first-come: after 88% of 227
+  best-venue bets a larger per-contract edge appeared later on the same game (62% by 0.5c+;
+  hindsight maximum, so an upper bound). Closing-line value improved the nearer the entry was to
+  the start: 24 h+ -0.84c, 6-24 h -0.70c, 1-6 h -0.43c, last hour -0.11c (median entry 16 h out).
+

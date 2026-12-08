@@ -6,6 +6,14 @@ same version number when the two ship together.
 
 ## Unreleased
 
+### Added (research, owner request 2026-12-08)
+
+- Two more paper-only research strategies (`nfr.paper_research`, ten in all), each the
+  best-venue candidates passing one extra test; real-money rules unchanged:
+  `ssd-paper-no-longshot` (price 30c or more; under 30c lost -1.58c per contract to the close,
+  -10% of stake, 18 games) and `ssd-paper-pct` (expected profit at least 1% of the price paid,
+  instead of real money's flat 0.5c per contract). Both also appear in the re-cut of past bets.
+
 ### Fixed (data integrity and memory kills, owner request 2026-12-08)
 
 - **Wrong-game matches.** NCAAB "N Dakota St at Washington St" was priced against the NBA's

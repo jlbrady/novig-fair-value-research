@@ -69,10 +69,20 @@ def test_every_research_strategy_settles_with_best_venue_and_is_never_mirrored()
         ("ssd-paper-mid", {}, "0.71", False),
         ("ssd-paper-major", {"league": "NBA"}, "0.50", True),
         ("ssd-paper-major", {"league": "NCAAB"}, "0.50", False),
+        ("ssd-paper-no-longshot", {}, "0.30", True),
+        ("ssd-paper-no-longshot", {}, "0.29", False),
+        # 1% of the price: 0.32c at 32c passes, 0.36c at 40c does not (0.9%).
+        ("ssd-paper-pct", {"ev": "0.0032"}, "0.32", True),
+        ("ssd-paper-pct", {"ev": "0.0036"}, "0.40", False),
+        # The blanket 0.5c would refuse the first and pass this one (0.55% of a 90c price).
+        ("ssd-paper-pct", {"ev": "0.005"}, "0.90", False),
     ],
 )
 def test_simple_research_filters(name, row, price, kept):
-    reason, _ = gate(name)(None, row, {}, NOW, candidate(price))
+    probe = candidate(price)
+    if "ev" in row:
+        probe.ev_per_contract = Decimal(row["ev"])
+    reason, _ = gate(name)(None, row, {}, NOW, probe)
     assert (reason is None) is kept
 
 
@@ -112,7 +122,15 @@ def test_one_scan_runs_every_strategy_with_its_own_positions(store):
     opened = {r["strategy_id"] for r in results if r.get("opened")}
     # Fresh quote (5 s), MLB, price 0.50, game 13 days out (tests/conftest widens the 3-day
     # window for these fixtures); no earlier quote for lead, steam or persist.
-    assert opened == {"ssd-paper-fresh", "ssd-paper-early", "ssd-paper-mid", "ssd-paper-major"}
+    # Price 0.50 (not a longshot) and 6c per contract (12% of the price): both new filters pass.
+    assert opened == {
+        "ssd-paper-fresh",
+        "ssd-paper-early",
+        "ssd-paper-mid",
+        "ssd-paper-major",
+        "ssd-paper-no-longshot",
+        "ssd-paper-pct",
+    }
     with db.session_scope(store) as session:
         ids = session.scalars(select(DemoTradeRow.strategy_id)).all()
     assert sorted(ids) == sorted(opened)
@@ -189,6 +207,8 @@ def test_trade_report_splits_research_out_and_recuts_past_trades(store):
         "ssd-paper-early": "kept",
         "ssd-paper-mid": "kept",
         "ssd-paper-major": "kept",
+        "ssd-paper-no-longshot": "kept",
+        "ssd-paper-pct": "kept",
     }
     recut = report["by_research_filter"]
     assert recut["baseline"]["candidates"] == 1

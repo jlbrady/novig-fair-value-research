@@ -17,10 +17,17 @@ positions and caps; none is ever mirrored by real money (``nfr.safety.live_mirro
 | ``ssd-paper-early`` | the game starts in 6 h or more (control for ``late``) | early lines softer |
 | ``ssd-paper-mid`` | the price is 30-70c | de-vig error at the extremes |
 | ``ssd-paper-major`` | NFL, NBA, NHL, MLB, EPL or UCL | softer college lines |
+| ``ssd-paper-no-longshot`` | the price is 30c or more | longshots lost most to the close |
+| ``ssd-paper-pct`` | expected profit is >= 1% of the price paid | a % minimum, not 0.5c |
+
+The last two (owner, 2026-12-08): contracts under 30c lost -1.58c per contract to the close
+(-10% of stake, 18 games) against -0.65c at 45-55c; and real money's minimum is 0.5c per
+contract whatever the price, which asks a 20c contract for 2.5% and a 90c one for 0.56%.
+``pct`` asks every price for 1% of the price paid (= 0.5c at 50c, the typical entry).
 
 Evaluation rule, fixed before any result (owner discussion 2026-12-07): none is considered for
 real money before about 100 closed games and a closing-line value above zero by more than two
-standard errors, judged against the number of strategies tried (eight here).
+standard errors, judged against the number of strategies tried (ten here).
 """
 
 from __future__ import annotations
@@ -51,6 +58,8 @@ LATE_WITHIN = timedelta(minutes=60)
 EARLY_FROM = timedelta(hours=6)
 MID_PRICES = (Decimal("0.30"), Decimal("0.70"))
 MAJOR_LEAGUES = frozenset({"NFL", "NBA", "NHL", "MLB", "EPL", "UCL"})
+NO_LONGSHOT_MIN_PRICE = Decimal("0.30")
+PCT_MIN_RETURN = Decimal("0.01")
 
 
 def persist(scoped, row, outcome, now, candidate=None) -> tuple[str | None, dict[str, Any]]:
@@ -111,6 +120,25 @@ def major(scoped, row, outcome, now, candidate=None) -> tuple[str | None, dict[s
     return None, {}
 
 
+def no_longshot(scoped, row, outcome, now, candidate=None) -> tuple[str | None, dict[str, Any]]:
+    ask = candidate.ask if candidate is not None else _dec(row.get("ask"))
+    if ask is None or ask < NO_LONGSHOT_MIN_PRICE:
+        return f"price {ask} is under {NO_LONGSHOT_MIN_PRICE}", {}
+    return None, {}
+
+
+def pct(scoped, row, outcome, now, candidate=None) -> tuple[str | None, dict[str, Any]]:
+    ask = candidate.ask if candidate is not None else None
+    ev = candidate.ev_per_contract if candidate is not None else None
+    if not ask or ev is None:
+        return "expected profit per contract unknown", {}
+    share = ev / ask
+    details = {"return_on_price": str(share)}
+    if share < PCT_MIN_RETURN:
+        return f"expected profit {share:.2%} of the price (needs {PCT_MIN_RETURN:.0%})", details
+    return None, details
+
+
 VARIANTS: tuple[BestVariant, ...] = (
     LEAD,
     BestVariant("ssd-paper-persist", RESEARCH_VERSION, gate=persist),
@@ -124,6 +152,8 @@ VARIANTS: tuple[BestVariant, ...] = (
     BestVariant("ssd-paper-early", RESEARCH_VERSION, gate=early),
     BestVariant("ssd-paper-mid", RESEARCH_VERSION, gate=mid),
     BestVariant("ssd-paper-major", RESEARCH_VERSION, gate=major),
+    BestVariant("ssd-paper-no-longshot", RESEARCH_VERSION, gate=no_longshot),
+    BestVariant("ssd-paper-pct", RESEARCH_VERSION, gate=pct),
 )
 assert tuple(v.strategy_id for v in VARIANTS) == RESEARCH_STRATEGY_IDS
 assert LEAD_MIN_FAIR_MOVE < STEAM_MIN_FAIR_MOVE
@@ -245,6 +275,11 @@ def retro_filters(scoped, trade, event, entry_observation) -> dict[str, str]:
         "",
         ask=Decimal(trade.entry_price),
         fee_per_contract=Decimal(trade.entry_fee_per_contract or 0),
+        ev_per_contract=(
+            Decimal(trade.entry_expected_return)
+            if trade.entry_expected_return is not None
+            else None
+        ),
     )
     now = _utc(trade.opened_at)
     verdicts: dict[str, str] = {}
@@ -255,6 +290,9 @@ def retro_filters(scoped, trade, event, entry_observation) -> dict[str, str]:
             )
             continue
         if variant.strategy_id in _NEEDS_HISTORY and (entry_observation is None or fair is None):
+            verdicts[variant.strategy_id] = "unknown"
+            continue
+        if variant.strategy_id == "ssd-paper-pct" and trade.entry_expected_return is None:
             verdicts[variant.strategy_id] = "unknown"
             continue
         if variant.strategy_id == "ssd-paper-fresh" and trade.entry_quote_age_seconds is None:
