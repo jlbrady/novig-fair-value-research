@@ -9,10 +9,10 @@ same version number when the two ship together.
 ### Added (research backfill and closing-line audit, owner request 2026-12-08)
 
 - **Every best-venue strategy replayed over the saved scans** (`research/replay_research_strategies.py`,
-  daily at 09:40 UTC, read-only): each scan from 2026-12-01 run through the production rules
+  daily at 09:40 UTC, read-only): each scan from 2026-12-01 08:00 UTC run through the production rules
   (`assess_candidate`, each strategy's gate, the ranking, one position per event, the 50 cap),
-  closes scored as `clv-trades-v3`. Check: the replayed `ssd-paper-ev-best` chose the same game
-  for 213 of its 228 real games, the identical bet on 188, at the same scan (median 0 min);
+  closes scored as `clv-trades-v3`. Check: the replayed `ssd-paper-ev-best` chose the identical
+  bet on 183 of its 230 real games, at the same scan (median 0 min);
   closes of identical bets agree to 0.14c on average. Pinnacle closing ladders for games before
   2026-12-05 are rebuilt from the saved Owls reads (`research/replay_closing_ladders.py`).
   Served as `research_replay` in the trade closing-line report.
