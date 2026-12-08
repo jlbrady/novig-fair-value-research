@@ -326,3 +326,27 @@
   on a game until 6 h before its start). Eleven research strategies; the evaluation rule is
   judged against eleven.
 
+## 2026-12-08: research backfill (replay) and closing-line audit
+
+- Owner: "Backfill all research strategies with our available data as possible. Ensure invalid
+  data or extreme (assuming incorrect) outliers are not included and do not skew the data. Do a
+  thorough audit/review of the data/research strategies to ensure accurate CLV."
+- Backfill: every scan's rows are saved, so each strategy is replayed through the production
+  code rather than re-cut from past bets. Validated against reality: best-venue replayed 223
+  games vs 228 real, 188 identical bets at the same scan; identical bets' closes agree to 0.14c.
+  9,473 scans from 2026-12-01 14:17 to 2026-12-08 16:25; gaps over 10 min: 12-01 15:18-18:14,
+  12-01 21:14-12-02 02:21 (disk-full incident), 12-02 14:36-15:14, 12-05 05:58-06:50,
+  12-08 06:30-06:50.
+- Invalid data: the replay applies the integrity flags (one wrong-game entry excluded) and the
+  new 15c close-move screen (no close excluded). Outliers do not drive any figure: trimming 2.5%
+  of games from each end moves every strategy by 0.05c or less.
+- CLV audit findings: (1) closes are read 0.2-0.9 min before the start; (2) a spread or total
+  close past the validated conversion range is unscorable, and those are mostly lines that moved
+  against the trade (live 21 of 25, replay 16 of 20 unique bets): the figure is slightly
+  optimistic, so the replay reports a bounded sensitivity; (3) the robust fair takes the least
+  favourable de-vig at the close as at the entry, which scores 0.1-0.3c below the proportional
+  de-vig on average (up to ~1c on lopsided moneylines): conservative by design, both are shown.
+- Result (replay, closed games, CLV per contract +- SE): best-venue -0.55 +- 0.25 (176), steam
+  +0.39 +- 0.32 (60; 1.2 SE, not evidence after eleven tries), late -0.22 +- 0.12 (145), lead
+  -0.31 +- 0.22 (158), within6h -0.71 +- 0.18 (188); every other strategy -0.47 to -0.80.
+

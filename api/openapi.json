@@ -137,6 +137,11 @@
             "title": "Censored",
             "type": "integer"
           },
+          "close_outliers": {
+            "default": 0,
+            "title": "Close Outliers",
+            "type": "integer"
+          },
           "closed": {
             "title": "Closed",
             "type": "integer"
@@ -236,6 +241,13 @@
               }
             ],
             "title": "Standard Error By Event"
+          },
+          "unscored_line_moved": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Unscored Line Moved",
+            "type": "object"
           }
         },
         "required": [
@@ -2746,6 +2758,230 @@
         "title": "ProspectiveSummary",
         "type": "object"
       },
+      "ResearchReplayDTO": {
+        "additionalProperties": false,
+        "description": "Every best-venue paper strategy replayed scan by scan over the saved scan rows\n(``research/replay_research_strategies.py``). Simulated from saved data, not trades.",
+        "properties": {
+          "by_strategy": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ResearchReplayStrategyDTO"
+            },
+            "title": "By Strategy",
+            "type": "object"
+          },
+          "check_against_live_best": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check Against Live Best"
+          },
+          "coverage": {
+            "additionalProperties": true,
+            "title": "Coverage",
+            "type": "object"
+          },
+          "generated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generated At"
+          },
+          "methodology_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Methodology Version"
+          },
+          "rules": {
+            "additionalProperties": true,
+            "title": "Rules",
+            "type": "object"
+          },
+          "scored_before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scored Before"
+          }
+        },
+        "title": "ResearchReplayDTO",
+        "type": "object"
+      },
+      "ResearchReplayStrategyDTO": {
+        "additionalProperties": false,
+        "description": "One strategy replayed over the saved scans. Money values are per contract, dollars.",
+        "properties": {
+          "awaiting_close": {
+            "title": "Awaiting Close",
+            "type": "integer"
+          },
+          "blocked_by_open_cap": {
+            "default": 0,
+            "title": "Blocked By Open Cap",
+            "type": "integer"
+          },
+          "censored": {
+            "title": "Censored",
+            "type": "integer"
+          },
+          "censored_line_moved": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Censored Line Moved",
+            "type": "object"
+          },
+          "close_sources": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Close Sources",
+            "type": "object"
+          },
+          "closed": {
+            "title": "Closed",
+            "type": "integer"
+          },
+          "closed_events": {
+            "title": "Closed Events",
+            "type": "integer"
+          },
+          "excluded": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Excluded",
+            "type": "object"
+          },
+          "mean_entry_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Entry Price"
+          },
+          "mean_fair_move": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Fair Move"
+          },
+          "mean_net_clv_by_event": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Net Clv By Event"
+          },
+          "mean_net_clv_by_event_proportional": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Net Clv By Event Proportional"
+          },
+          "mean_net_clv_by_event_with_bounds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Net Clv By Event With Bounds"
+          },
+          "median_net_clv": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Net Clv"
+          },
+          "positive_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Positive Share"
+          },
+          "sample_sufficient": {
+            "default": false,
+            "title": "Sample Sufficient",
+            "type": "boolean"
+          },
+          "standard_error_by_event": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Standard Error By Event"
+          },
+          "trades": {
+            "title": "Trades",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "trades",
+          "closed",
+          "censored",
+          "awaiting_close",
+          "closed_events"
+        ],
+        "title": "ResearchReplayStrategyDTO",
+        "type": "object"
+      },
       "RunnerHealth": {
         "properties": {
           "blocking_provider": {
@@ -3221,6 +3457,17 @@
             ],
             "title": "Close Ask"
           },
+          "close_excluded": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Excluded"
+          },
           "close_fair_probability": {
             "anyOf": [
               {
@@ -3551,6 +3798,17 @@
             "title": "Trade Status",
             "type": "string"
           },
+          "unscored_line_moved": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unscored Line Moved"
+          },
           "venue": {
             "default": "kalshi",
             "title": "Venue",
@@ -3726,6 +3984,16 @@
           "min_events_for_evidence": {
             "title": "Min Events For Evidence",
             "type": "integer"
+          },
+          "research_replay": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResearchReplayDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "summary": {
             "$ref": "#/components/schemas/ClosingLineCohortDTO"

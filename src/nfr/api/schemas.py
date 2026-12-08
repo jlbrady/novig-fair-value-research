@@ -393,6 +393,10 @@ class ClosingLineCohortDTO(DTO):
     sample_sufficient: bool
     # clv-v2 secondary column: the same closed set scored on the proportional de-vig.
     mean_net_clv_by_event_proportional: OptionalNumber = None
+    # Closes censored by the data-error screen (closing fair > 15c from the entry fair).
+    close_outliers: int = 0
+    # Unscored spread/total closes by which way the line moved ("against" / "for").
+    unscored_line_moved: dict[str, int] = Field(default_factory=dict)
 
 
 class ClosingLineItemDTO(DTO):
@@ -525,6 +529,49 @@ class TradeClosingLineItemDTO(DTO):
     entry_main_line: OptionalNumber = None
     close_main_line: OptionalNumber = None
     line_move: OptionalNumber = None
+    # Why a close was censored by the data-error screen (``implausible_close_move``).
+    close_excluded: str | None = None
+    # For an unscored spread/total close: which way Pinnacle's line moved ("against"/"for").
+    unscored_line_moved: str | None = None
+
+
+class ResearchReplayStrategyDTO(DTO):
+    """One strategy replayed over the saved scans. Money values are per contract, dollars."""
+
+    trades: int
+    closed: int
+    censored: int
+    awaiting_close: int
+    closed_events: int
+    mean_net_clv_by_event: OptionalNumber = None
+    standard_error_by_event: OptionalNumber = None
+    median_net_clv: OptionalNumber = None
+    positive_share: OptionalNumber = None
+    mean_fair_move: OptionalNumber = None
+    mean_net_clv_by_event_proportional: OptionalNumber = None
+    # Sensitivity: unscorable closes included at their bound (conversion range edge).
+    mean_net_clv_by_event_with_bounds: OptionalNumber = None
+    censored_line_moved: dict[str, int] = Field(default_factory=dict)
+    mean_entry_price: OptionalNumber = None
+    sample_sufficient: bool = False
+    # Replayed entries left out, by reason (integrity flags, implausible close moves).
+    excluded: dict[str, int] = Field(default_factory=dict)
+    blocked_by_open_cap: int = 0
+    close_sources: dict[str, int] = Field(default_factory=dict)
+
+
+class ResearchReplayDTO(DTO):
+    """Every best-venue paper strategy replayed scan by scan over the saved scan rows
+    (``research/replay_research_strategies.py``). Simulated from saved data, not trades."""
+
+    methodology_version: str | None = None
+    generated_at: str | None = None
+    scored_before: str | None = None
+    coverage: dict[str, Any] = Field(default_factory=dict)
+    rules: dict[str, Any] = Field(default_factory=dict)
+    # How closely the replayed ssd-paper-ev-best matches the entries it really made.
+    check_against_live_best: dict[str, Any] | None = None
+    by_strategy: dict[str, ResearchReplayStrategyDTO] = Field(default_factory=dict)
 
 
 class TradeClosingLineReportDTO(DTO):
@@ -559,6 +606,8 @@ class TradeClosingLineReportDTO(DTO):
     by_research_strategy: dict[str, ClosingLineCohortDTO] = Field(default_factory=dict)
     # Past valid entries re-cut by each research check; "baseline" = all checkable ones.
     by_research_filter: dict[str, ClosingLineCohortDTO] = Field(default_factory=dict)
+    # The research strategies replayed over the saved scans (daily); null before its first run.
+    research_replay: ResearchReplayDTO | None = None
     items: list[TradeClosingLineItemDTO]
 
 
