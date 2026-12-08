@@ -6,6 +6,30 @@ same version number when the two ship together.
 
 ## Unreleased
 
+### Fixed (data integrity and memory kills, owner request 2026-12-08)
+
+- **Wrong-game matches.** NCAAB "N Dakota St at Washington St" was priced against the NBA's
+  KXNBASPREAD-26DEC06WASNYK (one `ssd-paper-ev` trade, 2026-12-06: 6c ask vs 50c fair, the
+  "+43c" closing-line outlier). The matcher now never pairs a game with another league's Kalshi
+  series (`nfr.sports.series_league`) and matches rule names as whole names ("N" is not
+  "New York"). Every other stored market and trade was checked: no other cross-league match.
+- **Invalid bets count nowhere.** Every trade, performance, closing-line and best-venue view now
+  shows valid trades only (`entry_audit` null); flagged trades stay in the database with their
+  flag and appear only as the closing-line report's `flagged_summary` / `by_entry_audit` rows.
+  New hourly `scripts/flag_trade_integrity.py --apply` (`nfr.services.trade_integrity`) flags
+  wrong-league matches, entries at/after the start, Pinnacle quotes over 120 s, edges over 15c
+  and inconsistent settlements (writes only the flag; never deletes).
+- **Edge-held-two-scans re-cut** asks whether the edge was still there on the next scan
+  (45-180 s after entry); the old question (an edge 45-180 s before) refused nearly every past
+  trade by construction, because the base strategies enter on an edge's first scan.
+- **Memory kills.** The daily mapping audit, run inside the runner container, kept every listed
+  Kalshi market from two hours of raw data and was killed for memory at ~800 MB (2026-12-08
+  06:50 UTC), which Docker then reported as "runner: killed for memory". It now keeps only the
+  markets it checks and stops itself at 600 MB with a recorded failure. The host agent (v2)
+  records every kernel memory kill (time, process, size, container) in
+  `ops/memory_kills.jsonl`; the System page's "Memory kills" check warns for 24 h after one and
+  keeps a 30-day count, and no longer marks a running container broken for Docker's sticky flag.
+
 ### Added (research re-cut, owner request 2026-12-07)
 
 - The trade closing-line report re-cuts past valid entries by each research check

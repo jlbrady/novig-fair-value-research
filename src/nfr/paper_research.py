@@ -180,6 +180,36 @@ def _utc(value: datetime) -> datetime:
 _NEEDS_HISTORY = frozenset({"ssd-paper-lead", "ssd-paper-steam", "ssd-paper-persist"})
 
 
+def _held_to_next_scan(scoped, entry_observation, entered: datetime, fee: Decimal) -> str:
+    """Re-cut for ``ssd-paper-persist``. The base strategies enter on the first scan an edge
+    appears, so "was the edge there 45-180 s before?" refuses nearly all of their trades by
+    construction (owner, 2026-12-08: "Fix the edge held two scans"). The equivalent question
+    for a trade already taken: was the edge still there on the next scan, 45-180 s after entry?
+    Quotes with Pinnacle fair above the ask are stored every scan, so no stored quote in that
+    window means the edge had gone. The trade's own entry is scored (the strategy would have
+    entered one scan later, at that scan's price)."""
+
+    from sqlalchemy import select
+
+    from nfr.persistence.models import ObservationRow
+
+    later = scoped.scalars(
+        select(ObservationRow)
+        .where(
+            ObservationRow.market_id == entry_observation.market_id,
+            ObservationRow.selection == entry_observation.selection,
+            ObservationRow.observed_at >= entered + PERSIST_WINDOW[0],
+            ObservationRow.observed_at <= entered + PERSIST_WINDOW[1],
+        )
+        .order_by(ObservationRow.observed_at)
+        .limit(1)
+    ).first()
+    fair = _robust(later) if later is not None else None
+    if later is None or fair is None:
+        return "refused"
+    return "kept" if fair - Decimal(later.market_price) - fee > 0 else "refused"
+
+
 def retro_filters(scoped, trade, event, entry_observation) -> dict[str, str]:
     """Would each research strategy have kept this already-made paper trade? ``kept``,
     ``refused`` or ``unknown`` (an input the check needs was not stored), from the same checks
@@ -219,6 +249,11 @@ def retro_filters(scoped, trade, event, entry_observation) -> dict[str, str]:
     now = _utc(trade.opened_at)
     verdicts: dict[str, str] = {}
     for variant in VARIANTS:
+        if variant.strategy_id == "ssd-paper-persist" and entry_observation is not None:
+            verdicts[variant.strategy_id] = _held_to_next_scan(
+                scoped, entry_observation, now, candidate.fee_per_contract or Decimal(0)
+            )
+            continue
         if variant.strategy_id in _NEEDS_HISTORY and (entry_observation is None or fair is None):
             verdicts[variant.strategy_id] = "unknown"
             continue

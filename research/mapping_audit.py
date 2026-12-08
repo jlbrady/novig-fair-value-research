@@ -39,6 +39,7 @@ import gzip
 import json
 import re
 import sqlite3
+import sys
 from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -214,7 +215,14 @@ def latest_rows(path: Path, limit: int) -> list[dict]:
     return rows
 
 
-def kalshi_contracts(raw_dir: Path, segments: int) -> dict[str, dict]:
+def kalshi_contracts(
+    raw_dir: Path, segments: int, wanted: set[str] | None = None
+) -> dict[str, dict]:
+    """Kalshi market records from the latest raw segments: only ``wanted`` tickers when given.
+
+    Keeping every listed market (two hours of raw data, 100 MB+ uncompressed) was what grew the
+    daily run to ~800 MB and got it killed for memory on 2026-12-08; it checks a few hundred."""
+
     files = sorted(raw_dir.glob("kalshi_rest-*.jsonl.gz"))[-segments:]
     live = raw_dir / "kalshi_rest.jsonl"
     found: dict[str, dict] = {}
@@ -230,11 +238,12 @@ def kalshi_contracts(raw_dir: Path, segments: int) -> dict[str, dict]:
                 except (ValueError, KeyError, TypeError):
                     continue
                 for market in payload.get("markets") or []:
-                    found[market["ticker"]] = market
+                    if wanted is None or market.get("ticker") in wanted:
+                        found[market["ticker"]] = market
     return found
 
 
-def novig_markets(raw_dir: Path, segments: int) -> dict[str, dict]:
+def novig_markets(raw_dir: Path, segments: int, wanted: set[str] | None = None) -> dict[str, dict]:
     files = sorted(raw_dir.glob("novig_rest-*.jsonl.gz"))[-segments:]
     live = raw_dir / "novig_rest.jsonl"
     found: dict[str, dict] = {}
@@ -250,7 +259,8 @@ def novig_markets(raw_dir: Path, segments: int) -> dict[str, dict]:
                 except (ValueError, KeyError, TypeError):
                     continue
                 for market in payload.get("items") or []:
-                    found[market["marketId"]] = market
+                    if wanted is None or market.get("marketId") in wanted:
+                        found[market["marketId"]] = market
     return found
 
 
@@ -305,7 +315,7 @@ def audit_venue_rows(data_dir: Path, limit: int, segments: int) -> dict | None:
     for row in latest_rows(path, limit):
         if row.get("venue_ticker") and row.get("side"):
             latest[(row["venue_ticker"], str(row["side"]).upper())] = row
-    markets = novig_markets(data_dir / "raw", segments)
+    markets = novig_markets(data_dir / "raw", segments, {ticker for ticker, _ in latest})
     problems: dict[str, list] = defaultdict(list)
     for (ticker, side), row in latest.items():
         for check, problem in check_venue_row(row, markets.get(ticker)):
@@ -551,14 +561,61 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--db-markets", action="store_true", help="also audit every stored opportunity/trade market"
     )
+    parser.add_argument(
+        "--max-memory-mb",
+        type=int,
+        default=MAX_MEMORY_MB,
+        help="stop with a recorded failure instead of growing past this (0 = no cap)",
+    )
     args = parser.parse_args(argv)
+    failure = args.data_dir / "derived" / "mapping_audit_failure.json"
+    cap_memory(args.max_memory_mb)
+    try:
+        code = run_audit(args)
+    except MemoryError:
+        # The cap, not the kernel, stopped it: no "killed for memory" on the runner and no
+        # pressure on the 2 GB host; the system page shows this record (nfr.api.system).
+        failure.write_text(
+            json.dumps(
+                {
+                    "at": datetime.now(UTC).isoformat(),
+                    "error": f"stopped at its {args.max_memory_mb} MB memory cap",
+                }
+            )
+            + "\n"
+        )
+        print(f"mapping audit stopped at its {args.max_memory_mb} MB memory cap", file=sys.stderr)
+        return 2
+    failure.unlink(missing_ok=True)
+    return code
+
+
+MAX_MEMORY_MB = 600
+
+
+def cap_memory(megabytes: int) -> None:
+    """Address-space cap: allocations past it raise MemoryError in this process."""
+
+    if megabytes <= 0:
+        return
+    import resource
+
+    limit = megabytes * 1024 * 1024
+    resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+
+
+def run_audit(args) -> int:
 
     rows = latest_rows(args.data_dir / "derived" / "board_census_rows.jsonl", args.rows)
     latest: dict[tuple[str, str], dict] = {}
     for row in rows:
         if row.get("kalshi_ticker") and row.get("side"):
             latest[(row["kalshi_ticker"], str(row["side"]).upper())] = row
-    contracts = kalshi_contracts(args.data_dir / "raw", args.segments)
+    contracts = kalshi_contracts(
+        args.data_dir / "raw",
+        args.segments,
+        None if args.db_markets else {ticker for ticker, _ in latest},
+    )
 
     problems: dict[str, list] = defaultdict(list)
     coverage = Counter()

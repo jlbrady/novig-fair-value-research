@@ -553,6 +553,8 @@ class TradeClosingLineReportDTO(DTO):
     by_entry_lead: dict[str, ClosingLineCohortDTO] = Field(default_factory=dict)
     by_venue: dict[str, ClosingLineCohortDTO] = Field(default_factory=dict)
     by_entry_edge: dict[str, ClosingLineCohortDTO] = Field(default_factory=dict)
+    # Flagged (invalid) trades in the same scope: counted in no other figure.
+    flagged_summary: ClosingLineCohortDTO | None = None
     # The research paper strategies' own trades (hidden from every other view).
     by_research_strategy: dict[str, ClosingLineCohortDTO] = Field(default_factory=dict)
     # Past valid entries re-cut by each research check; "baseline" = all checkable ones.
