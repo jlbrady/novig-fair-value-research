@@ -847,6 +847,7 @@ def trade_report(
     session=None,
     strategy_id: str | None = None,
     venue: str | None = None,
+    with_research_items: bool = False,
 ) -> dict[str, Any]:
     """CLV of every paper trade, split by strategy version, entry audit and line source.
 
@@ -1026,6 +1027,8 @@ def trade_report(
                 items,
                 key=lambda item: (item["status"] != "closed", item["scheduled_start"]),
             ),
+            # The research strategies' own bets, for the explorer (nfr.services.research_explorer).
+            **({"research_items": research_items} if with_research_items else {}),
         }
 
     if session is not None:

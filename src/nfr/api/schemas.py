@@ -574,6 +574,25 @@ class ResearchReplayDTO(DTO):
     by_strategy: dict[str, ResearchReplayStrategyDTO] = Field(default_factory=dict)
 
 
+class ResearchExplorerDTO(DTO):
+    """Every scored bet of every strategy as compact rows (``nfr.services.research_explorer``):
+    own paper bets and the replayed backfill, never mixed, for re-cutting the reports by league,
+    market type, book and price on the website. ``columns`` names each row's fields."""
+
+    methodology_version: str
+    clv_methodology_version: str
+    generated_at: str
+    environment: str
+    replay_generated_at: str | None = None
+    replay_coverage: dict[str, Any] = Field(default_factory=dict)
+    min_events_for_evidence: int
+    columns: list[str]
+    events: int
+    rows: list[list[str | int | float | None]]
+    # Per strategy and source: closed, awaiting_close, censored and excluded bet counts.
+    counts: dict[str, dict[str, dict[str, int]]] = Field(default_factory=dict)
+
+
 class TradeClosingLineReportDTO(DTO):
     """Closing-line value of the paper trades themselves (``clv-trades-v3``: robust fair).
 

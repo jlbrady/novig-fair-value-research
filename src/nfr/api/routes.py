@@ -35,6 +35,7 @@ from nfr.api.schemas import (
     PaperOrderReportDTO,
     PerformancePointDTO,
     PerformanceSummaryDTO,
+    ResearchExplorerDTO,
     Selection,
     TradeClosingLineReportDTO,
     TradeDTO,
@@ -61,7 +62,7 @@ from nfr.persistence.repositories import (
     OpportunityRepository,
     TradeRepository,
 )
-from nfr.services import closing_line, performance
+from nfr.services import closing_line, performance, research_explorer
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -847,7 +848,9 @@ def _report_memo(key: tuple) -> closing_line.ReportMemo:
         return memo
 
 
-def _rebuild_report(key: tuple, compute, done: threading.Event) -> None:
+def _rebuild_report(
+    key: tuple, compute, done: threading.Event, ttl: float = CLOSING_LINE_TTL_SECONDS
+) -> None:
     started = time.monotonic()
     try:
         report = compute()
@@ -860,7 +863,7 @@ def _rebuild_report(key: tuple, compute, done: threading.Event) -> None:
         return
     with _closing_line_lock:
         now = time.monotonic()
-        _closing_line_cache[key] = (now + CLOSING_LINE_TTL_SECONDS, report)
+        _closing_line_cache[key] = (now + ttl, report)
         _closing_line_cache.move_to_end(key)
         _closing_line_build_seconds[key] = round(now - started, 1)
         _closing_line_errors.pop(key, None)
@@ -870,7 +873,7 @@ def _rebuild_report(key: tuple, compute, done: threading.Event) -> None:
     done.set()
 
 
-def _cached_report(key: tuple, compute):
+def _cached_report(key: tuple, compute, ttl: float = CLOSING_LINE_TTL_SECONDS):
     """Serve the cached report; rebuild it in the background at most once per key."""
 
     with _closing_line_lock:
@@ -884,7 +887,7 @@ def _cached_report(key: tuple, compute):
             done = _closing_line_inflight[key] = threading.Event()
             threading.Thread(
                 target=_rebuild_report,
-                args=(key, compute, done),
+                args=(key, compute, done, ttl),
                 name=f"closing-line-{key[0]}",
                 daemon=True,
             ).start()
@@ -1016,6 +1019,27 @@ def trade_closing_line_report(
                 venue=venue,
             )
         ),
+    )
+
+
+# The explorer rebuilds the full trade report (~15 s on the server) and is read by the owner
+# only: rebuild it at most every 10 minutes, and only while someone is looking.
+EXPLORER_TTL_SECONDS = 600.0
+
+
+@router.get("/research/explorer", response_model=ResearchExplorerDTO)
+def research_explorer_rows(environment: str | None = None) -> ResearchExplorerDTO:
+    """Every scored bet of every strategy, own bets and the replayed backfill, as compact rows,
+    so the website can re-cut any report by league, market type, book and price (owner,
+    2026-12-10). Evidence about entries, not realised P&L; paper only."""
+
+    resolved = _environment(environment or default_environment())
+    return _cached_report(
+        ("explorer", resolved),
+        lambda: ResearchExplorerDTO.model_validate(
+            research_explorer.explorer(environment=resolved)
+        ),
+        ttl=EXPLORER_TTL_SECONDS,
     )
 
 
