@@ -2758,6 +2758,107 @@
         "title": "ProspectiveSummary",
         "type": "object"
       },
+      "ResearchExplorerDTO": {
+        "additionalProperties": false,
+        "description": "Every scored bet of every strategy as compact rows (``nfr.services.research_explorer``):\nown paper bets and the replayed backfill, never mixed, for re-cutting the reports by league,\nmarket type, book and price on the website. ``columns`` names each row's fields.",
+        "properties": {
+          "clv_methodology_version": {
+            "title": "Clv Methodology Version",
+            "type": "string"
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "counts": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              "type": "object"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "environment": {
+            "title": "Environment",
+            "type": "string"
+          },
+          "events": {
+            "title": "Events",
+            "type": "integer"
+          },
+          "generated_at": {
+            "title": "Generated At",
+            "type": "string"
+          },
+          "methodology_version": {
+            "title": "Methodology Version",
+            "type": "string"
+          },
+          "min_events_for_evidence": {
+            "title": "Min Events For Evidence",
+            "type": "integer"
+          },
+          "replay_coverage": {
+            "additionalProperties": true,
+            "title": "Replay Coverage",
+            "type": "object"
+          },
+          "replay_generated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replay Generated At"
+          },
+          "rows": {
+            "items": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "methodology_version",
+          "clv_methodology_version",
+          "generated_at",
+          "environment",
+          "min_events_for_evidence",
+          "columns",
+          "events",
+          "rows"
+        ],
+        "title": "ResearchExplorerDTO",
+        "type": "object"
+      },
       "ResearchReplayDTO": {
         "additionalProperties": false,
         "description": "Every best-venue paper strategy replayed scan by scan over the saved scan rows\n(``research/replay_research_strategies.py``). Simulated from saved data, not trades.",
@@ -6023,6 +6124,53 @@
           }
         },
         "summary": "Performance Summary"
+      }
+    },
+    "/api/v1/research/explorer": {
+      "get": {
+        "description": "Every scored bet of every strategy, own bets and the replayed backfill, as compact rows,\nso the website can re-cut any report by league, market type, book and price (owner,\n2026-12-10). Evidence about entries, not realised P&L; paper only.",
+        "operationId": "research_explorer_rows_api_v1_research_explorer_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "environment",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchExplorerDTO"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Research Explorer Rows"
       }
     },
     "/api/v1/system/health": {

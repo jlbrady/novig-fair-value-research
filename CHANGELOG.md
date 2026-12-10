@@ -6,6 +6,17 @@ same version number when the two ship together.
 
 ## Unreleased
 
+### Added (research explorer, owner request 2026-12-10)
+
+- **`GET /api/v1/research/explorer`** (read-only, `nfr.services.research_explorer`): every scored
+  bet of every strategy as compact rows (strategy, own or backfill, game, league, market type,
+  book, price, lead, net CLV on the robust and the proportional de-vig, settled paper P&L), so the
+  website can re-cut every research report by any combination of leagues, market types, books and
+  price bands, aggregated exactly as the reports are (mean of per-game means). Own bets come from
+  the trade closing-line report (valid entries, every book; `trade_report(with_research_items=True)`),
+  backfill from `derived/research_replay_trades.jsonl` with flagged and implausible bets left out
+  and counted. Cached 10 minutes, built only on request (~29 s, 3,475 bets, 370 KB on 2026-12-10).
+
 ### Added (research backfill and closing-line audit, owner request 2026-12-08)
 
 - **Every best-venue strategy replayed over the saved scans** (`research/replay_research_strategies.py`,
