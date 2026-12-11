@@ -6,6 +6,18 @@ same version number when the two ship together.
 
 ## Unreleased
 
+### Security (2026-12-11)
+
+- **The research API fails closed in production.** `docker-compose.backend.yml` sets
+  `API_REQUIRE_TOKEN=1`; an API started without `API_ACCESS_TOKEN` now answers 503 on everything
+  but `/health` instead of serving data to anyone. Local runs without the flag are unchanged.
+  New tests walk every route without and with a wrong token, and check there is no WebSocket
+  route (the token middleware would not see one).
+- **Server access details removed from the docs**: the server IP, root login and SSH key file
+  name are now `<server-ip>`, `<deploy-user>` and `<ssh-key>`; the owner keeps the real values
+  in a gitignored `docs/SERVER_OPERATIONS.local.md`. Hardening checklist:
+  `docs/SERVER_HARDENING.md`. Older versions remain in git history.
+
 ### Added (research explorer, owner request 2026-12-10)
 
 - **`GET /api/v1/research/explorer`** (read-only, `nfr.services.research_explorer`): every scored

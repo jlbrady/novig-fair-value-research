@@ -17,7 +17,7 @@ tickets or commits; refer to variables by name.
 | --- | --- |
 | Host | DigitalOcean droplet `ubuntu-s-1vcpu-2gb-nyc2`, Ubuntu 24.04 LTS |
 | Size | 1 vCPU, 2 GB RAM, 48 GB disk (fixed-price plan; never resize without the owner) |
-| IP | `162.243.122.231` |
+| IP | `<server-ip>` |
 | API hostname | `https://162-243-122-231.sslip.io` (free sslip.io DNS; Let's Encrypt TLS via `certbot.timer`) |
 | Website | `https://sillysportsdash.com` (Vercel, repo `jlbrady/Sports-app-dash`) |
 | App root | `/opt/sillysportsdash` (an rsync copy of a release, **not** a git checkout) |
@@ -25,9 +25,15 @@ tickets or commits; refer to variables by name.
 
 ### Connect
 
+SSH and firewall hardening, with a check before and after each step: [`SERVER_HARDENING.md`](SERVER_HARDENING.md).
+
+The real values of `<server-ip>`, `<deploy-user>` and `<ssh-key>` are kept privately by the owner (`docs/SERVER_OPERATIONS.local.md`, gitignored), not in this public repository. Server commands below are written as root; as a non-root
+deploy user, run the ones that touch system files (`/etc`, `systemctl`, `nginx`, `docker`) with
+`sudo`.
+
 ```bash
 # [laptop]
-ssh -i ~/.ssh/sillysportsdash_server root@162.243.122.231
+ssh -i <ssh-key> <deploy-user>@<server-ip>
 cd /opt/sillysportsdash
 ```
 
@@ -37,14 +43,14 @@ commands with `TERM=xterm-256color` (e.g. `TERM=xterm-256color nano .env`), run
 
 ```bash
 # [laptop], once
-infocmp -x xterm-ghostty | ssh -i ~/.ssh/sillysportsdash_server root@162.243.122.231 -- tic -x -
+infocmp -x xterm-ghostty | ssh -i <ssh-key> <deploy-user>@<server-ip> -- tic -x -
 ```
 
 Copy a file to the server (quote paths with spaces):
 
 ```bash
 # [laptop]
-scp -i ~/.ssh/sillysportsdash_server "/path/to/local file" root@162.243.122.231:/opt/sillysportsdash/<dest>
+scp -i <ssh-key> "/path/to/local file" <deploy-user>@<server-ip>:/opt/sillysportsdash/<dest>
 ```
 
 ## 2. Layout on the server
@@ -83,7 +89,7 @@ have. Values are never printed; to see which names are set:
 | `ODDS_API_KEY` | nobody (blanked everywhere) | optional paid control source; unused |
 | `KALSHI_API_BASE`, `KALSHI_WS_URL` | runner, executor | Kalshi production endpoints |
 | `DATA_DIR` | all | overridden to `/data` in compose |
-| `API_ACCESS_TOKEN` | api | required header `X-Research-Token` on every API route but `/health` |
+| `API_ACCESS_TOKEN` | api | required header `X-Research-Token` on every API route but `/health`; without it the API answers 503 (compose sets `API_REQUIRE_TOKEN=1`: fail closed) |
 | `KALSHI_TRADE_KEY_ID` | **executor only** | Key ID of the Kalshi trade key (RSA, scopes `read` + `write::trade`) |
 | `LIVE_CONTROL_TOKEN` | **api only** | shared secret with Vercel; lets the website flip the arm switch (32+ chars) |
 | `LIVE_EXECUTION_ENABLED` | **executor only** | server switch: exactly `1` allows sending orders once armed |
@@ -280,8 +286,8 @@ docker compose -f docker-compose.backend.yml up -d api runner executor
 2. Upload and lock down:
    ```bash
    # [laptop]
-   scp -i ~/.ssh/sillysportsdash_server "$HOME/Downloads/<key file>" \
-     root@162.243.122.231:/opt/sillysportsdash/secrets/live/kalshi-trade.pem
+   scp -i <ssh-key> "$HOME/Downloads/<key file>" \
+     <deploy-user>@<server-ip>:/opt/sillysportsdash/secrets/live/kalshi-trade.pem
    # [server]
    chmod 700 secrets/live && chmod 600 secrets/live/kalshi-trade.pem
    TERM=xterm-256color nano .env        # KALSHI_TRADE_KEY_ID=<new id>
@@ -330,11 +336,11 @@ The API site config allows only `GET`, `HEAD` and `OPTIONS`, except `POST` on
 `deploy/nginx-sillysportsdash.conf`; the live file also carries the hardening lines added by
 `scripts/harden_server.sh` (rate limit, `X-Robots-Tag`, `nosniff`), so **edit the live file in
 place; do not overwrite it with the repo copy.** The pre-live backup is
-`/root/nginx-sillysportsdash-api.conf.pre-live.20261201T171625Z`.
+`~/nginx-sillysportsdash-api.conf.pre-live.20261201T171625Z` (the admin user's home on the server).
 
 ```bash
 # [server]
-cp /etc/nginx/sites-enabled/sillysportsdash-api.conf /root/nginx-sillysportsdash-api.conf.$(date -u +%Y%m%dT%H%M%SZ)
+cp /etc/nginx/sites-enabled/sillysportsdash-api.conf ~/nginx-sillysportsdash-api.conf.$(date -u +%Y%m%dT%H%M%SZ)
 TERM=xterm-256color nano /etc/nginx/sites-enabled/sillysportsdash-api.conf
 nginx -t && systemctl reload nginx          # never reload if -t fails; restore the backup instead
 # expected from outside: POST elsewhere -> 405; POST /api/v1/live/control without tokens -> 401

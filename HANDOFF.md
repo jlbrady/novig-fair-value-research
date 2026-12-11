@@ -16,8 +16,8 @@ Evidence standard: closing-line value (CLV), not realized P&L (noise at current 
 
 ## 2. Current state (all operational in production)
 
-**Backend** (DigitalOcean droplet `162.243.122.231`, `/opt/sillysportsdash`, docker compose
-`docker-compose.backend.yml`: `api`, `runner`, `executor`):
+**Backend** (DigitalOcean droplet `<server-ip>`, `/opt/sillysportsdash`, docker compose
+`docker-compose.backend.yml`: `api`, `runner`, `executor`). The real values of `<server-ip>`, `<deploy-user>` and `<ssh-key>` are kept privately by the owner (`docs/SERVER_OPERATIONS.local.md`, gitignored), not in this public repository.
 - `ssd-paper-ev` 2.5.0: $10 Kalshi taker paper strategy (unchanged; the control).
 - `ssd-paper-ev-best` **1.1.0** (since 2026-12-02 ~14:18 UTC): $10 paper, one position per game on
   the most lucrative of Kalshi/Novig/ProphetX (`src/nfr/paper_best.py`). 25 positions exist, all
@@ -169,7 +169,7 @@ cd ~/projects/novig-fair-value-research && git checkout main && git pull
 cd ~/projects/silly-sports-dash/Sports-app-dash && git checkout main && git pull
 npx tsc --noEmit && npm test && npm run build
 # Server (read-only checks)
-ssh -i ~/.ssh/sillysportsdash_server root@162.243.122.231
+ssh -i <ssh-key> <deploy-user>@<server-ip>
 cd /opt/sillysportsdash && docker compose -f docker-compose.backend.yml ps
 python3 -c "import json;print(json.load(open('data/runner/live/heartbeat.json'))['status'])"
 # API from inside the api container (needs the X-Research-Token header from the container env;
