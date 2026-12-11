@@ -58,7 +58,11 @@ Novig and ProphetX are **paper only**. `EXECUTION_MODE` and the signer allow-lis
 
 Since v1.0.0 the API requires `X-Research-Token` (`API_ACCESS_TOKEN`) on every route but
 `/health`, and has one write route, the token-protected arm switch `POST /api/v1/live/control`
-(nginx allows POST on that path only). The paragraph below is the pre-release description.
+(nginx allows POST on that path only). Since 2026-12-11 it fails closed in production: the
+compose file sets `API_REQUIRE_TOKEN=1`, so an API started without `API_ACCESS_TOKEN` answers
+503 on everything but `/health` instead of serving data (`tests/test_safety.py` walks every
+route). The API has no WebSocket route (the token middleware would not see one). The paragraph
+below is the pre-release description.
 
 The research API (`https://162-243-122-231.sslip.io/api/v1/...`) is public and read-only (GET,
 HEAD and OPTIONS only at nginx; no endpoint writes). It exposes paper-trading research, not

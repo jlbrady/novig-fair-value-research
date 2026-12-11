@@ -14,3 +14,6 @@ data/*.db-journal
 *.key
 *.pem
 secrets/
+
+# Private server access details (owner only; see docs/SERVER_OPERATIONS.md)
+docs/*.local.md

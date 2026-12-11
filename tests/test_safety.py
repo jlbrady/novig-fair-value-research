@@ -563,6 +563,88 @@ def test_the_access_token_gate_is_off_until_configured_then_enforced(api, monkey
         assert access["status"] == "ok"
 
 
+def _all_routes(routes):
+    """Every route object, through included routers (FastAPI nests them)."""
+    for route in routes:
+        inner = getattr(route, "original_router", None)
+        if inner is not None:
+            yield from _all_routes(inner.routes)
+        else:
+            yield route
+
+
+def test_the_api_has_no_websocket_route(api):
+    # The token gate is an HTTP middleware, which never sees a WebSocket connection. A WebSocket
+    # route would need its own token check (and nginx does not proxy upgrades today).
+    from starlette.routing import WebSocketRoute
+
+    from nfr.api.app import create_app
+
+    routes = list(_all_routes(create_app().routes))
+    assert len(routes) > 15
+    assert not [
+        r for r in routes if isinstance(r, WebSocketRoute) or "WebSocket" in type(r).__name__
+    ]
+
+
+def test_every_route_but_health_refuses_a_missing_or_wrong_token(api, monkeypatch):
+    # Walks the whole schema, so a route added later is covered without editing this test.
+    from nfr.api.app import create_app
+
+    monkeypatch.setenv("API_ACCESS_TOKEN", "s3cret-token")
+    app = create_app()
+    paths = app.openapi()["paths"]
+    with TestClient(app) as client:
+        for path, methods in paths.items():
+            url = re.sub(r"\{[^}]+\}", "x", path)
+            for method in methods:
+                for headers in ({}, {"x-research-token": "nope"}, {"x-research-token": ""}):
+                    status = client.request(method.upper(), url, headers=headers).status_code
+                    if path == "/api/v1/health":
+                        assert status == 200, (method, path)
+                    else:
+                        assert status == 401, (method, path, headers)
+        for extra in ("/docs", "/redoc", "/openapi.json", "/health", "/", "/api/v1/nope"):
+            assert client.get(extra).status_code == 401, extra
+
+
+def test_production_refuses_everything_when_the_token_is_missing(api, monkeypatch):
+    # Fail closed: the production compose file sets API_REQUIRE_TOKEN, so an API started
+    # without API_ACCESS_TOKEN (a lost .env line) serves nothing but /health.
+    from nfr.api.app import create_app
+
+    monkeypatch.setenv("API_REQUIRE_TOKEN", "1")
+    for unset in ("", "   "):
+        monkeypatch.setenv("API_ACCESS_TOKEN", unset)
+        app = create_app()
+        with TestClient(app) as client:
+            assert client.get("/api/v1/health").status_code == 200
+            for path in app.openapi()["paths"]:
+                if path == "/api/v1/health":
+                    continue
+                url = re.sub(r"\{[^}]+\}", "x", path)
+                for headers in ({}, {"x-research-token": ""}, {"x-research-token": "anything"}):
+                    response = client.get(url, headers=headers)
+                    assert response.status_code == 503, (path, headers)
+                    assert response.json() == {"detail": "API access token is not configured"}
+            assert client.get("/docs").status_code == 503
+            assert client.post("/api/v1/live/control", json={"armed": True}).status_code == 503
+    # With the token set, the same flag changes nothing.
+    monkeypatch.setenv("API_ACCESS_TOKEN", "s3cret-token")
+    with TestClient(create_app()) as client:
+        assert client.get("/api/v1/monitoring").status_code == 401
+        ok = client.get("/api/v1/monitoring", headers={"x-research-token": "s3cret-token"})
+        assert ok.status_code == 200
+
+
+def test_the_production_api_requires_its_token(api):
+    env = compose()["services"]["api"]["environment"]
+    assert env.get("API_REQUIRE_TOKEN") == "1"
+    assert "API_ACCESS_TOKEN" not in env  # the value comes only from the server's .env
+    # Published on loopback only: nginx is the one public way in.
+    assert compose()["services"]["api"]["ports"] == ["127.0.0.1:8000:8000"]
+
+
 def test_the_only_api_write_route_is_the_arm_switch(api):
     from nfr.api.app import create_app
 

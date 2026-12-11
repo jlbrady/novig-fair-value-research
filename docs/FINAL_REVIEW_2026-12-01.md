@@ -5,9 +5,11 @@ verified on production on 2026-12-01 unless marked as an owner action.
 
 ## 1. State of the system
 
+The real values of `<server-ip>`, `<deploy-user>` and `<ssh-key>` are kept privately by the owner (`docs/SERVER_OPERATIONS.local.md`, gitignored), not in this public repository.
+
 | Part | What it is | Where |
 | --- | --- | --- |
-| Runner | Every 60 s: Owls Insight (Pinnacle) odds for up to 6 leagues + public Kalshi market pages → scored contract sides → SQLite → paper entries and settlement | droplet `162.243.122.231`, container `runner` |
+| Runner | Every 60 s: Owls Insight (Pinnacle) odds for up to 6 leagues + public Kalshi market pages → scored contract sides → SQLite → paper entries and settlement | droplet `<server-ip>`, container `runner` |
 | Research API | Read-only FastAPI over the store (GET only at nginx) | container `api`, `https://162-243-122-231.sslip.io/api/v1` |
 | Host monitor | Cron, every minute: CPU/processes, memory, disk, services, containers, log rate, TLS, backups, jobs | `scripts/host_agent.py` → `data/ops/` |
 | Jobs | Hourly log rotation; 5-min disk guard; daily 06:30 UTC mapping audit | `deploy/cron-sillysportsdash` |

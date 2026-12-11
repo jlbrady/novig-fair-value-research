@@ -101,7 +101,7 @@ worker once with `--database-url` pointed at a scratch database.
 
 ## Production
 
-The server is `root@162.243.122.231` (key `~/.ssh/sillysportsdash_server`). Code is deployed to
+The server is `<deploy-user>@<server-ip>` (key `<ssh-key>`). The real values of `<server-ip>`, `<deploy-user>` and `<ssh-key>` are kept privately by the owner (`docs/SERVER_OPERATIONS.local.md`, gitignored), not in this public repository. Code is deployed to
 `/opt/sillysportsdash`, which is an rsync copy rather than a git checkout. The file
 `DEPLOYED_COMMIT` records the deployed version. Compose file: `docker-compose.backend.yml`,
 with services `api` (127.0.0.1:8000 behind Nginx with TLS), `runner` (scan + paper trading)
@@ -109,7 +109,7 @@ and `executor` (real money; the only holder of the Kalshi trade key). Data is bi
 from `/opt/sillysportsdash/data`. **Full manual: [`docs/SERVER_OPERATIONS.md`](docs/SERVER_OPERATIONS.md).**
 
 ```bash
-ssh -i ~/.ssh/sillysportsdash_server root@162.243.122.231
+ssh -i <ssh-key> <deploy-user>@<server-ip>
 cd /opt/sillysportsdash
 docker compose -f docker-compose.backend.yml ps
 docker compose -f docker-compose.backend.yml exec -T runner kalshi-research runner-status

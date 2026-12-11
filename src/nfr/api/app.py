@@ -62,17 +62,28 @@ OPEN_PATHS = frozenset({"/api/v1/health"})
 def install_access_token(app: FastAPI, token: str | None = None) -> None:
     """Require ``X-Research-Token`` on every route but health when API_ACCESS_TOKEN is set.
 
-    Off when unset, so the API behaves as before until the owner configures the token on the
-    server and the same value as RESEARCH_API_TOKEN on the website (docs/SAFETY.md).
+    Without a token the gate is off, so a local API (tests, demos, the website's integration
+    check) works as before. Production fails closed instead: the server's compose file sets
+    ``API_REQUIRE_TOKEN=1``, and then an API started without API_ACCESS_TOKEN (a lost ``.env``
+    line) answers 503 on everything but health rather than serving data to anyone
+    (docs/SAFETY.md). The website sends the same value as RESEARCH_API_TOKEN.
+
+    This is an HTTP middleware: it never sees WebSocket connections, so the API has none
+    (tests/test_safety.py checks that).
     """
 
     expected = (token if token is not None else os.environ.get("API_ACCESS_TOKEN", "")).strip()
-    if not expected:
+    required = os.environ.get("API_REQUIRE_TOKEN", "").strip().lower() in {"1", "true", "yes"}
+    if not expected and not required:
         return
 
     @app.middleware("http")
     async def require_token(request: Request, call_next):
         if request.method != "OPTIONS" and request.url.path not in OPEN_PATHS:
+            if not expected:
+                return JSONResponse(
+                    {"detail": "API access token is not configured"}, status_code=503
+                )
             supplied = request.headers.get("x-research-token", "")
             if not hmac.compare_digest(supplied.encode(), expected.encode()):
                 return JSONResponse({"detail": "access token required"}, status_code=401)

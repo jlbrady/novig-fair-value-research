@@ -16,8 +16,8 @@ Verified 2026-11-14.
 - API docs: `https://162-243-122-231.sslip.io/docs`
 - Frontend: `https://sillysportsdash.com/research`
 
-The server is `root@162.243.122.231`; use the operator-held key
-`~/.ssh/sillysportsdash_server`. The hostname is a free `sslip.io` DNS name resolving to the
+The server is `<deploy-user>@<server-ip>`; use the operator-held key
+`<ssh-key>`. The real values of `<server-ip>`, `<deploy-user>` and `<ssh-key>` are kept privately by the owner (`docs/SERVER_OPERATIONS.local.md`, gitignored), not in this public repository. The hostname is a free `sslip.io` DNS name resolving to the
 server IP. Let's Encrypt TLS is installed and renews through `certbot.timer`.
 
 ## Runtime
@@ -36,7 +36,7 @@ Services:
 All containers use `restart: unless-stopped`. Nginx and Docker are enabled at boot.
 
 ```bash
-ssh -i ~/.ssh/sillysportsdash_server root@162.243.122.231
+ssh -i <ssh-key> <deploy-user>@<server-ip>
 cd /opt/sillysportsdash
 docker compose -f docker-compose.backend.yml ps
 docker compose -f docker-compose.backend.yml exec -T runner kalshi-research runner-status

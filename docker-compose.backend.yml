@@ -10,6 +10,8 @@ services:
       API_DEFAULT_ENVIRONMENT: live
       API_HOST: 0.0.0.0
       API_PORT: "8000"
+      # Fail closed: without API_ACCESS_TOKEN (from .env) the API serves nothing but /health.
+      API_REQUIRE_TOKEN: "1"
       DATA_DIR: /data
       DATABASE_URL: sqlite:////data/research.db
       PAPER_ARTIFACT_DIR: /data/derived
